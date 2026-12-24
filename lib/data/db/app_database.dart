@@ -128,6 +128,8 @@ class AppDatabase extends _$AppDatabase {
     required double whiteAccuracy,
     required double blackAccuracy,
     required List<MovesCompanion> moveEntries,
+    String? openingName,
+    String? ecoCode,
     String status = 'done',
   }) async {
     await transaction(() async {
@@ -143,6 +145,9 @@ class AppDatabase extends _$AppDatabase {
         GamesCompanion(
           whiteAccuracy: Value(whiteAccuracy),
           blackAccuracy: Value(blackAccuracy),
+          openingName:
+              openingName != null ? Value(openingName) : const Value.absent(),
+          ecoCode: ecoCode != null ? Value(ecoCode) : const Value.absent(),
           analysisStatus: Value(status),
         ),
       );

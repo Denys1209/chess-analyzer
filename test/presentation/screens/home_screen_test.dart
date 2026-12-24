@@ -1,8 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:chess_analyzer/app.dart';
 import 'package:chess_analyzer/data/db/app_database.dart';
 import 'package:chess_analyzer/data/remote/chesscom_api_client.dart';
+import 'package:chess_analyzer/domain/coach/eco_book.dart';
+import 'package:chess_analyzer/domain/engine/game_analyzer.dart';
+import 'package:chess_analyzer/domain/engine/stockfish_isolate.dart';
+import 'package:chess_analyzer/domain/models/engine_eval.dart';
 import 'package:chess_analyzer/presentation/providers/app_providers.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -262,11 +267,188 @@ void main() {
       expect(find.text('Analyzed'), findsOneWidget);
       expect(find.text('94.2%'), findsOneWidget);
       expect(find.text('88.6%'), findsOneWidget);
+      expect(find.text('W: 94% · B: 89%'), findsOneWidget);
       expect(find.text('Standard Chess'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 10));
       await db.close();
     });
+
+    testWidgets(
+        'triggers Analyze button, shows progress banner, and updates card on completion',
+        (tester) async {
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/888',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Carlsen',
+          whiteRating: 3300,
+          blackRating: 3320,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 1732500000,
+          pgn: '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 1-0',
+        ),
+      ]);
+      final stored = (await db.getGamesForUser('hikaru')).single;
+      final engine = _GatedTestEngine();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            activeUsernameProvider.overrideWith((ref) => 'hikaru'),
+            ecoBookProvider.overrideWith((ref) async => EcoBook.empty()),
+            pgnParseRunnerProvider.overrideWithValue(
+              (pgn) async => GameAnalyzer.parsePgnMainline(pgn),
+            ),
+            chessEngineProvider.overrideWithValue(engine),
+          ],
+          child: const ChessAnalyzerApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(Key('analyze_game_${stored.id}')), findsOneWidget);
+      expect(find.text('Analyze'), findsOneWidget);
+
+      await tester.tap(find.byKey(Key('analyze_game_${stored.id}')));
+      // Flush microtasks so AnalysisController enters engine.evaluate().
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+
+      // Progress banner and Cancel button should be visible while running.
+      expect(find.byKey(const Key('analysis_progress_banner')), findsOneWidget);
+      expect(find.byKey(const Key('cancel_analysis_button')), findsOneWidget);
+      expect(find.textContaining('Analyzing ply'), findsOneWidget);
+
+      // Release engine gate so analysis finishes and persists to SQLite.
+      engine.release();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('analysis_progress_banner')), findsNothing);
+      expect(find.text('Analyzed'), findsOneWidget);
+      expect(find.textContaining('W: '), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
+      await db.close();
+    });
+
+    testWidgets('cancels active analysis when Cancel button is tapped',
+        (tester) async {
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/999',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Carlsen',
+          whiteRating: 3300,
+          blackRating: 3320,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 1732500000,
+          pgn: '1. e4 e5 2. Nf3 Nc6 1-0',
+        ),
+      ]);
+      final stored = (await db.getGamesForUser('hikaru')).single;
+      final engine = _GatedTestEngine();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            activeUsernameProvider.overrideWith((ref) => 'hikaru'),
+            ecoBookProvider.overrideWith((ref) async => EcoBook.empty()),
+            pgnParseRunnerProvider.overrideWithValue(
+              (pgn) async => GameAnalyzer.parsePgnMainline(pgn),
+            ),
+            chessEngineProvider.overrideWithValue(engine),
+          ],
+          child: const ChessAnalyzerApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(Key('analyze_game_${stored.id}')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+
+      expect(find.byKey(const Key('cancel_analysis_button')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('cancel_analysis_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('analysis_progress_banner')), findsNothing);
+      expect(find.text('Pending'), findsOneWidget);
+      expect(find.byKey(Key('analyze_game_${stored.id}')), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
+      await db.close();
+    });
   });
+}
+
+class _GatedTestEngine implements ChessEngine {
+  final Completer<void> firstEvalStarted = Completer<void>();
+  Completer<void>? _activeWaiter;
+  bool _released = false;
+  bool _cancelled = false;
+
+  void release() {
+    _released = true;
+    final waiter = _activeWaiter;
+    _activeWaiter = null;
+    if (waiter != null && !waiter.isCompleted) {
+      waiter.complete();
+    }
+  }
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<EngineEval> evaluate(
+    String fen, {
+    int depth = 15,
+    int movetimeMs = 250,
+  }) async {
+    _cancelled = false;
+    if (!firstEvalStarted.isCompleted) {
+      firstEvalStarted.complete();
+    }
+    if (!_released) {
+      final waiter = Completer<void>();
+      _activeWaiter = waiter;
+      await waiter.future;
+      _activeWaiter = null;
+    }
+    if (_cancelled) {
+      throw const EngineCancelledException();
+    }
+    return const EngineEval(
+      bestMoveUci: 'e2e4',
+      primary: EngineLine(rank: 1, cpWhite: 30, pvUci: ['e2e4', 'e7e5']),
+      secondary: EngineLine(rank: 2, cpWhite: 15, pvUci: ['d2d4', 'd7d5']),
+    );
+  }
+
+  @override
+  void cancelCurrent() {
+    _cancelled = true;
+    final waiter = _activeWaiter;
+    _activeWaiter = null;
+    if (waiter != null && !waiter.isCompleted) {
+      waiter.completeError(const EngineCancelledException());
+    }
+  }
+
+  @override
+  Future<void> dispose() async {}
 }

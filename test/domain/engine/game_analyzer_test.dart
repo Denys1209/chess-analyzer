@@ -1,0 +1,271 @@
+import 'dart:async';
+
+import 'package:chess_analyzer/data/db/app_database.dart';
+import 'package:chess_analyzer/domain/coach/eco_book.dart';
+import 'package:chess_analyzer/domain/engine/game_analyzer.dart';
+import 'package:chess_analyzer/domain/engine/stockfish_isolate.dart';
+import 'package:chess_analyzer/domain/models/engine_eval.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// Deterministic mock engine that counts evaluations and optionally pauses
+/// to allow testing mid-game cancellation.
+class _MockChessEngine implements ChessEngine {
+  _MockChessEngine({
+    this.delayPerEval = Duration.zero,
+    this.throwOnCall,
+  });
+
+  final Duration delayPerEval;
+  final int? throwOnCall;
+
+  int evaluateCalls = 0;
+  bool cancelled = false;
+  Completer<void>? _inFlightGate;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<EngineEval> evaluate(
+    String fen, {
+    int depth = 15,
+    int movetimeMs = 250,
+  }) async {
+    cancelled = false;
+    evaluateCalls++;
+
+    if (throwOnCall != null && evaluateCalls == throwOnCall) {
+      throw StateError('Simulated engine failure');
+    }
+
+    if (delayPerEval > Duration.zero) {
+      final gate = Completer<void>();
+      _inFlightGate = gate;
+      Future<void>.delayed(delayPerEval, () {
+        if (!gate.isCompleted) gate.complete();
+      });
+      await gate.future;
+      _inFlightGate = null;
+    }
+
+    if (cancelled) {
+      throw const EngineCancelledException();
+    }
+
+    // Return a fast deterministic evaluation based on call index so we get
+    // realistic varied Win% drops across a 40-move game.
+    final cpPrimary = (evaluateCalls % 5 == 0) ? 180 : 25;
+    final cpSecondary = cpPrimary - 40;
+    return EngineEval(
+      bestMoveUci: 'e2e4',
+      primary: EngineLine(
+        rank: 1,
+        cpWhite: cpPrimary,
+        pvUci: const ['e2e4', 'e7e5'],
+      ),
+      secondary: EngineLine(
+        rank: 2,
+        cpWhite: cpSecondary,
+        pvUci: const ['d2d4', 'd7d5'],
+      ),
+    );
+  }
+
+  @override
+  void cancelCurrent() {
+    cancelled = true;
+    final gate = _inFlightGate;
+    if (gate != null && !gate.isCompleted) {
+      gate.completeError(const EngineCancelledException());
+    }
+  }
+
+  @override
+  Future<void> dispose() async {}
+}
+
+/// A valid 40-move (80-ply) Italian Game PGN.
+const _fortyMovePgn = '''
+[Event "Live Chess"]
+[White "Hikaru"]
+[Black "MagnusCarlsen"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d3 d6 6. O-O a6 7. Bb3 Ba7
+8. Nbd2 O-O 9. h3 h6 10. Re1 Re8 11. Nf1 Be6 12. Ng3 Qd7 13. Be3 Bxe3
+14. Rxe3 Rad8 15. Nh4 d5 16. Qf3 d4 17. cxd4 Nxd4 18. Qd1 Nxb3 19. axb3 Qb5
+20. Nhf5 Bxf5 21. Nxf5 Kh7 22. Rg3 g6 23. Nh4 Nh5 24. Rf3 Nf4 25. g3 Nxd3
+26. Rxf7+ Kg8 27. Rxc7 Qb6 28. Rc2 Nb4 29. Rd2 Rxd2 30. Qxd2 Kg7 31. Qd7+ Kf8
+32. Qh7 Re6 33. Qxh6+ Ke8 34. Qh8+ Kd7 35. Rd1+ Rd6 36. Qg7+ Kc6 37. Rc1+ Kb5
+38. Qxe5+ Rd5 39. exd5 Ka5 40. Ra1+ Kb5 1-0
+''';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late AppDatabase db;
+
+  setUp(() {
+    db = AppDatabase(NativeDatabase.memory());
+  });
+
+  tearDown(() async {
+    await db.close();
+  });
+
+  var gameCounter = 0;
+
+  Future<Game> insertSampleGame({
+    String pgn = _fortyMovePgn,
+    String? openingName,
+    String? ecoCode,
+  }) async {
+    gameCounter++;
+    final url = 'https://www.chess.com/game/live/$gameCounter';
+    await db.insertGamesIgnoreDuplicates([
+      GamesCompanion.insert(
+        chesscomUrl: url,
+        username: 'hikaru',
+        userColor: 'white',
+        whitePlayer: 'Hikaru',
+        blackPlayer: 'MagnusCarlsen',
+        whiteRating: 3290,
+        blackRating: 3300,
+        result: '1-0',
+        timeControl: '180',
+        timeClass: 'blitz',
+        playedAt: 1732500000 + gameCounter,
+        pgn: pgn,
+      ),
+    ]);
+    final all = await db.getGamesForUser('hikaru');
+    return all.firstWhere((g) => g.chesscomUrl == url);
+  }
+
+  group('GameAnalyzer', () {
+    test(
+        'analyzes 40-move game end-to-end with ECO shortcut, progress stream, and SQLite persistence',
+        () async {
+      final game = await insertSampleGame();
+      final ecoBook = await EcoBook.loadFromAssets();
+      final engine = _MockChessEngine();
+      final analyzer = GameAnalyzer(
+        database: db,
+        engine: engine,
+        ecoBook: ecoBook,
+      );
+
+      final progressEvents = <AnalysisProgress>[];
+      final sub = analyzer.progressStream.listen(progressEvents.add);
+
+      final result = await analyzer.analyzeGame(game);
+      await pumpEventQueue();
+      await sub.cancel();
+      await analyzer.dispose();
+
+      expect(result, isNotNull);
+      expect(result!.totalPlies, 80);
+      expect(result.whiteAccuracy, inInclusiveRange(0.0, 100.0));
+      expect(result.blackAccuracy, inInclusiveRange(0.0, 100.0));
+      expect(result.ecoEntry, isNotNull);
+      expect(result.ecoEntry!.eco, startsWith('C5'));
+
+      // Progress events cover all 80 plies monotonically.
+      expect(progressEvents.length, 80);
+      expect(progressEvents.first.currentPly, 1);
+      expect(progressEvents.last.currentPly, 80);
+      expect(progressEvents.last.fraction, 1.0);
+
+      // ECO book shortcut skipped engine calls for known opening plies!
+      expect(engine.evaluateCalls, lessThan(80));
+
+      // Verify SQLite game row updated to done with accuracy + ECO opening.
+      final updatedGame = (await db.getGamesForUser('hikaru')).single;
+      expect(updatedGame.analysisStatus, 'done');
+      expect(updatedGame.whiteAccuracy, closeTo(result.whiteAccuracy, 1e-6));
+      expect(updatedGame.blackAccuracy, closeTo(result.blackAccuracy, 1e-6));
+      expect(updatedGame.ecoCode, result.ecoEntry!.eco);
+      expect(updatedGame.openingName, result.ecoEntry!.name);
+
+      // Verify all 80 moves persisted in ply order.
+      final storedMoves = await db.getMovesForGame(game.id);
+      expect(storedMoves.length, 80);
+      expect(storedMoves.first.ply, 1);
+      expect(storedMoves.first.sanMove, 'e4');
+      expect(storedMoves.first.classification, 'book');
+      expect(storedMoves.last.ply, 80);
+      expect(storedMoves[20].cpEvalBefore, isNotNull);
+      expect(storedMoves[20].bestPvUci, isNotEmpty);
+      expect(storedMoves[20].refutationPvUci, isNotEmpty);
+    });
+
+    test('supports immediate cancellation and resets status to pending',
+        () async {
+      final game = await insertSampleGame();
+      final engine = _MockChessEngine(
+        delayPerEval: const Duration(milliseconds: 25),
+      );
+      final analyzer = GameAnalyzer(
+        database: db,
+        engine: engine,
+        ecoBook: EcoBook.empty(),
+      );
+
+      final future = analyzer.analyzeGame(
+        game,
+        onProgress: (p) {
+          if (p.currentPly == 3) {
+            analyzer.cancel();
+          }
+        },
+      );
+
+      final result = await future;
+      await analyzer.dispose();
+
+      expect(result, isNull);
+      final updated = (await db.getGamesForUser('hikaru')).single;
+      expect(updated.analysisStatus, 'pending');
+      expect(await db.getMovesForGame(game.id), isEmpty);
+    });
+
+    test('handles empty PGN and marks failed on unexpected engine error',
+        () async {
+      final emptyGame = await insertSampleGame(pgn: '');
+      final engine = _MockChessEngine();
+      final analyzer = GameAnalyzer(database: db, engine: engine);
+
+      final emptyResult = await analyzer.analyzeGame(emptyGame);
+      expect(emptyResult, isNotNull);
+      expect(emptyResult!.totalPlies, 0);
+      expect(emptyResult.whiteAccuracy, 100.0);
+
+      final failingGame = await insertSampleGame(pgn: '1. e4 e5 2. Nf3 Nc6 1-0');
+      final badEngine = _MockChessEngine(throwOnCall: 1);
+      final badAnalyzer = GameAnalyzer(database: db, engine: badEngine);
+
+      await expectLater(
+        badAnalyzer.analyzeGame(failingGame),
+        throwsA(isA<StateError>()),
+      );
+      final failedRows = await db.getGamesForUser('hikaru');
+      final target = failedRows.firstWhere((g) => g.id == failingGame.id);
+      expect(target.analysisStatus, 'failed');
+
+      await analyzer.dispose();
+      await badAnalyzer.dispose();
+    });
+
+    test('uciToSan converts standard and castling UCI moves accurately', () {
+      const startFen =
+          'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+      expect(GameAnalyzer.uciToSan(startFen, 'g1f3'), 'Nf3');
+      expect(GameAnalyzer.uciToSan(startFen, 'invalid'), isNull);
+
+      const castleFen =
+          'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
+      expect(GameAnalyzer.uciToSan(castleFen, 'e1g1'), 'O-O');
+    });
+  });
+}

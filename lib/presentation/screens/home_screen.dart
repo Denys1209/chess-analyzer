@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/db/app_database.dart';
+import '../../domain/engine/game_analyzer.dart';
 import '../providers/app_providers.dart';
 
 /// Home screen for syncing and browsing Chess.com games offline.
@@ -48,6 +49,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final syncState = ref.watch(syncControllerProvider);
     final activeUsername = ref.watch(activeUsernameProvider);
     final gamesAsync = ref.watch(syncedGamesProvider);
+    final analysisProgress = ref.watch(analysisControllerProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -137,6 +139,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   message: syncState.statusMessage!,
                   isError: false,
                 ),
+              if (analysisProgress != null)
+                _AnalysisProgressBanner(
+                  progress: analysisProgress,
+                  onCancel: () => ref
+                      .read(analysisControllerProvider.notifier)
+                      .cancelAnalysis(),
+                ),
               Expanded(
                 child: gamesAsync.when(
                   loading: () => const Center(
@@ -212,9 +221,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             );
                           }
 
+                          final game = games[index];
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 10),
-                            child: GameCard(game: games[index]),
+                            child: GameCard(
+                              game: game,
+                              isAnalysisBusy: analysisProgress != null,
+                              isAnalyzingThisGame:
+                                  analysisProgress?.gameId == game.id,
+                              onAnalyze: () => ref
+                                  .read(analysisControllerProvider.notifier)
+                                  .analyzeGame(game),
+                            ),
                           );
                         },
                       ),
@@ -416,11 +434,108 @@ class _EmptyGamesState extends StatelessWidget {
   }
 }
 
+/// Foreground progress banner displayed while a game is being analyzed.
+class _AnalysisProgressBanner extends StatelessWidget {
+  const _AnalysisProgressBanner({
+    required this.progress,
+    required this.onCancel,
+  });
+
+  final AnalysisProgress progress;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = (progress.fraction * 100).round();
+    return Container(
+      key: const Key('analysis_progress_banner'),
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0C4A6E).withOpacity(0.42),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: const Color(0xFF38BDF8).withOpacity(0.45),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Color(0xFF38BDF8),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Analyzing ply ${progress.currentPly} / ${progress.totalPlies} ($pct%)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFFE0F2FE),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                key: const Key('cancel_analysis_button'),
+                onPressed: onCancel,
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFFFDA4AF),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text(
+                  'Cancel',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: progress.totalPlies > 0 ? progress.fraction : null,
+              minHeight: 5,
+              backgroundColor: const Color(0xFF1E293B),
+              valueColor: const AlwaysStoppedAnimation<Color>(
+                Color(0xFF38BDF8),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Card displaying a single synced Chess.com game.
 class GameCard extends StatelessWidget {
-  const GameCard({super.key, required this.game});
+  const GameCard({
+    super.key,
+    required this.game,
+    this.onAnalyze,
+    this.isAnalysisBusy = false,
+    this.isAnalyzingThisGame = false,
+  });
 
   final Game game;
+  final VoidCallback? onAnalyze;
+  final bool isAnalysisBusy;
+  final bool isAnalyzingThisGame;
 
   /// Returns `'WIN'`, `'LOSS'`, or `'DRAW'` from the synced user's perspective.
   static String userOutcomeLabel(Game game) {
@@ -550,6 +665,74 @@ class GameCard extends StatelessWidget {
                 ),
               ],
             ),
+            if (game.analysisStatus == 'done' &&
+                game.whiteAccuracy != null &&
+                game.blackAccuracy != null) ...[
+              const SizedBox(height: 10),
+              _AccuracySummaryBadge(
+                whiteAccuracy: game.whiteAccuracy!,
+                blackAccuracy: game.blackAccuracy!,
+              ),
+            ] else if (game.analysisStatus == 'pending' ||
+                game.analysisStatus == 'failed') ...[
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  FilledButton.tonalIcon(
+                    key: Key('analyze_game_${game.id}'),
+                    onPressed:
+                        isAnalysisBusy || onAnalyze == null ? null : onAnalyze,
+                    style: FilledButton.styleFrom(
+                      backgroundColor:
+                          const Color(0xFF10B981).withOpacity(0.16),
+                      foregroundColor: const Color(0xFF34D399),
+                      disabledBackgroundColor:
+                          const Color(0xFF334155).withOpacity(0.45),
+                      disabledForegroundColor: const Color(0xFF64748B),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.analytics_outlined, size: 15),
+                    label: Text(
+                      game.analysisStatus == 'failed' ? 'Retry Analyze' : 'Analyze',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ] else if (isAnalyzingThisGame) ...[
+              const SizedBox(height: 10),
+              const Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Color(0xFF38BDF8),
+                    ),
+                  ),
+                  SizedBox(width: 6),
+                  Text(
+                    'Running engine...',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF38BDF8),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -695,6 +878,49 @@ class _MetaChip extends StatelessWidget {
               fontSize: 11,
               fontWeight: FontWeight.w600,
               color: Color(0xFFCBD5E1),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AccuracySummaryBadge extends StatelessWidget {
+  const _AccuracySummaryBadge({
+    required this.whiteAccuracy,
+    required this.blackAccuracy,
+  });
+
+  final double whiteAccuracy;
+  final double blackAccuracy;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xFF10B981).withOpacity(0.12),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: const Color(0xFF10B981).withOpacity(0.35),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.insights_rounded,
+            size: 14,
+            color: Color(0xFF34D399),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            'W: ${whiteAccuracy.round()}% · B: ${blackAccuracy.round()}%',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFFA7F3D0),
             ),
           ),
         ],

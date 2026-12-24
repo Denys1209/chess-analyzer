@@ -2,6 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/db/app_database.dart';
 import '../../data/remote/chesscom_api_client.dart';
+import '../../domain/coach/eco_book.dart';
+import '../../domain/engine/game_analyzer.dart';
+import '../../domain/engine/stockfish_backend.dart';
+import '../../domain/engine/stockfish_isolate.dart';
 
 /// Provides the local Drift SQLite database instance.
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
@@ -15,6 +19,28 @@ final chessComApiClientProvider = Provider<ChessComApiClient>((ref) {
   final client = ChessComApiClient();
   ref.onDispose(client.dispose);
   return client;
+});
+
+/// Provides the platform chess evaluation engine (Stockfish Isolate on native,
+/// heuristic fallback on Web).
+final chessEngineProvider = Provider<ChessEngine>((ref) {
+  final engine = createPlatformChessEngine();
+  ref.onDispose(engine.dispose);
+  return engine;
+});
+
+/// Provides the PGN mainline parser runner (uses `Isolate.run` on native).
+final pgnParseRunnerProvider = Provider<PgnParseRunner>((ref) {
+  return GameAnalyzer.parsePgnOffMainThread;
+});
+
+/// Loads and caches the bundled ECO opening book asset.
+final ecoBookProvider = FutureProvider<EcoBook>((ref) async {
+  try {
+    return await EcoBook.loadFromAssets();
+  } catch (_) {
+    return EcoBook.empty();
+  }
 });
 
 /// Currently selected Chess.com username (normalized to lowercase).
@@ -206,4 +232,79 @@ final syncedGamesProvider = StreamProvider<List<Game>>((ref) {
   }
   final db = ref.watch(appDatabaseProvider);
   return db.watchGamesForUser(username);
+});
+
+/// Manages foreground game analysis execution, progress reporting, and
+/// immediate cancellation.
+class AnalysisController extends StateNotifier<AnalysisProgress?> {
+  AnalysisController(this._ref) : super(null);
+
+  final Ref _ref;
+  GameAnalyzer? _activeAnalyzer;
+
+  /// Starts analyzing [game] in the foreground, updating state with live
+  /// [AnalysisProgress] events.
+  Future<void> analyzeGame(Game game) async {
+    if (_activeAnalyzer != null) return;
+
+    final db = _ref.read(appDatabaseProvider);
+    final engine = _ref.read(chessEngineProvider);
+    final ecoBook = await _ref.read(ecoBookProvider.future);
+
+    final analyzer = GameAnalyzer(
+      database: db,
+      engine: engine,
+      ecoBook: ecoBook,
+      pgnParseRunner: _ref.read(pgnParseRunnerProvider),
+    );
+    _activeAnalyzer = analyzer;
+
+    if (mounted) {
+      state = AnalysisProgress(
+        gameId: game.id,
+        currentPly: 0,
+        totalPlies: 1,
+      );
+    }
+
+    try {
+      await analyzer.analyzeGame(
+        game,
+        onProgress: (progress) {
+          if (mounted) {
+            state = progress;
+          }
+        },
+      );
+    } catch (_) {
+      // Status is already persisted as 'failed' in AppDatabase by GameAnalyzer.
+    } finally {
+      await analyzer.dispose();
+      if (identical(_activeAnalyzer, analyzer)) {
+        _activeAnalyzer = null;
+      }
+      if (mounted) {
+        state = null;
+      }
+    }
+  }
+
+  /// Immediately cancels the active game analysis if one is running.
+  void cancelAnalysis() {
+    _activeAnalyzer?.cancel();
+    if (mounted) {
+      state = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _activeAnalyzer?.cancel();
+    super.dispose();
+  }
+}
+
+final analysisControllerProvider =
+    StateNotifierProvider<AnalysisController, AnalysisProgress?>((ref) {
+  return AnalysisController(ref);
 });
