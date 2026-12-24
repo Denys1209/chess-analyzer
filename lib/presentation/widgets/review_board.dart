@@ -23,6 +23,7 @@ class ReviewBoard extends StatelessWidget {
     this.interactive = false,
     this.validMoves,
     this.onMovePlayed,
+    this.semanticsLabel,
   });
 
   final double size;
@@ -37,22 +38,30 @@ class ReviewBoard extends StatelessWidget {
   final bool interactive;
   final Map<String, Set<String>>? validMoves;
   final ValueChanged<String>? onMovePlayed;
+  final String? semanticsLabel;
 
   @override
   Widget build(BuildContext context) {
-    return buildPlatformReviewBoard(
-      size: size,
-      fen: fen,
-      whiteAtBottom: whiteAtBottom,
-      lastMoveUci: lastMoveUci,
-      bestMoveUci: bestMoveUci,
-      hintSquare: hintSquare,
-      annotationSymbol: annotationSymbol,
-      annotationColor: annotationColor,
-      annotationSquare: annotationSquare,
-      interactive: interactive,
-      validMoves: validMoves,
-      onMovePlayed: onMovePlayed,
+    final orientationLabel =
+        whiteAtBottom ? 'White at bottom' : 'Black at bottom';
+    final interactiveLabel = interactive ? ', interactive' : '';
+    return Semantics(
+      label: semanticsLabel ?? 'Chessboard, $orientationLabel$interactiveLabel',
+      container: true,
+      child: buildPlatformReviewBoard(
+        size: size,
+        fen: fen,
+        whiteAtBottom: whiteAtBottom,
+        lastMoveUci: lastMoveUci,
+        bestMoveUci: bestMoveUci,
+        hintSquare: hintSquare,
+        annotationSymbol: annotationSymbol,
+        annotationColor: annotationColor,
+        annotationSquare: annotationSquare,
+        interactive: interactive,
+        validMoves: validMoves,
+        onMovePlayed: onMovePlayed,
+      ),
     );
   }
 }

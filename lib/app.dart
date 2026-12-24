@@ -1,74 +1,82 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'presentation/screens/home_screen.dart';
 import 'presentation/screens/insights_screen.dart';
+import 'presentation/theme/app_palette.dart';
 
 /// Root application widget with dark Material 3 styling.
 class ChessAnalyzerApp extends StatelessWidget {
   const ChessAnalyzerApp({super.key});
 
+  static const SystemUiOverlayStyle darkOverlayStyle = SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.light,
+    statusBarBrightness: Brightness.dark,
+    systemNavigationBarColor: Color(0xFF1E293B),
+    systemNavigationBarIconBrightness: Brightness.light,
+  );
+
   static ThemeData buildDarkTheme() {
-    const background = Color(0xFF0F172A);
-    const surface = Color(0xFF1E293B);
-    const border = Color(0xFF334155);
-    const emerald = Color(0xFF10B981);
-    const emeraldLight = Color(0xFF34D399);
+    const palette = AppPalette.dark;
 
     final colorScheme = ColorScheme.fromSeed(
-      seedColor: emerald,
+      seedColor: palette.emerald,
       brightness: Brightness.dark,
-      primary: emerald,
-      secondary: emeraldLight,
-      surface: surface,
-      background: background,
+      primary: palette.emerald,
+      secondary: palette.emeraldLight,
+      surface: palette.surface,
     );
 
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: background,
-      appBarTheme: const AppBarTheme(
-        backgroundColor: background,
-        foregroundColor: Color(0xFFF8FAFC),
+      scaffoldBackgroundColor: palette.background,
+      extensions: const <ThemeExtension<dynamic>>[palette],
+      appBarTheme: AppBarTheme(
+        backgroundColor: palette.background,
+        foregroundColor: palette.textPrimary,
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
+        systemOverlayStyle: darkOverlayStyle,
       ),
       cardTheme: CardThemeData(
-        color: surface,
+        color: palette.surface,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: border),
+          side: BorderSide(color: palette.border),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: surface,
-        hintStyle: const TextStyle(color: Color(0xFF64748B)),
-        prefixIconColor: const Color(0xFF94A3B8),
+        fillColor: palette.surface,
+        hintStyle: TextStyle(color: palette.textMuted),
+        prefixIconColor: palette.textMuted,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 14,
           vertical: 14,
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: border),
+          borderSide: BorderSide(color: palette.border),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: border),
+          borderSide: BorderSide(color: palette.border),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: emerald, width: 1.5),
+          borderSide: BorderSide(color: palette.emerald, width: 1.5),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: emerald,
+          backgroundColor: palette.emerald,
           foregroundColor: const Color(0xFF022C22),
+          minimumSize: const Size(48, 44),
           textStyle: const TextStyle(fontWeight: FontWeight.w700),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
@@ -78,8 +86,9 @@ class ChessAnalyzerApp extends StatelessWidget {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: emeraldLight,
-          side: const BorderSide(color: border),
+          foregroundColor: palette.emeraldLight,
+          minimumSize: const Size(48, 44),
+          side: BorderSide(color: palette.border),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
@@ -87,21 +96,21 @@ class ChessAnalyzerApp extends StatelessWidget {
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: surface,
-        indicatorColor: emerald.withOpacity(0.2),
+        backgroundColor: palette.surface,
+        indicatorColor: palette.emerald.withValues(alpha: 0.2),
         surfaceTintColor: Colors.transparent,
-        labelTextStyle: MaterialStateProperty.resolveWith<TextStyle>((states) {
-          final isSelected = states.contains(MaterialState.selected);
+        labelTextStyle: WidgetStateProperty.resolveWith<TextStyle>((states) {
+          final isSelected = states.contains(WidgetState.selected);
           return TextStyle(
             fontSize: 12,
             fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-            color: isSelected ? emeraldLight : const Color(0xFF94A3B8),
+            color: isSelected ? palette.emeraldLight : palette.textMuted,
           );
         }),
-        iconTheme: MaterialStateProperty.resolveWith<IconThemeData>((states) {
-          final isSelected = states.contains(MaterialState.selected);
+        iconTheme: WidgetStateProperty.resolveWith<IconThemeData>((states) {
+          final isSelected = states.contains(WidgetState.selected);
           return IconThemeData(
-            color: isSelected ? emeraldLight : const Color(0xFF94A3B8),
+            color: isSelected ? palette.emeraldLight : palette.textMuted,
           );
         }),
       ),
@@ -110,11 +119,15 @@ class ChessAnalyzerApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Chess Analyzer',
-      debugShowCheckedModeBanner: false,
-      theme: buildDarkTheme(),
-      home: const MainNavigationShell(),
+    SystemChrome.setSystemUIOverlayStyle(darkOverlayStyle);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: darkOverlayStyle,
+      child: MaterialApp(
+        title: 'Chess Analyzer',
+        debugShowCheckedModeBanner: false,
+        theme: buildDarkTheme(),
+        home: const MainNavigationShell(),
+      ),
     );
   }
 }
@@ -140,6 +153,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     return Scaffold(
       body: IndexedStack(
         index: _selectedIndex,
@@ -148,30 +162,37 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
           InsightsScreen(),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        key: const Key('main_navigation_bar'),
-        height: 60,
-        selectedIndex: _selectedIndex,
-        onDestinationSelected: (index) {
-          if (index == _selectedIndex) return;
-          setState(() {
-            _selectedIndex = index;
-          });
-        },
-        destinations: const [
-          NavigationDestination(
-            key: Key('nav_games'),
-            icon: Icon(Icons.sports_esports_outlined),
-            selectedIcon: Icon(Icons.sports_esports_rounded),
-            label: 'Games',
+      bottomNavigationBar: ColoredBox(
+        color: palette.surface,
+        child: SafeArea(
+          top: false,
+          child: NavigationBar(
+            key: const Key('main_navigation_bar'),
+            height: 64,
+            selectedIndex: _selectedIndex,
+            onDestinationSelected: (index) {
+              if (index == _selectedIndex) return;
+              HapticFeedback.selectionClick();
+              setState(() {
+                _selectedIndex = index;
+              });
+            },
+            destinations: const [
+              NavigationDestination(
+                key: Key('nav_games'),
+                icon: Icon(Icons.sports_esports_outlined),
+                selectedIcon: Icon(Icons.sports_esports_rounded),
+                label: 'Games',
+              ),
+              NavigationDestination(
+                key: Key('nav_insights'),
+                icon: Icon(Icons.insights_outlined),
+                selectedIcon: Icon(Icons.insights_rounded),
+                label: 'Insights',
+              ),
+            ],
           ),
-          NavigationDestination(
-            key: Key('nav_insights'),
-            icon: Icon(Icons.insights_outlined),
-            selectedIcon: Icon(Icons.insights_rounded),
-            label: 'Insights',
-          ),
-        ],
+        ),
       ),
     );
   }

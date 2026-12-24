@@ -1,4 +1,5 @@
 import 'package:chessground/chessground.dart' as cg;
+import 'package:dartchess/dartchess.dart' as dc;
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter/material.dart';
 
@@ -22,6 +23,14 @@ Widget buildPlatformReviewBoard({
       (parts.length >= 2 && parts[1] == 'b') ? cg.Side.black : cg.Side.white;
   final orientation = whiteAtBottom ? cg.Side.white : cg.Side.black;
 
+  bool isCheck = false;
+  try {
+    final setup = dc.Setup.parseFen(fen);
+    isCheck = dc.Chess.fromSetup(setup).isCheck;
+  } catch (_) {
+    isCheck = false;
+  }
+
   cg.Move? lastMove;
   if (lastMoveUci != null && lastMoveUci.trim().length >= 4) {
     lastMove = cg.Move.fromUci(lastMoveUci.trim());
@@ -35,7 +44,7 @@ Widget buildPlatformReviewBoard({
     if (orig != dest) {
       shapeSet.add(
         cg.Arrow(
-          color: const Color(0xCC10B981),
+          color: const Color(0xDD38BDF8),
           orig: orig,
           dest: dest,
           scale: 0.9,
@@ -90,7 +99,7 @@ Widget buildPlatformReviewBoard({
         colorScheme: cg.BoardColorScheme.green,
         enableCoordinates: true,
         animationDuration: Duration(milliseconds: 180),
-        autoQueenPromotion: true,
+        autoQueenPromotion: false,
         showLastMove: true,
         showValidMoves: true,
       ),
@@ -99,6 +108,7 @@ Widget buildPlatformReviewBoard({
         orientation: orientation,
         fen: fen,
         sideToMove: sideToMove,
+        isCheck: isCheck,
         lastMove: lastMove,
         validMoves: cgValidMoves,
         shapes: shapes,

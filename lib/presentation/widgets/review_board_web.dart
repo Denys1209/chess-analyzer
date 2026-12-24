@@ -98,7 +98,7 @@ class _WebReviewBoardState extends State<_WebReviewBoard> {
     return pieces;
   }
 
-  void _handleSquareTap(String sq) {
+  Future<void> _handleSquareTap(String sq, Map<String, String> pieces) async {
     if (!widget.interactive) return;
     final valid = widget.validMoves ?? const <String, Set<String>>{};
 
@@ -106,7 +106,18 @@ class _WebReviewBoardState extends State<_WebReviewBoard> {
       final targets = valid[_selectedSquare!];
       if (targets != null && targets.contains(sq)) {
         final from = _selectedSquare!;
+        final movingPiece = pieces[from];
+        final isWhitePromo = movingPiece == 'P' && sq.endsWith('8');
+        final isBlackPromo = movingPiece == 'p' && sq.endsWith('1');
         setState(() => _selectedSquare = null);
+
+        if (isWhitePromo || isBlackPromo) {
+          final promo = await _showPromotionDialog(isWhite: isWhitePromo);
+          if (!mounted || promo == null) return;
+          widget.onMovePlayed?.call('$from$sq$promo');
+          return;
+        }
+
         widget.onMovePlayed?.call('$from$sq');
         return;
       }
@@ -121,18 +132,82 @@ class _WebReviewBoardState extends State<_WebReviewBoard> {
     }
   }
 
+  Future<String?> _showPromotionDialog({required bool isWhite}) {
+    final options = isWhite
+        ? const [
+            ('q', 'Q', 'Queen'),
+            ('r', 'R', 'Rook'),
+            ('b', 'B', 'Bishop'),
+            ('n', 'N', 'Knight'),
+          ]
+        : const [
+            ('q', 'q', 'Queen'),
+            ('r', 'r', 'Rook'),
+            ('b', 'b', 'Bishop'),
+            ('n', 'n', 'Knight'),
+          ];
+
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          key: const Key('web_promotion_dialog'),
+          backgroundColor: const Color(0xFF1E293B),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: Color(0xFF334155)),
+          ),
+          title: const Text(
+            'Choose Promotion',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFFF8FAFC),
+            ),
+          ),
+          content: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              for (final (uciChar, fenChar, label) in options)
+                Semantics(
+                  button: true,
+                  label: 'Promote to $label',
+                  child: InkWell(
+                    key: Key('promote_$uciChar'),
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => Navigator.of(dialogContext).pop(uciChar),
+                    child: Container(
+                      width: 52,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0F172A),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFF334155)),
+                      ),
+                      alignment: Alignment.center,
+                      child: _PieceGlyph(fenChar: fenChar, squareSize: 44),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pieces = _parsePieces(widget.fen);
     final sqSize = widget.size / 8.0;
-    final lastFrom = (widget.lastMoveUci != null &&
-            widget.lastMoveUci!.length >= 4)
-        ? widget.lastMoveUci!.substring(0, 2)
-        : null;
-    final lastTo = (widget.lastMoveUci != null &&
-            widget.lastMoveUci!.length >= 4)
-        ? widget.lastMoveUci!.substring(2, 4)
-        : null;
+    final lastFrom =
+        (widget.lastMoveUci != null && widget.lastMoveUci!.length >= 4)
+            ? widget.lastMoveUci!.substring(0, 2)
+            : null;
+    final lastTo =
+        (widget.lastMoveUci != null && widget.lastMoveUci!.length >= 4)
+            ? widget.lastMoveUci!.substring(2, 4)
+            : null;
 
     final normalizedHint = widget.hintSquare?.trim().toLowerCase();
     final legalDests = (_selectedSquare != null && widget.interactive)
@@ -160,7 +235,8 @@ class _WebReviewBoardState extends State<_WebReviewBoard> {
                     final sq = '$fileChar$rankChar';
                     final isLight = (fileIdx + rankIdx).isOdd;
                     final isLastMove = sq == lastFrom || sq == lastTo;
-                    final isHint = normalizedHint != null && sq == normalizedHint;
+                    final isHint =
+                        normalizedHint != null && sq == normalizedHint;
                     final isSelected = sq == _selectedSquare;
                     final isLegalDest = legalDests.contains(sq);
                     final piece = pieces[sq];
@@ -182,7 +258,7 @@ class _WebReviewBoardState extends State<_WebReviewBoard> {
                     }
                     if (isSelected) {
                       squareColor = Color.alphaBlend(
-                        const Color(0xAA10B981),
+                        const Color(0xAA38BDF8),
                         squareColor,
                       );
                     }
@@ -194,7 +270,7 @@ class _WebReviewBoardState extends State<_WebReviewBoard> {
                     return GestureDetector(
                       key: Key('board_sq_$sq'),
                       onTap: widget.interactive
-                          ? () => _handleSquareTap(sq)
+                          ? () => _handleSquareTap(sq, pieces)
                           : null,
                       child: Container(
                         width: sqSize,
@@ -391,7 +467,7 @@ class _BestMoveArrowPainter extends CustomPainter {
     );
 
     final shaftPaint = Paint()
-      ..color = const Color(0xCC10B981)
+      ..color = const Color(0xDD38BDF8)
       ..strokeWidth = sqSize * 0.19
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
@@ -401,17 +477,25 @@ class _BestMoveArrowPainter extends CustomPainter {
     final headPath = Path()
       ..moveTo(to.dx, to.dy)
       ..lineTo(
-        to.dx - headLength * math.cos(angle) + (headWidth / 2) * math.sin(angle),
-        to.dy - headLength * math.sin(angle) - (headWidth / 2) * math.cos(angle),
+        to.dx -
+            headLength * math.cos(angle) +
+            (headWidth / 2) * math.sin(angle),
+        to.dy -
+            headLength * math.sin(angle) -
+            (headWidth / 2) * math.cos(angle),
       )
       ..lineTo(
-        to.dx - headLength * math.cos(angle) - (headWidth / 2) * math.sin(angle),
-        to.dy - headLength * math.sin(angle) + (headWidth / 2) * math.cos(angle),
+        to.dx -
+            headLength * math.cos(angle) -
+            (headWidth / 2) * math.sin(angle),
+        to.dy -
+            headLength * math.sin(angle) +
+            (headWidth / 2) * math.cos(angle),
       )
       ..close();
 
     final headPaint = Paint()
-      ..color = const Color(0xDD10B981)
+      ..color = const Color(0xEE38BDF8)
       ..style = PaintingStyle.fill;
     canvas.drawPath(headPath, headPaint);
   }
@@ -452,6 +536,8 @@ class _AnnotationBadgeOverlay extends StatelessWidget {
         .clamp(2.0, squareSize * 8 - badgeSize - 2.0);
     final top = (row * squareSize - badgeSize * 0.15)
         .clamp(2.0, squareSize * 8 - badgeSize - 2.0);
+    final fgColor =
+        color.computeLuminance() > 0.45 ? const Color(0xFF0F172A) : Colors.white;
 
     return Positioned(
       left: left,
@@ -480,10 +566,10 @@ class _AnnotationBadgeOverlay extends StatelessWidget {
               padding: const EdgeInsets.all(2),
               child: Text(
                 symbol,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w900,
-                  color: Colors.white,
+                  color: fgColor,
                   height: 1.0,
                 ),
               ),
