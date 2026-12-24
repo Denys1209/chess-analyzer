@@ -1,0 +1,272 @@
+import 'dart:convert';
+
+import 'package:chess_analyzer/app.dart';
+import 'package:chess_analyzer/data/db/app_database.dart';
+import 'package:chess_analyzer/data/remote/chesscom_api_client.dart';
+import 'package:chess_analyzer/presentation/providers/app_providers.dart';
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+http.Client _createMockHttpClient() {
+  return MockClient((request) async {
+    final path = request.url.path;
+
+    if (path.contains('/player/unknownplayer/')) {
+      return http.Response('Not found', 404);
+    }
+
+    if (path.endsWith('/player/hikaru/games/archives')) {
+      return http.Response(
+        jsonEncode({
+          'archives': [
+            'https://api.chess.com/pub/player/hikaru/games/2026/09',
+            'https://api.chess.com/pub/player/hikaru/games/2026/10',
+            'https://api.chess.com/pub/player/hikaru/games/2026/11',
+          ],
+        }),
+        200,
+      );
+    }
+
+    if (path.endsWith('/2026/11')) {
+      return http.Response(
+        jsonEncode({
+          'games': [
+            {
+              'url': 'https://www.chess.com/game/live/1',
+              'rules': 'chess',
+              'pgn':
+                  '[ECO "B90"]\n[ECOUrl "https://www.chess.com/openings/Sicilian-Defense-Najdorf-Variation"]\n[Result "1-0"]\n\n1. e4 c5 1-0',
+              'time_control': '180',
+              'time_class': 'blitz',
+              'end_time': 1732500000,
+              'white': {
+                'username': 'Hikaru',
+                'rating': 3290,
+                'result': 'win',
+              },
+              'black': {
+                'username': 'DanielNaroditsky',
+                'rating': 3210,
+                'result': 'resigned',
+              },
+            },
+          ],
+        }),
+        200,
+      );
+    }
+
+    if (path.endsWith('/2026/10')) {
+      return http.Response(
+        jsonEncode({
+          'games': [
+            {
+              'url': 'https://www.chess.com/game/live/2',
+              'rules': 'chess',
+              'pgn': '[ECO "C65"]\n[Result "1-0"]\n\n1. e4 e5 1-0',
+              'time_control': '600',
+              'time_class': 'rapid',
+              'end_time': 1731500000,
+              'white': {
+                'username': 'MagnusCarlsen',
+                'rating': 3310,
+                'result': 'win',
+              },
+              'black': {
+                'username': 'Hikaru',
+                'rating': 3285,
+                'result': 'checkmated',
+              },
+            },
+          ],
+        }),
+        200,
+      );
+    }
+
+    if (path.endsWith('/2026/09')) {
+      return http.Response(
+        jsonEncode({
+          'games': [
+            {
+              'url': 'https://www.chess.com/game/live/3',
+              'rules': 'chess',
+              'pgn': '[Result "1/2-1/2"]\n\n1. d4 d5 1/2-1/2',
+              'time_control': '60',
+              'time_class': 'bullet',
+              'end_time': 1730500000,
+              'white': {
+                'username': 'Hikaru',
+                'rating': 3300,
+                'result': 'agreed',
+              },
+              'black': {
+                'username': 'Firouzja2003',
+                'rating': 3280,
+                'result': 'agreed',
+              },
+            },
+          ],
+        }),
+        200,
+      );
+    }
+
+    return http.Response('Not found', 404);
+  });
+}
+
+void main() {
+  late AppDatabase db;
+
+  setUp(() {
+    db = AppDatabase(NativeDatabase.memory());
+  });
+
+  Widget buildTestApp() {
+    return ProviderScope(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        chessComApiClientProvider.overrideWithValue(
+          ChessComApiClient(
+            httpClient: _createMockHttpClient(),
+            sendUserAgentHeader: true,
+          ),
+        ),
+      ],
+      child: const ChessAnalyzerApp(),
+    );
+  }
+
+  group('HomeScreen', () {
+    testWidgets('renders empty state, validates empty input, and syncs games',
+        (tester) async {
+      await tester.pumpWidget(buildTestApp());
+      await tester.pumpAndSettle();
+
+      expect(find.text('Chess Analyzer'), findsOneWidget);
+      expect(find.text('Offline-First Chess Review'), findsOneWidget);
+
+      // Tapping Sync with empty username displays error banner.
+      await tester.tap(find.byKey(const Key('sync_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Please enter a Chess.com username.'), findsOneWidget);
+
+      // Dismiss error banner.
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('Please enter a Chess.com username.'), findsNothing);
+
+      // Enter username and sync latest 2 archives.
+      await tester.enterText(find.byKey(const Key('username_input')), 'hikaru');
+      await tester.tap(find.byKey(const Key('sync_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('2 games'), findsOneWidget);
+      expect(find.text('WIN'), findsOneWidget);
+      expect(find.text('LOSS'), findsOneWidget);
+      expect(find.text('Blitz'), findsOneWidget);
+      expect(find.text('Rapid'), findsOneWidget);
+      expect(find.text('B90 · Sicilian Defense Najdorf Variation'),
+          findsOneWidget);
+      expect(find.text('Pending'), findsNWidgets(2));
+      expect(find.byKey(const Key('load_older_button')), findsOneWidget);
+
+      // Tap "Load Older" to fetch the 3rd archive.
+      await tester.ensureVisible(find.byKey(const Key('load_older_button')));
+      await tester.tap(find.byKey(const Key('load_older_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('3 games'), findsOneWidget);
+      expect(find.text('DRAW'), findsOneWidget);
+      expect(find.text('Bullet'), findsOneWidget);
+      expect(find.byKey(const Key('load_older_button')), findsNothing);
+
+      // Unmount so Drift's StreamQueryStore cleanup timer fires cleanly.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
+      await db.close();
+    });
+
+    testWidgets('shows API error banner when player is not found',
+        (tester) async {
+      await tester.pumpWidget(buildTestApp());
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('username_input')),
+        'unknownplayer',
+      );
+      await tester.tap(find.byKey(const Key('sync_button')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Player or archive not found on Chess.com.'),
+        findsOneWidget,
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
+      await db.close();
+    });
+
+    testWidgets('displays analyzed accuracy and status badges on game cards',
+        (tester) async {
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/777',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Carlsen',
+          whiteRating: 3300,
+          blackRating: 3320,
+          result: '1-0',
+          timeControl: '86400',
+          timeClass: 'daily',
+          playedAt: 1732500000,
+          pgn: '1. e4 e5 1-0',
+        ),
+      ]);
+      final stored = (await db.getGamesForUser('hikaru')).single;
+      await db.saveGameAnalysis(
+        gameId: stored.id,
+        whiteAccuracy: 94.2,
+        blackAccuracy: 88.6,
+        moveEntries: const [],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            activeUsernameProvider.overrideWith((ref) => 'hikaru'),
+            chessComApiClientProvider.overrideWithValue(
+              ChessComApiClient(
+                httpClient: _createMockHttpClient(),
+                sendUserAgentHeader: true,
+              ),
+            ),
+          ],
+          child: const ChessAnalyzerApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Daily'), findsOneWidget);
+      expect(find.text('Analyzed'), findsOneWidget);
+      expect(find.text('94.2%'), findsOneWidget);
+      expect(find.text('88.6%'), findsOneWidget);
+      expect(find.text('Standard Chess'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
+      await db.close();
+    });
+  });
+}
