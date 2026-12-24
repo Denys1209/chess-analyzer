@@ -15,6 +15,11 @@
     "A bold, brilliant idea: {played} pins the {targetPiece} to the {secondaryTargetPiece} along the line from {square}.",
     "Inspired play! Putting your {piece} on {square} freezes the {targetPiece} in front of the {secondaryTargetPiece}."
   ],
+  "brilliant:finds_discovered_attack": [
+    "Brilliant! {played} unleashes a lethal discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}.",
+    "Stunning sacrifice! Clearing the line with {played} exposes the {targetPiece} on {targetSquare} to your {piece}.",
+    "What a shot! {played} opens a devastating discovered attack on the {targetPiece} at {targetSquare}."
+  ],
   "brilliant:discovered_attack": [
     "Brilliant! {played} unleashes a lethal discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}.",
     "Stunning sacrifice! Clearing the line with {played} exposes the {targetPiece} on {targetSquare} to your {piece}.",
@@ -25,9 +30,19 @@
     "Inspired tactic! After {played}, the opponent's {piece} on {square} is completely cornered.",
     "A dazzling resource: {played} cuts off every retreat for the {piece} on {square}."
   ],
+  "brilliant:material_swing_loss": [
+    "Brilliant sacrifice! {played} gives up {material} upfront to seize an overwhelming attack.",
+    "Fearless and accurate: {played} invests {material} for decisive initiative and tactical pressure.",
+    "A stunningly deep shot! {played} sacrifices {material} to blow the position wide open."
+  ],
+  "brilliant:material_swing_gain": [
+    "Brilliant! {played} uncovers a forcing tactical sequence that wins {material}.",
+    "Fearless and accurate: {played} turns a bold tactical strike into a clean gain of {material}.",
+    "A stunningly deep shot! {played} wins {material} after the forcing sequence settles."
+  ],
   "brilliant:material_swing": [
-    "Brilliant sacrifice! {played} gives up material upfront to come out ahead by {material} after the forcing sequence.",
-    "Fearless and accurate: {played} turns a bold sacrifice into a decisive tactical advantage.",
+    "Brilliant sacrifice! {played} turns a bold tactical idea into a decisive advantage after the forcing sequence.",
+    "Fearless and accurate: {played} transforms the position in your favor.",
     "A stunningly deep shot! {played} looks risky at first glance, yet it works out cleanly in your favor."
   ],
   "brilliant:positional_fallback": [
@@ -45,6 +60,11 @@
     "Nice precision! Putting your {piece} on {square} creates a punishing pin against the {targetPiece}.",
     "Well spotted! {played} ties down the {targetPiece} in front of the {secondaryTargetPiece}."
   ],
+  "great:finds_discovered_attack": [
+    "Great move! {played} uncovers a powerful discovered attack from your {piece} on {square} toward the {targetPiece} on {targetSquare}.",
+    "Clinical tactic! Moving out of the way with {played} opens fire on the {targetPiece} at {targetSquare}.",
+    "Well found! {played} unleashes your {piece} on {square} directly onto the {targetPiece}."
+  ],
   "great:discovered_attack": [
     "Great move! {played} uncovers a powerful discovered attack from your {piece} on {square} toward the {targetPiece} on {targetSquare}.",
     "Clinical tactic! Moving out of the way with {played} opens fire on the {targetPiece} at {targetSquare}.",
@@ -55,9 +75,19 @@
     "Sharp play! After {played}, the enemy {piece} on {square} has nowhere to run.",
     "You nailed the key resource: {played} seals the fate of the {piece} on {square}."
   ],
+  "great:material_swing_gain": [
+    "Great move! {played} is the only line that wins {material} in the tactical sequence.",
+    "Crucial find! {played} navigates the complications and wins {material}.",
+    "Clutch decision: {played} punishes the position cleanly to come out ahead by {material}."
+  ],
+  "great:material_swing_loss": [
+    "Great move! {played} limits the damage to {material} in a sharp tactical sequence.",
+    "Crucial find! Even though {played} concedes {material}, it is the only way to stay in the fight.",
+    "Clutch defense: {played} gives up {material} to avoid an even worse collapse."
+  ],
   "great:material_swing": [
     "Great move! {played} was the one line that keeps you firmly on top in the tactical sequence.",
-    "Crucial find! {played} navigates the complications and swings the balance by {material}.",
+    "Crucial find! {played} navigates the complications and shifts the balance by {material}.",
     "Clutch decision: {played} punishes the position cleanly and shifts {material}."
   ],
   "best:finds_fork": [
@@ -70,6 +100,11 @@
     "Accurate play: placing your {piece} on {square} locks down the {targetPiece}.",
     "Top engine choice! {played} puts immediate pressure on the pinned {targetPiece} at {targetSquare}."
   ],
+  "best:finds_discovered_attack": [
+    "Best move! {played} opens a discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}.",
+    "Clean tactics: {played} clears the line for your {piece} to target the {targetPiece}.",
+    "Top choice! Uncovering your {piece} on {square} puts the enemy {targetPiece} under fire."
+  ],
   "best:discovered_attack": [
     "Best move! {played} opens a discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}.",
     "Clean tactics: {played} clears the line for your {piece} to target the {targetPiece}.",
@@ -79,6 +114,16 @@
     "Best move! {played} traps the enemy {piece} on {square}.",
     "Exact play: after {played}, the opponent's {piece} on {square} cannot escape safely.",
     "Right on target! {played} leaves the {piece} on {square} completely boxed in."
+  ],
+  "best:material_swing_gain": [
+    "Best move! {played} captures the key tactical opportunity and wins {material}.",
+    "Strong choice: {played} comes out ahead by {material} once the sequence settles.",
+    "Top move! {played} wins {material} cleanly."
+  ],
+  "best:material_swing_loss": [
+    "Best move! {played} concedes {material}, which is the best available outcome in this sequence.",
+    "Accurate defense: {played} limits the material loss to {material}.",
+    "Top engine choice: {played} gives up {material} to keep the best practical chances."
   ],
   "best:material_swing": [
     "Best move! {played} captures the key tactical opportunity and shifts {material}.",
@@ -120,6 +165,26 @@
     "After {played}, the opponent can pin your {targetPiece} to your {secondaryTargetPiece} from {square}. {best} was steadier.",
     "This walks into a pin on {targetSquare}; {best} kept your pieces free."
   ],
+  "inaccuracy:allows_discovered_attack": [
+    "Inaccuracy: {played} allows a tricky discovered attack from the {piece} on {square} onto your {targetPiece} at {targetSquare}. {best} was safer.",
+    "Watch the hidden line: after {played}, the opponent can uncover their {piece} on {square} against your {targetPiece}. {best} prevented it.",
+    "This leaves your {targetPiece} on {targetSquare} exposed to a discovered attack; {best} kept everything shielded."
+  ],
+  "inaccuracy:missed_discovered_attack": [
+    "Inaccuracy: {played} passes up a discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}. {best} was sharper.",
+    "You had a tactical jab available: {best} uncovered your {piece} on {square} toward the {targetPiece} at {targetSquare}.",
+    "A missed tactical opening—{best} would have unleashed a discovered attack on {targetSquare}."
+  ],
+  "inaccuracy:material_swing_loss": [
+    "Inaccuracy: {played} loses {material} after the tactical sequence. {best} kept the material level.",
+    "A slight slip: {played} drops {material}, whereas {best} held the balance.",
+    "This costs {material} once the exchanges finish; {best} was cleaner."
+  ],
+  "inaccuracy:material_swing_gain": [
+    "Inaccuracy: {played} misses a chance to win {material}. {best} was sharper.",
+    "You had a concrete gain available: {best} would have won {material} instead of {played}.",
+    "A small missed tactic—{best} picked up {material}."
+  ],
   "inaccuracy:positional_fallback": [
     "A slight inaccuracy: {played} loses a bit of momentum while {positionalPhrase}. {best} kept more pressure.",
     "Not bad, though {played} is a touch passive. {best} gave your pieces more activity.",
@@ -155,6 +220,16 @@
     "After {played}, the opponent's {piece} on {square} pins your {targetPiece} to the {secondaryTargetPiece}. {best} was much safer.",
     "This hands over a nasty pin on {targetSquare}; {best} kept your setup intact."
   ],
+  "mistake:allows_discovered_attack": [
+    "Mistake: {played} allows a dangerous discovered attack from the {piece} on {square} against your {targetPiece} on {targetSquare}. {best} avoided the trouble.",
+    "Watch the hidden line! {played} exposes your {targetPiece} on {targetSquare} to a discovered attack from the {piece} on {square}. {best} was stronger.",
+    "This runs into a discovered attack from {square} against your {targetPiece}; {best} kept things under control."
+  ],
+  "mistake:missed_discovered_attack": [
+    "Mistake: {played} misses a strong discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}. {best} was much stronger.",
+    "You overlooked a hidden tactic—{best} would have uncovered your {piece} on {square} onto the {targetPiece} at {targetSquare}.",
+    "A missed discovered attack: {best} cleared the line for your {piece} on {square} instead of {played}."
+  ],
   "mistake:discovered_attack": [
     "Mistake: {played} allows a dangerous discovered attack from the {piece} on {square} against the {targetPiece} on {targetSquare}. {best} avoided the trouble.",
     "Watch the hidden line! {played} exposes the {targetPiece} on {targetSquare} to a discovered attack. {best} was stronger.",
@@ -164,6 +239,16 @@
     "Mistake: {played} leaves your {piece} on {square} trapped with no safe retreat. {best} gave it an escape.",
     "Your {piece} on {square} gets cornered after {played}. Playing {best} kept it out of danger.",
     "Careful—{played} traps the {piece} on {square}; {best} was much safer."
+  ],
+  "mistake:material_swing_loss": [
+    "Mistake: {played} loses {material} after the forcing sequence. {best} kept the balance.",
+    "Tactical slip: {played} drops {material} once the exchanges settle. {best} was the stronger continuation.",
+    "This costs {material} after the tactics play out; {best} held the position together."
+  ],
+  "mistake:material_swing_gain": [
+    "Mistake: {played} misses a forcing line that would have won {material}. {best} was much stronger.",
+    "You overlooked a material gain: {best} won {material}, whereas {played} lets the opponent off the hook.",
+    "A costly miss—{best} would have picked up {material} instead of {played}."
   ],
   "mistake:material_swing": [
     "Mistake: {played} drops {material} after the forcing sequence. {best} kept the balance.",
@@ -200,6 +285,16 @@
     "Severe bind: after {played}, the enemy {piece} on {square} pins your {targetPiece} to your {secondaryTargetPiece}. {best} avoided it.",
     "This hands your opponent a winning pin on {targetSquare}; {best} was far safer."
   ],
+  "blunder:allows_discovered_attack": [
+    "Blunder! {played} walks into a crushing discovered attack from the {piece} on {square} against your {targetPiece} on {targetSquare}. {best} stopped it.",
+    "Hidden danger! After {played}, the opponent uncovers a lethal attack from {square} onto your {targetPiece} at {targetSquare}. {best} was required.",
+    "This allows a devastating discovered attack from {square} against your {targetPiece}; {best} kept the position safe."
+  ],
+  "blunder:missed_discovered_attack": [
+    "Blunder! {played} misses a winning discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}. {best} was decisive.",
+    "Big tactical miss: {best} uncovered your {piece} on {square} directly onto the {targetPiece} at {targetSquare}.",
+    "You had a crushing discovered attack with {best} targeting the {targetPiece} on {targetSquare}, but {played} lets it slip."
+  ],
   "blunder:discovered_attack": [
     "Blunder! {played} walks into a crushing discovered attack from the {piece} on {square} against the {targetPiece} on {targetSquare}. {best} stopped it.",
     "Hidden danger! {played} unleashes a lethal discovered attack on {targetSquare}. {best} was required.",
@@ -209,6 +304,16 @@
     "Blunder! {played} traps your {piece} on {square} with no way out. {best} saved it.",
     "Your {piece} on {square} is completely trapped after {played}. {best} kept an escape route open.",
     "Costly error: {played} leaves the {piece} on {square} stranded; {best} was much better."
+  ],
+  "blunder:material_swing_loss": [
+    "Blunder! {played} loses {material} in the resulting tactics. {best} kept you in the fight.",
+    "Heavy material loss: {played} gives up {material}. Playing {best} was far stronger.",
+    "This drops {material} to your opponent; {best} avoided the collapse."
+  ],
+  "blunder:material_swing_gain": [
+    "Blunder! {played} misses a winning tactic that would have gained {material}. {best} was decisive.",
+    "Huge missed chance: {best} won {material} on the spot, whereas {played} lets your opponent survive.",
+    "You had a concrete win of {material} with {best} instead of {played}."
   ],
   "blunder:material_swing": [
     "Blunder! {played} loses {material} in the resulting tactics. {best} kept you in the fight.",
@@ -224,6 +329,21 @@
     "Missed tactic! {best} would have launched a {piece} fork on {square} against the {targetPiece} and {secondaryTargetPiece}.",
     "You let your opponent off the hook—{best} forked the {targetPiece} on {targetSquare} and {secondaryTargetPiece} on {secondaryTargetSquare}.",
     "A golden chance slipped by: {best} hit both the {targetPiece} and {secondaryTargetPiece} with a fork."
+  ],
+  "miss:missed_discovered_attack": [
+    "Missed tactic! {best} would have uncovered a discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}.",
+    "You let your opponent escape—{best} cleared the line for your {piece} on {square} to strike the {targetPiece}.",
+    "A golden chance slipped by: {best} launched a winning discovered attack on {targetSquare}."
+  ],
+  "miss:material_swing_gain": [
+    "Missed opportunity! {best} would have won {material}, while {played} lets the opponent off the hook.",
+    "You had a concrete tactic: {best} gained {material} instead of settling for {played}.",
+    "A big chance missed—{best} punished the previous mistake for {material}."
+  ],
+  "miss:material_swing_loss": [
+    "Missed opportunity! {played} ends up losing {material}, whereas {best} kept you on top.",
+    "Instead of winning the position with {best}, {played} drops {material}.",
+    "A costly turn—{played} gives up {material} when {best} kept the advantage."
   ],
   "miss:material_swing": [
     "Missed opportunity! {best} would have won {material}, while {played} lets the opponent off the hook.",
@@ -315,6 +435,21 @@
     "Putting your {piece} on {square} locks down the {targetPiece}.",
     "Strong pressure: {played} ties the {targetPiece} to the {secondaryTargetPiece}."
   ],
+  "default:finds_discovered_attack": [
+    "{played} unleashes a discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}.",
+    "Opening the line with {played} brings your {piece} on {square} directly against the {targetPiece}.",
+    "Nice tactic: {played} uncovers an attack on the {targetPiece} at {targetSquare}."
+  ],
+  "default:allows_discovered_attack": [
+    "{played} allows a discovered attack from the {piece} on {square} against your {targetPiece} on {targetSquare}. {best} avoided it.",
+    "After {played}, your {targetPiece} on {targetSquare} is exposed to a discovered attack from {square}.",
+    "Watch the hidden line—{played} walks into a discovered attack on {targetSquare} instead of {best}."
+  ],
+  "default:missed_discovered_attack": [
+    "{played} misses a discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}. {best} found it.",
+    "{best} would have uncovered your {piece} on {square} directly onto the {targetPiece} at {targetSquare}.",
+    "A discovered attack on {targetSquare} was available with {best}."
+  ],
   "default:discovered_attack": [
     "{played} involves a discovered attack from the {piece} on {square} onto the {targetPiece} at {targetSquare}.",
     "Opening the line brings the {piece} on {square} directly against the {targetPiece}.",
@@ -324,6 +459,16 @@
     "The {piece} on {square} is trapped with no safe escape squares.",
     "After {played}, the {piece} on {square} has nowhere safe to go.",
     "The {piece} on {square} is completely boxed in."
+  ],
+  "default:material_swing_loss": [
+    "{played} loses {material} after the tactical sequence.",
+    "When the tactics around {played} settle, you lose {material}.",
+    "The sequence after {played} costs {material}."
+  ],
+  "default:material_swing_gain": [
+    "{played} wins {material} in the resulting tactical sequence.",
+    "When the tactics around {played} settle, you come out ahead by {material}.",
+    "The sequence after {played} gains {material}."
   ],
   "default:material_swing": [
     "{played} shifts the material balance by {material}.",
