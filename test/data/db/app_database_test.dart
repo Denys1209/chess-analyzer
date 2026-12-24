@@ -242,5 +242,61 @@ void main() {
       expect(await db.getGamesForUser('hikaru'), isEmpty);
       expect(await db.getMovesForGame(game.id), isEmpty);
     });
+
+    test('schema v2 creates secondary indexes idx_moves_game_ply and idx_games_user_played',
+        () async {
+      final indexRows = await db.customSelect(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_moves_game_ply', 'idx_games_user_played')",
+      ).get();
+      final indexNames = indexRows.map((r) => r.read<String>('name')).toSet();
+      expect(
+        indexNames,
+        containsAll(['idx_moves_game_ply', 'idx_games_user_played']),
+      );
+
+      final planRows = await db.customSelect(
+        "EXPLAIN QUERY PLAN SELECT * FROM games WHERE username = 'hikaru' ORDER BY played_at DESC",
+      ).get();
+      final planText = planRows.map((r) => r.data.values.join(' ')).join('\n');
+      expect(planText, contains('idx_games_user_played'));
+    });
+
+    test('resetStaleRunningGames resets only running games back to pending',
+        () async {
+      await db.insertGamesIgnoreDuplicates([
+        _sampleGame(url: 'https://www.chess.com/game/live/51', playedAt: 100),
+        _sampleGame(url: 'https://www.chess.com/game/live/52', playedAt: 200),
+        _sampleGame(url: 'https://www.chess.com/game/live/53', playedAt: 300),
+        _sampleGame(url: 'https://www.chess.com/game/live/54', playedAt: 400),
+      ]);
+      final all = await db.getGamesForUser('hikaru');
+      await db.updateAnalysisStatus(all[0].id, 'running');
+      await db.updateAnalysisStatus(all[1].id, 'done');
+      await db.updateAnalysisStatus(all[2].id, 'failed');
+      // all[3] remains 'pending'
+
+      final resetCount = await db.resetStaleRunningGames();
+      expect(resetCount, 1);
+
+      final after = await db.getGamesForUser('hikaru');
+      expect(after[0].analysisStatus, 'pending');
+      expect(after[1].analysisStatus, 'done');
+      expect(after[2].analysisStatus, 'failed');
+      expect(after[3].analysisStatus, 'pending');
+    });
+
+    test('AppSettings persists and normalizes last_username across updates',
+        () async {
+      expect(await db.getLastUsername(), isNull);
+
+      await db.setLastUsername('  Hikaru  ');
+      expect(await db.getLastUsername(), 'hikaru');
+
+      await db.setLastUsername('MagnusCarlsen');
+      expect(await db.getLastUsername(), 'magnuscarlsen');
+
+      await db.setSetting('custom_key', 'custom_val');
+      expect(await db.getSetting('custom_key'), 'custom_val');
+    });
   });
 }

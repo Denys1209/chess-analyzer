@@ -274,7 +274,10 @@ void main() {
       expect(find.text('Analyzed'), findsOneWidget);
       expect(find.text('94.2%'), findsOneWidget);
       expect(find.text('88.6%'), findsOneWidget);
-      expect(find.text('W: 94% · B: 89%'), findsOneWidget);
+      // Duplicate accuracy summary pill was removed since per-player accuracy is shown.
+      expect(find.text('W: 94% · B: 89%'), findsNothing);
+      expect(find.byKey(Key('review_game_${stored.id}')), findsOneWidget);
+      expect(find.byKey(Key('delete_game_${stored.id}')), findsOneWidget);
       expect(find.text('Standard Chess'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
@@ -339,7 +342,7 @@ void main() {
 
       expect(find.byKey(const Key('analysis_progress_banner')), findsNothing);
       expect(find.text('Analyzed'), findsOneWidget);
-      expect(find.textContaining('W: '), findsOneWidget);
+      expect(find.byKey(Key('review_game_${stored.id}')), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 10));
@@ -394,6 +397,122 @@ void main() {
       expect(find.byKey(const Key('analysis_progress_banner')), findsNothing);
       expect(find.text('Pending'), findsOneWidget);
       expect(find.byKey(Key('analyze_game_${stored.id}')), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
+      await db.close();
+    });
+
+    testWidgets(
+        'restores last_username offline on startup, supports delete with confirmation, and enforces >=48dp touch targets',
+        (tester) async {
+      await db.setLastUsername('hikaru');
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/del1',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Nepo',
+          whiteRating: 3300,
+          blackRating: 3250,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 1732500000,
+          pgn: '1. e4 e5 1-0',
+        ),
+      ]);
+      final stored = (await db.getGamesForUser('hikaru')).single;
+
+      await tester.pumpWidget(buildTestApp());
+      await tester.pumpAndSettle();
+
+      // Offline startup auto-restores 'hikaru' and shows locally cached game.
+      expect(find.text('1 game'), findsOneWidget);
+      expect(find.text('Nepo'), findsOneWidget);
+
+      // Verify >= 48dp touch targets on Sync, Analyze, and Delete buttons.
+      final syncSize = tester.getSize(find.byKey(const Key('sync_button')));
+      expect(syncSize.width, greaterThanOrEqualTo(48));
+      expect(syncSize.height, greaterThanOrEqualTo(48));
+
+      final analyzeSize =
+          tester.getSize(find.byKey(Key('analyze_game_${stored.id}')));
+      expect(analyzeSize.width, greaterThanOrEqualTo(48));
+      expect(analyzeSize.height, greaterThanOrEqualTo(48));
+
+      final deleteSize =
+          tester.getSize(find.byKey(Key('delete_game_${stored.id}')));
+      expect(deleteSize.width, greaterThanOrEqualTo(48));
+      expect(deleteSize.height, greaterThanOrEqualTo(48));
+
+      // Trigger delete -> Cancel keeps the game.
+      await tester.tap(find.byKey(Key('delete_game_${stored.id}')));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete Game?'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('cancel_delete_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Nepo'), findsOneWidget);
+
+      // Trigger delete -> Confirm removes the game from SQLite and UI.
+      await tester.tap(find.byKey(Key('delete_game_${stored.id}')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirm_delete_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Nepo'), findsNothing);
+      expect(await db.getGamesForUser('hikaru'), isEmpty);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
+      await db.close();
+    });
+
+    testWidgets('tapping a pending game card starts analysis when idle',
+        (tester) async {
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/tap1',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Carlsen',
+          whiteRating: 3300,
+          blackRating: 3320,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 1732500000,
+          pgn: '1. e4 e5 1-0',
+        ),
+      ]);
+      final stored = (await db.getGamesForUser('hikaru')).single;
+      final engine = _GatedTestEngine();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            activeUsernameProvider.overrideWith((ref) => 'hikaru'),
+            ecoBookProvider.overrideWith((ref) async => EcoBook.empty()),
+            pgnParseRunnerProvider.overrideWithValue(
+              (pgn) async => GameAnalyzer.parsePgnMainline(pgn),
+            ),
+            chessEngineProvider.overrideWithValue(engine),
+          ],
+          child: const ChessAnalyzerApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(Key('game_card_${stored.id}')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+
+      expect(find.byKey(const Key('analysis_progress_banner')), findsOneWidget);
+      engine.release();
+      await tester.pumpAndSettle();
+      expect(find.text('Analyzed'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 10));

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:chess_analyzer/data/db/app_database.dart';
@@ -235,6 +236,7 @@ void main() {
       final client429 = ChessComApiClient(
         httpClient: MockClient((_) async => http.Response('Too many', 429)),
         sendUserAgentHeader: true,
+        retryDelay: (_) async {},
       );
       await expectLater(
         () => client429.fetchArchives('hikaru'),
@@ -247,6 +249,7 @@ void main() {
       final client500 = ChessComApiClient(
         httpClient: MockClient((_) async => http.Response('Error', 500)),
         sendUserAgentHeader: true,
+        retryDelay: (_) async {},
       );
       await expectLater(
         () => client500.fetchArchives('hikaru'),
@@ -302,6 +305,117 @@ void main() {
         'Sicilian Defense Najdorf Variation',
       );
       expect(ChessComApiClient.extractOpeningName(), isNull);
+    });
+
+    test('retries HTTP 429 and 5xx with exponential backoff up to maxRetries',
+        () async {
+      var attempts = 0;
+      final recordedDelays = <Duration>[];
+      final mockClient = MockClient((request) async {
+        attempts++;
+        if (attempts == 1) return http.Response('Rate limited', 429);
+        if (attempts == 2) return http.Response('Service unavailable', 503);
+        return http.Response(
+          jsonEncode({
+            'archives': [
+              'https://api.chess.com/pub/player/hikaru/games/2026/11',
+            ],
+          }),
+          200,
+        );
+      });
+
+      final api = ChessComApiClient(
+        httpClient: mockClient,
+        sendUserAgentHeader: true,
+        maxRetries: 2,
+        retryDelay: (delay) async {
+          recordedDelays.add(delay);
+        },
+      );
+
+      final archives = await api.fetchArchives('hikaru');
+      expect(archives, hasLength(1));
+      expect(attempts, 3);
+      expect(
+        recordedDelays,
+        [const Duration(milliseconds: 500), const Duration(milliseconds: 1000)],
+      );
+    });
+
+    test('throws ChessComApiException when request exceeds timeout', () async {
+      final mockClient = MockClient((_) async {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        return http.Response('{}', 200);
+      });
+
+      final api = ChessComApiClient(
+        httpClient: mockClient,
+        sendUserAgentHeader: true,
+        requestTimeout: const Duration(milliseconds: 20),
+      );
+
+      await expectLater(
+        () => api.fetchArchives('hikaru'),
+        throwsA(
+          isA<ChessComApiException>().having(
+            (e) => e.message,
+            'message',
+            contains('timed out'),
+          ),
+        ),
+      );
+    });
+
+    test('rejects archive URLs that are not HTTPS on api.chess.com', () async {
+      expect(
+        ChessComApiClient.isValidArchiveUrl(
+          'https://api.chess.com/pub/player/hikaru/games/2026/11',
+        ),
+        isTrue,
+      );
+      expect(
+        ChessComApiClient.isValidArchiveUrl(
+          'http://api.chess.com/pub/player/hikaru/games/2026/11',
+        ),
+        isFalse,
+      );
+      expect(
+        ChessComApiClient.isValidArchiveUrl(
+          'https://evil.example.com/pub/player/hikaru/games/2026/11',
+        ),
+        isFalse,
+      );
+
+      final mockClient = MockClient((request) async {
+        if (request.url.path.endsWith('/games/archives')) {
+          return http.Response(
+            jsonEncode({
+              'archives': [
+                'https://evil.example.com/pub/player/hikaru/games/2026/11',
+              ],
+            }),
+            200,
+          );
+        }
+        fail('Should never fetch an untrusted archive host');
+      });
+
+      final api = ChessComApiClient(
+        httpClient: mockClient,
+        sendUserAgentHeader: true,
+      );
+
+      await expectLater(
+        () => api.fetchGames('hikaru'),
+        throwsA(
+          isA<ChessComApiException>().having(
+            (e) => e.message,
+            'message',
+            contains('Invalid Chess.com archive URL'),
+          ),
+        ),
+      );
     });
   });
 }

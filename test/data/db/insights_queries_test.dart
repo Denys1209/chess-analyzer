@@ -410,5 +410,68 @@ void main() {
 
       await future;
     });
+
+    test(
+        'opening aggregation prefers real openingName over null/empty rows in same ECO group',
+        () async {
+      await db.insertGamesIgnoreDuplicates([
+        _game(
+          url: 'https://chess.com/game/eco1',
+          ecoCode: 'B90',
+          openingName: 'Sicilian Najdorf',
+          playedAt: 1000,
+        ),
+        _game(
+          url: 'https://chess.com/game/eco2',
+          ecoCode: 'B90',
+          openingName: null,
+          playedAt: 2000,
+        ),
+        _game(
+          url: 'https://chess.com/game/eco3',
+          ecoCode: 'B90',
+          openingName: '   ',
+          playedAt: 3000,
+        ),
+      ]);
+      final games = await db.getGamesForUser('hikaru');
+      for (final g in games) {
+        await db.saveGameAnalysis(
+          gameId: g.id,
+          whiteAccuracy: 85.0,
+          blackAccuracy: 80.0,
+          moveEntries: const [],
+        );
+      }
+
+      final summary = await db.getInsightsSummary('hikaru');
+      expect(summary.openingStats, hasLength(1));
+      expect(summary.openingStats.single.ecoCode, 'B90');
+      expect(summary.openingStats.single.openingName, 'Sicilian Najdorf');
+      expect(summary.openingStats.single.gamesCount, 3);
+    });
+
+    test('getInsightsSummary respects puzzleLimit to cap memory usage',
+        () async {
+      await db.insertGamesIgnoreDuplicates([
+        _game(url: 'https://chess.com/game/lim1', playedAt: 1000),
+      ]);
+      final g = (await db.getGamesForUser('hikaru')).single;
+      await db.saveGameAnalysis(
+        gameId: g.id,
+        whiteAccuracy: 60.0,
+        blackAccuracy: 80.0,
+        moveEntries: [
+          _move(gameId: g.id, ply: 1, classification: 'blunder'),
+          _move(gameId: g.id, ply: 3, classification: 'blunder'),
+          _move(gameId: g.id, ply: 5, classification: 'miss'),
+          _move(gameId: g.id, ply: 7, classification: 'blunder'),
+        ],
+      );
+
+      final limited = await db.getInsightsSummary('hikaru', puzzleLimit: 2);
+      expect(limited.puzzles, hasLength(2));
+      expect(limited.puzzles.map((p) => p.move.ply).toList(), [1, 3]);
+    });
   });
 }
