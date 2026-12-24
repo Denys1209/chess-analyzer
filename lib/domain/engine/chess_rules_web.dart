@@ -662,3 +662,37 @@ EngineEval evaluatePositionSyncImpl(String fen) {
         : EngineLine(rank: 2, cpWhite: second.cpWhite, pvUci: [second.uci]),
   );
 }
+
+String? applyUciMoveImpl(String fen, String uciMove) {
+  final normalized = uciMove.trim().toLowerCase();
+  if (normalized.length < 4) return null;
+  try {
+    final board = _WebBoard.fromFen(fen);
+    for (final m in board.legalMoves()) {
+      if (m.uci == normalized ||
+          (normalized.length == 4 &&
+              m.uci.startsWith(normalized) &&
+              m.promo == 'q')) {
+        return board.applyMove(m).toFen();
+      }
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+Map<String, Set<String>> legalMovesBySquareImpl(String fen) {
+  try {
+    final board = _WebBoard.fromFen(fen);
+    final map = <String, Set<String>>{};
+    for (final m in board.legalMoves()) {
+      final from = _sqName(m.from);
+      final to = _sqName(m.to);
+      map.putIfAbsent(from, () => <String>{}).add(to);
+    }
+    return map;
+  } catch (_) {
+    return const <String, Set<String>>{};
+  }
+}

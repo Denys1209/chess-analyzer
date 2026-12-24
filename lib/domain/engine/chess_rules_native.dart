@@ -214,6 +214,40 @@ EngineEval evaluatePositionSyncImpl(String fen) {
   );
 }
 
+String? applyUciMoveImpl(String fen, String uciMove) {
+  try {
+    final pos = Chess.fromSetup(Setup.parseFen(fen));
+    final move = _parseLegalUciMove(pos, uciMove);
+    if (move == null) return null;
+    return pos.playUnchecked(move).fen;
+  } catch (_) {
+    return null;
+  }
+}
+
+Map<String, Set<String>> legalMovesBySquareImpl(String fen) {
+  try {
+    final pos = Chess.fromSetup(Setup.parseFen(fen));
+    final map = <String, Set<String>>{};
+    for (final entry in pos.legalMoves.entries) {
+      String? fromName;
+      final dests = <String>{};
+      for (final to in entry.value.squares) {
+        final candidate = NormalMove(from: entry.key, to: to);
+        final uci = normalizeMoveToStandardUci(pos, candidate);
+        fromName ??= uci.substring(0, 2);
+        dests.add(uci.substring(2, 4));
+      }
+      if (fromName != null && dests.isNotEmpty) {
+        map[fromName] = dests;
+      }
+    }
+    return map;
+  } catch (_) {
+    return const <String, Set<String>>{};
+  }
+}
+
 NormalMove? _parseLegalUciMove(Position pos, String uciMove) {
   final parsed = Move.fromUci(uciMove);
   if (parsed is NormalMove && pos.isLegal(parsed)) {

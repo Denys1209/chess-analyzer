@@ -246,6 +246,13 @@ final syncedGamesProvider = StreamProvider<List<Game>>((ref) {
   return db.watchGamesForUser(username);
 });
 
+/// Loads all analyzed moves for a given [gameId], ordered by `ply` ascending.
+final gameMovesProvider =
+    FutureProvider.family<List<Move>, int>((ref, gameId) async {
+  final db = ref.watch(appDatabaseProvider);
+  return db.getMovesForGame(gameId);
+});
+
 /// Manages foreground game analysis execution, progress reporting, and
 /// immediate cancellation.
 class AnalysisController extends StateNotifier<AnalysisProgress?> {
