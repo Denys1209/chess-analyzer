@@ -9,6 +9,7 @@ Widget buildPlatformReviewBoard({
   required bool whiteAtBottom,
   String? lastMoveUci,
   String? bestMoveUci,
+  String? hintSquare,
   String? annotationSymbol,
   Color? annotationColor,
   String? annotationSquare,
@@ -26,22 +27,32 @@ Widget buildPlatformReviewBoard({
     lastMove = cg.Move.fromUci(lastMoveUci.trim());
   }
 
-  ISet<cg.Shape>? shapes;
+  final shapeSet = <cg.Shape>{};
   if (bestMoveUci != null && bestMoveUci.trim().length >= 4) {
     final trimmed = bestMoveUci.trim();
     final orig = trimmed.substring(0, 2);
     final dest = trimmed.substring(2, 4);
     if (orig != dest) {
-      shapes = ISet<cg.Shape>({
+      shapeSet.add(
         cg.Arrow(
           color: const Color(0xCC10B981),
           orig: orig,
           dest: dest,
           scale: 0.9,
         ),
-      });
+      );
     }
   }
+  if (hintSquare != null && hintSquare.trim().length == 2) {
+    shapeSet.add(
+      cg.Circle(
+        color: const Color(0xCCF59E0B),
+        orig: hintSquare.trim().toLowerCase(),
+      ),
+    );
+  }
+  final ISet<cg.Shape>? shapes =
+      shapeSet.isNotEmpty ? ISet<cg.Shape>(shapeSet) : null;
 
   IMap<cg.SquareId, cg.Annotation>? annotations;
   if (annotationSymbol != null &&

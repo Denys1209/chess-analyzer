@@ -16,6 +16,7 @@ class ReviewBoard extends StatelessWidget {
     required this.whiteAtBottom,
     this.lastMoveUci,
     this.bestMoveUci,
+    this.hintSquare,
     this.annotationSymbol,
     this.annotationColor,
     this.annotationSquare,
@@ -29,6 +30,7 @@ class ReviewBoard extends StatelessWidget {
   final bool whiteAtBottom;
   final String? lastMoveUci;
   final String? bestMoveUci;
+  final String? hintSquare;
   final String? annotationSymbol;
   final Color? annotationColor;
   final String? annotationSquare;
@@ -44,6 +46,7 @@ class ReviewBoard extends StatelessWidget {
       whiteAtBottom: whiteAtBottom,
       lastMoveUci: lastMoveUci,
       bestMoveUci: bestMoveUci,
+      hintSquare: hintSquare,
       annotationSymbol: annotationSymbol,
       annotationColor: annotationColor,
       annotationSquare: annotationSquare,

@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import '../../domain/models/insights_models.dart';
 import 'db_connection.dart';
 
 part 'app_database.g.dart';
@@ -165,5 +166,231 @@ class AppDatabase extends _$AppDatabase {
   /// Deletes a game by [gameId] (cascading to its rows in `moves`).
   Future<int> deleteGame(int gameId) {
     return (delete(games)..where((tbl) => tbl.id.equals(gameId))).go();
+  }
+
+  /// Computes full Insights analytics and personal mistake puzzles for [username].
+  ///
+  /// Only considers analyzed games (`analysisStatus == 'done'`) and only counts
+  /// the user's own moves (odd plies when `userColor == 'white'`, even plies
+  /// when `userColor == 'black'`).
+  Future<InsightsSummary> getInsightsSummary(String username) async {
+    final normalized = username.trim().toLowerCase();
+    if (normalized.isEmpty) {
+      return InsightsSummary.empty;
+    }
+
+    // 1. Accuracy trend ordered chronologically (playedAt ASC).
+    final trendRows = await customSelect(
+      '''
+      SELECT
+        id,
+        played_at,
+        result,
+        user_color,
+        white_player,
+        black_player,
+        CASE
+          WHEN LOWER(user_color) = 'white' THEN white_accuracy
+          ELSE black_accuracy
+        END AS user_accuracy
+      FROM games
+      WHERE LOWER(username) = ?
+        AND analysis_status = 'done'
+      ORDER BY played_at ASC, id ASC
+      ''',
+      variables: [Variable.withString(normalized)],
+      readsFrom: {games},
+    ).get();
+
+    final analyzedGamesCount = trendRows.length;
+    if (analyzedGamesCount == 0) {
+      return InsightsSummary.empty;
+    }
+
+    final accuracyTrend = <AccuracyTrendPoint>[];
+    var accuracySum = 0.0;
+    for (final row in trendRows) {
+      final userColor = row.read<String>('user_color').trim().toLowerCase();
+      final accuracy = row.readNullable<double>('user_accuracy');
+      if (accuracy != null) {
+        accuracySum += accuracy;
+        final opponentName = userColor == 'white'
+            ? row.read<String>('black_player')
+            : row.read<String>('white_player');
+        accuracyTrend.add(
+          AccuracyTrendPoint(
+            gameId: row.read<int>('id'),
+            playedAt: row.read<int>('played_at'),
+            accuracy: accuracy,
+            result: row.read<String>('result'),
+            opponentName: opponentName,
+            userColor: userColor,
+          ),
+        );
+      }
+    }
+
+    final averageAccuracy =
+        accuracyTrend.isNotEmpty ? accuracySum / accuracyTrend.length : 0.0;
+
+    // 2. Blunder breakdown by game phase (user's own moves only).
+    final phaseRows = await customSelect(
+      '''
+      SELECT
+        CASE
+          WHEN m.ply <= 20 THEN 'Opening'
+          WHEN m.ply <= 50 THEN 'Middlegame'
+          ELSE 'Endgame'
+        END AS phase,
+        SUM(CASE WHEN m.classification = 'blunder' THEN 1 ELSE 0 END) AS blunders,
+        SUM(CASE WHEN m.classification = 'mistake' THEN 1 ELSE 0 END) AS mistakes,
+        SUM(CASE WHEN m.classification = 'miss' THEN 1 ELSE 0 END) AS misses,
+        COUNT(*) AS total_moves
+      FROM moves m
+      INNER JOIN games g ON g.id = m.game_id
+      WHERE LOWER(g.username) = ?
+        AND g.analysis_status = 'done'
+        AND (
+          (LOWER(g.user_color) = 'white' AND (m.ply % 2) = 1)
+          OR
+          (LOWER(g.user_color) = 'black' AND (m.ply % 2) = 0)
+        )
+      GROUP BY phase
+      ''',
+      variables: [Variable.withString(normalized)],
+      readsFrom: {games, moves},
+    ).get();
+
+    final phaseMap = <String, PhaseBlunderStat>{};
+    for (final row in phaseRows) {
+      final phase = row.read<String>('phase');
+      phaseMap[phase] = PhaseBlunderStat(
+        phase: phase,
+        blunders: row.readNullable<int>('blunders') ?? 0,
+        mistakes: row.readNullable<int>('mistakes') ?? 0,
+        misses: row.readNullable<int>('misses') ?? 0,
+        totalMoves: row.readNullable<int>('total_moves') ?? 0,
+      );
+    }
+
+    const canonicalPhases = ['Opening', 'Middlegame', 'Endgame'];
+    final phaseStats = canonicalPhases
+        .map(
+          (phase) =>
+              phaseMap[phase] ??
+              PhaseBlunderStat(
+                phase: phase,
+                blunders: 0,
+                mistakes: 0,
+                misses: 0,
+                totalMoves: 0,
+              ),
+        )
+        .toList(growable: false);
+
+    // 3. Blunder breakdown by opening (ECO code), user's own moves only.
+    final openingRows = await customSelect(
+      '''
+      SELECT
+        COALESCE(NULLIF(TRIM(g.eco_code), ''), 'Unknown') AS eco_code,
+        MAX(COALESCE(NULLIF(TRIM(g.opening_name), ''), 'Unknown Opening')) AS opening_name,
+        COUNT(DISTINCT g.id) AS games_count,
+        SUM(CASE WHEN m.classification = 'blunder' THEN 1 ELSE 0 END) AS blunders,
+        SUM(CASE WHEN m.classification = 'mistake' THEN 1 ELSE 0 END) AS mistakes,
+        SUM(CASE WHEN m.classification = 'miss' THEN 1 ELSE 0 END) AS misses
+      FROM games g
+      LEFT JOIN moves m
+        ON m.game_id = g.id
+        AND (
+          (LOWER(g.user_color) = 'white' AND (m.ply % 2) = 1)
+          OR
+          (LOWER(g.user_color) = 'black' AND (m.ply % 2) = 0)
+        )
+      WHERE LOWER(g.username) = ?
+        AND g.analysis_status = 'done'
+      GROUP BY COALESCE(NULLIF(TRIM(g.eco_code), ''), 'Unknown')
+      ORDER BY
+        (SUM(CASE WHEN m.classification IN ('blunder', 'mistake', 'miss') THEN 1 ELSE 0 END)) DESC,
+        SUM(CASE WHEN m.classification = 'blunder' THEN 1 ELSE 0 END) DESC,
+        COUNT(DISTINCT g.id) DESC,
+        eco_code ASC
+      ''',
+      variables: [Variable.withString(normalized)],
+      readsFrom: {games, moves},
+    ).get();
+
+    final openingStats = openingRows
+        .map(
+          (row) => OpeningBlunderStat(
+            ecoCode: row.read<String>('eco_code'),
+            openingName: row.read<String>('opening_name'),
+            gamesCount: row.readNullable<int>('games_count') ?? 0,
+            blunders: row.readNullable<int>('blunders') ?? 0,
+            mistakes: row.readNullable<int>('mistakes') ?? 0,
+            misses: row.readNullable<int>('misses') ?? 0,
+          ),
+        )
+        .toList(growable: false);
+
+    // 4. Personal mistake puzzles: user's own blunders & misses with bestMoveUci.
+    final puzzleQuery = select(moves).join([
+      innerJoin(games, games.id.equalsExp(moves.gameId)),
+    ])
+      ..where(
+        games.username.lower().equals(normalized) &
+            games.analysisStatus.equals('done') &
+            moves.classification.isIn(const ['blunder', 'miss']) &
+            moves.bestMoveUci.isNotNull() &
+            const CustomExpression<bool>("TRIM(moves.best_move_uci) != ''") &
+            const CustomExpression<bool>(
+              "((LOWER(games.user_color) = 'white' AND (moves.ply % 2) = 1) "
+              "OR (LOWER(games.user_color) = 'black' AND (moves.ply % 2) = 0))",
+            ),
+      )
+      ..orderBy([
+        OrderingTerm.desc(games.playedAt),
+        OrderingTerm.asc(moves.ply),
+      ]);
+
+    final puzzleRows = await puzzleQuery.get();
+    final puzzles = puzzleRows.map((row) {
+      final move = row.readTable(moves);
+      final game = row.readTable(games);
+      final userColor = game.userColor.trim().toLowerCase();
+      final opponentName =
+          userColor == 'white' ? game.blackPlayer : game.whitePlayer;
+      return MistakePuzzle(
+        move: move,
+        gameId: game.id,
+        userColor: userColor,
+        opponentName: opponentName,
+        playedAt: game.playedAt,
+        openingName: game.openingName,
+        ecoCode: game.ecoCode,
+      );
+    }).toList(growable: false);
+
+    return InsightsSummary(
+      accuracyTrend: accuracyTrend,
+      openingStats: openingStats,
+      phaseStats: phaseStats,
+      puzzles: puzzles,
+      analyzedGamesCount: analyzedGamesCount,
+      averageAccuracy: averageAccuracy,
+    );
+  }
+
+  /// Reactively watches [InsightsSummary] for [username], re-querying whenever
+  /// `games` or `moves` tables are updated.
+  Stream<InsightsSummary> watchInsightsSummary(String username) {
+    final normalized = username.trim().toLowerCase();
+    if (normalized.isEmpty) {
+      return Stream.value(InsightsSummary.empty);
+    }
+    return customSelect(
+      'SELECT COUNT(*) AS c FROM games WHERE LOWER(username) = ?',
+      variables: [Variable.withString(normalized)],
+      readsFrom: {games, moves},
+    ).watch().asyncMap((_) => getInsightsSummary(normalized));
   }
 }

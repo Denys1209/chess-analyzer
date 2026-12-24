@@ -180,10 +180,17 @@ void main() {
       expect(find.text('B90 · Sicilian Defense Najdorf Variation'),
           findsOneWidget);
       expect(find.text('Pending'), findsNWidgets(2));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('load_older_button')),
+        200,
+        scrollable: find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        ),
+      );
       expect(find.byKey(const Key('load_older_button')), findsOneWidget);
 
       // Tap "Load Older" to fetch the 3rd archive.
-      await tester.ensureVisible(find.byKey(const Key('load_older_button')));
       await tester.tap(find.byKey(const Key('load_older_button')));
       await tester.pumpAndSettle();
 
