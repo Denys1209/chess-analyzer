@@ -4,6 +4,7 @@ import '../../data/db/app_database.dart';
 import '../../domain/coach/template_realizer.dart';
 import '../../domain/models/motif_fact.dart';
 import '../../domain/models/move_classification.dart';
+import '../theme/app_palette.dart';
 import 'classification_style.dart';
 import 'eval_bar.dart';
 
@@ -156,28 +157,29 @@ class CoachCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final currentMove = move;
     if (currentMove == null) {
       return Container(
         key: const Key('coach_card'),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: const Color(0xFF1E293B),
+          color: palette.surface,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFF334155)),
+          border: Border.all(color: palette.border),
         ),
-        child: const Row(
+        child: Row(
           children: [
             CircleAvatar(
               radius: 18,
-              backgroundColor: Color(0xFF0F172A),
+              backgroundColor: palette.background,
               child: Icon(
                 Icons.school_outlined,
                 size: 18,
-                color: Color(0xFF34D399),
+                color: palette.emeraldLight,
               ),
             ),
-            SizedBox(width: 12),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -188,15 +190,15 @@ class CoachCard extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFFF8FAFC),
+                      color: palette.textPrimary,
                     ),
                   ),
-                  SizedBox(height: 2),
+                  const SizedBox(height: 2),
                   Text(
                     'Step forward or tap the evaluation graph to inspect any move.',
                     style: TextStyle(
                       fontSize: 13,
-                      color: Color(0xFF94A3B8),
+                      color: palette.textMuted,
                     ),
                   ),
                 ],
@@ -227,18 +229,113 @@ class CoachCard extends StatelessWidget {
     final showRetryButton =
         canRetryMove(move: currentMove, userColor: userColor);
 
+    final Widget bodyContent = isRetryingMistake
+        ? _RetryFeedbackPanel(
+            key: ValueKey('retry_${currentMove.ply}_${retryStatus.name}'),
+            status: retryStatus,
+            bestMoveLabel:
+                currentMove.bestMoveSan ?? currentMove.bestMoveUci ?? '',
+            onShowSolution: onShowSolution,
+            onExitRetry: onExitRetry,
+          )
+        : Column(
+            key: ValueKey(
+              'commentary_${currentMove.ply}_${isShowingBestLine}_$pvStepIndex',
+            ),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                explanation,
+                key: const Key('coach_explanation_text'),
+                style: TextStyle(
+                  fontSize: 13.5,
+                  height: 1.45,
+                  color: palette.textSecondary,
+                ),
+              ),
+              if (isShowingBestLine) ...[
+                const SizedBox(height: 12),
+                _PvStepperBar(
+                  stepIndex: pvStepIndex,
+                  totalSteps: pvTotalSteps,
+                  currentSan: pvCurrentSan,
+                  onPrev: onPvPrev,
+                  onNext: onPvNext,
+                  onExit: onToggleBestLine,
+                ),
+              ] else if (hasBestLine || showRetryButton) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (hasBestLine)
+                      OutlinedButton.icon(
+                        key: const Key('toggle_best_line_button'),
+                        onPressed: onToggleBestLine,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: palette.emeraldLight,
+                          side: BorderSide(
+                            color: palette.emerald.withValues(alpha: 0.5),
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          minimumSize: const Size(44, 44),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.route_rounded, size: 16),
+                        label: const Text(
+                          'Show Best Line',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    if (showRetryButton)
+                      FilledButton.tonalIcon(
+                        key: const Key('retry_mistake_button'),
+                        onPressed: onStartRetry,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: palette.amber.withValues(alpha: 0.18),
+                          foregroundColor: palette.amberLight,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          minimumSize: const Size(44, 44),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.replay_rounded, size: 16),
+                        label: const Text(
+                          'Retry Mistake',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          );
+
     return Container(
       key: const Key('coach_card'),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
+        color: palette.surface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: isRetryingMistake
-              ? const Color(0xFFF59E0B).withOpacity(0.6)
+              ? palette.amber.withValues(alpha: 0.6)
               : isShowingBestLine
-                  ? const Color(0xFF10B981).withOpacity(0.6)
-                  : const Color(0xFF334155),
+                  ? palette.emerald.withValues(alpha: 0.6)
+                  : palette.border,
         ),
       ),
       child: Column(
@@ -247,20 +344,32 @@ class CoachCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                key: const Key('coach_classification_badge'),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: style.color,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  style.symbol,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: style.foregroundColor,
+              Semantics(
+                label: 'Move classification: ${style.label}',
+                child: Container(
+                  key: const Key('coach_classification_badge'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
                   ),
+                  decoration: BoxDecoration(
+                    color: style.color,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: style.icon != null
+                      ? Icon(
+                          style.icon,
+                          size: 16,
+                          color: style.foregroundColor,
+                        )
+                      : Text(
+                          style.symbol,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: style.foregroundColor,
+                          ),
+                        ),
                 ),
               ),
               const SizedBox(width: 10),
@@ -273,10 +382,10 @@ class CoachCard extends StatelessWidget {
                       key: const Key('coach_move_san'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFFF8FAFC),
+                        color: palette.textPrimary,
                       ),
                     ),
                     Text(
@@ -300,17 +409,17 @@ class CoachCard extends StatelessWidget {
                       vertical: 3,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0F172A),
+                      color: palette.background,
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: const Color(0xFF334155)),
+                      border: Border.all(color: palette.border),
                     ),
                     child: Text(
                       evalLabel,
                       key: const Key('coach_eval_chip'),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFFF8FAFC),
+                        color: palette.textPrimary,
                       ),
                     ),
                   ),
@@ -318,10 +427,10 @@ class CoachCard extends StatelessWidget {
                   Text(
                     'Acc ${currentMove.moveAccuracy.round()}%',
                     key: const Key('coach_accuracy_label'),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFF94A3B8),
+                      color: palette.textMuted,
                     ),
                   ),
                 ],
@@ -329,93 +438,12 @@ class CoachCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          if (isRetryingMistake) ...[
-            _RetryFeedbackPanel(
-              status: retryStatus,
-              bestMoveLabel:
-                  currentMove.bestMoveSan ?? currentMove.bestMoveUci ?? '',
-              onShowSolution: onShowSolution,
-              onExitRetry: onExitRetry,
-            ),
-          ] else ...[
-            Text(
-              explanation,
-              key: const Key('coach_explanation_text'),
-              style: const TextStyle(
-                fontSize: 13.5,
-                height: 1.45,
-                color: Color(0xFFE2E8F0),
-              ),
-            ),
-            if (isShowingBestLine) ...[
-              const SizedBox(height: 12),
-              _PvStepperBar(
-                stepIndex: pvStepIndex,
-                totalSteps: pvTotalSteps,
-                currentSan: pvCurrentSan,
-                onPrev: onPvPrev,
-                onNext: onPvNext,
-                onExit: onToggleBestLine,
-              ),
-            ] else if (hasBestLine || showRetryButton) ...[
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (hasBestLine)
-                    OutlinedButton.icon(
-                      key: const Key('toggle_best_line_button'),
-                      onPressed: onToggleBestLine,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF34D399),
-                        side: BorderSide(
-                          color: const Color(0xFF10B981).withOpacity(0.5),
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      icon: const Icon(Icons.route_rounded, size: 16),
-                      label: const Text(
-                        'Show Best Line',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  if (showRetryButton)
-                    FilledButton.tonalIcon(
-                      key: const Key('retry_mistake_button'),
-                      onPressed: onStartRetry,
-                      style: FilledButton.styleFrom(
-                        backgroundColor:
-                            const Color(0xFFF59E0B).withOpacity(0.18),
-                        foregroundColor: const Color(0xFFFBBF24),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      icon: const Icon(Icons.replay_rounded, size: 16),
-                      label: const Text(
-                        'Retry Mistake',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ],
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 150),
+            switchInCurve: Curves.easeOut,
+            switchOutCurve: Curves.easeIn,
+            child: bodyContent,
+          ),
         ],
       ),
     );
@@ -441,18 +469,19 @@ class _PvStepperBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final label = currentSan != null && currentSan!.isNotEmpty
         ? 'Best Line $stepIndex/$totalSteps · $currentSan'
         : 'Best Line $stepIndex/$totalSteps';
 
     return Container(
       key: const Key('pv_stepper_bar'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(
-        color: const Color(0xFF064E3B).withOpacity(0.42),
+        color: palette.emeraldDarkBg.withValues(alpha: 0.42),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: const Color(0xFF10B981).withOpacity(0.45),
+          color: palette.emerald.withValues(alpha: 0.45),
         ),
       ),
       child: Row(
@@ -460,12 +489,11 @@ class _PvStepperBar extends StatelessWidget {
           IconButton(
             key: const Key('pv_prev_button'),
             onPressed: stepIndex > 0 ? onPrev : null,
-            icon: const Icon(Icons.chevron_left_rounded, size: 20),
+            icon: const Icon(Icons.chevron_left_rounded, size: 22),
             tooltip: 'Previous best-line move',
-            color: const Color(0xFFA7F3D0),
-            disabledColor: const Color(0xFF475569),
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            color: palette.emeraldText,
+            disabledColor: palette.disabled,
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
             padding: EdgeInsets.zero,
           ),
           Expanded(
@@ -475,22 +503,21 @@ class _PvStepperBar extends StatelessWidget {
               textAlign: TextAlign.center,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFFA7F3D0),
+                color: palette.emeraldText,
               ),
             ),
           ),
           IconButton(
             key: const Key('pv_next_button'),
             onPressed: stepIndex < totalSteps ? onNext : null,
-            icon: const Icon(Icons.chevron_right_rounded, size: 20),
+            icon: const Icon(Icons.chevron_right_rounded, size: 22),
             tooltip: 'Next best-line move',
-            color: const Color(0xFFA7F3D0),
-            disabledColor: const Color(0xFF475569),
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            color: palette.emeraldText,
+            disabledColor: palette.disabled,
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
             padding: EdgeInsets.zero,
           ),
           const SizedBox(width: 4),
@@ -498,9 +525,9 @@ class _PvStepperBar extends StatelessWidget {
             key: const Key('toggle_best_line_button'),
             onPressed: onExit,
             style: TextButton.styleFrom(
-              foregroundColor: const Color(0xFFF8FAFC),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              minimumSize: Size.zero,
+              foregroundColor: palette.textPrimary,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              minimumSize: const Size(44, 44),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             child: const Text(
@@ -516,6 +543,7 @@ class _PvStepperBar extends StatelessWidget {
 
 class _RetryFeedbackPanel extends StatelessWidget {
   const _RetryFeedbackPanel({
+    super.key,
     required this.status,
     required this.bestMoveLabel,
     required this.onShowSolution,
@@ -529,33 +557,34 @@ class _RetryFeedbackPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final (message, bgColor, borderColor, textColor, icon) = switch (status) {
       RetryFeedbackStatus.correct => (
           'Correct! You found the best move.',
-          const Color(0xFF064E3B).withOpacity(0.55),
-          const Color(0xFF10B981),
-          const Color(0xFFA7F3D0),
+          palette.emeraldDarkBg.withValues(alpha: 0.55),
+          palette.emerald,
+          palette.emeraldText,
           Icons.check_circle_rounded,
         ),
       RetryFeedbackStatus.incorrect => (
           'Not quite — try again!',
-          const Color(0xFF4C0519).withOpacity(0.75),
-          const Color(0xFFF43F5E),
-          const Color(0xFFFECDD3),
+          palette.errorDarkBg.withValues(alpha: 0.75),
+          palette.errorRose,
+          palette.errorText,
           Icons.cancel_rounded,
         ),
       RetryFeedbackStatus.revealed => (
           'Best move: $bestMoveLabel',
-          const Color(0xFF064E3B).withOpacity(0.5),
-          const Color(0xFF10B981),
-          const Color(0xFFA7F3D0),
+          palette.emeraldDarkBg.withValues(alpha: 0.5),
+          palette.emerald,
+          palette.emeraldText,
           Icons.lightbulb_rounded,
         ),
       RetryFeedbackStatus.waiting => (
           'Play the best move on the board.',
-          const Color(0xFF451A03).withOpacity(0.5),
-          const Color(0xFFF59E0B),
-          const Color(0xFFFDE68A),
+          palette.amberDarkBg.withValues(alpha: 0.5),
+          palette.amber,
+          palette.amberText,
           Icons.touch_app_rounded,
         ),
     };
@@ -563,31 +592,35 @@ class _RetryFeedbackPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          key: const Key('retry_feedback_banner'),
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: bgColor,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: borderColor.withOpacity(0.6)),
-          ),
-          child: Row(
-            children: [
-              Icon(icon, size: 18, color: borderColor),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  message,
-                  key: const Key('retry_feedback_text'),
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: textColor,
+        Semantics(
+          liveRegion: true,
+          label: message,
+          child: Container(
+            key: const Key('retry_feedback_banner'),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: borderColor.withValues(alpha: 0.6)),
+            ),
+            child: Row(
+              children: [
+                Icon(icon, size: 18, color: borderColor),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    message,
+                    key: const Key('retry_feedback_text'),
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: textColor,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 10),
@@ -601,15 +634,15 @@ class _RetryFeedbackPanel extends StatelessWidget {
                 key: const Key('retry_show_solution_button'),
                 onPressed: onShowSolution,
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF34D399),
+                  foregroundColor: palette.emeraldLight,
                   side: BorderSide(
-                    color: const Color(0xFF10B981).withOpacity(0.5),
+                    color: palette.emerald.withValues(alpha: 0.5),
                   ),
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
+                    horizontal: 14,
+                    vertical: 10,
                   ),
-                  minimumSize: Size.zero,
+                  minimumSize: const Size(44, 44),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 icon: const Icon(Icons.lightbulb_outline_rounded, size: 16),
@@ -622,12 +655,12 @@ class _RetryFeedbackPanel extends StatelessWidget {
               key: const Key('retry_exit_button'),
               onPressed: onExitRetry,
               style: TextButton.styleFrom(
-                foregroundColor: const Color(0xFFCBD5E1),
+                foregroundColor: palette.textSubtle,
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
+                  horizontal: 14,
+                  vertical: 10,
                 ),
-                minimumSize: Size.zero,
+                minimumSize: const Size(44, 44),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               icon: const Icon(Icons.close_rounded, size: 16),

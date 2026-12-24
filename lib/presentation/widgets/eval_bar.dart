@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/utils/win_probability.dart';
+import '../theme/app_palette.dart';
 
 /// Smoothly animated vertical White/Black evaluation advantage bar.
 class EvalBar extends StatelessWidget {
@@ -58,6 +59,7 @@ class EvalBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final targetFraction = whiteFillFraction(
       cpWhite: cpWhite,
       mateWhite: mateWhite,
@@ -74,8 +76,8 @@ class EvalBar extends StatelessWidget {
         child: Container(
           width: width,
           decoration: BoxDecoration(
-            color: const Color(0xFF1E293B),
-            border: Border.all(color: const Color(0xFF334155)),
+            color: palette.surface,
+            border: Border.all(color: palette.border),
             borderRadius: BorderRadius.circular(6),
           ),
           child: LayoutBuilder(
@@ -106,7 +108,7 @@ class EvalBar extends StatelessWidget {
                     key: const Key('eval_bar_black_fill'),
                     height: blackHeight,
                     width: double.infinity,
-                    color: const Color(0xFF1E293B),
+                    color: palette.surface,
                   );
 
                   return Stack(
@@ -124,7 +126,7 @@ class EvalBar extends StatelessWidget {
                         top: totalHeight / 2 - 0.5,
                         child: Container(
                           height: 1,
-                          color: const Color(0xFF10B981).withOpacity(0.55),
+                          color: palette.emerald.withValues(alpha: 0.55),
                         ),
                       ),
                       Align(
@@ -147,8 +149,8 @@ class EvalBar extends StatelessWidget {
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: -0.3,
                                 color: whiteHasAdvantage
-                                    ? const Color(0xFF0F172A)
-                                    : const Color(0xFFF8FAFC),
+                                    ? palette.background
+                                    : palette.textPrimary,
                               ),
                             ),
                           ),

@@ -4,6 +4,7 @@ import 'package:chess_analyzer/domain/coach/template_realizer.dart';
 import 'package:chess_analyzer/domain/models/motif_fact.dart';
 import 'package:chess_analyzer/presentation/providers/app_providers.dart';
 import 'package:chess_analyzer/presentation/screens/review_screen.dart';
+import 'package:chess_analyzer/presentation/widgets/eval_bar.dart';
 import 'package:chess_analyzer/presentation/widgets/eval_graph.dart';
 import 'package:chess_analyzer/presentation/widgets/review_board.dart';
 import 'package:chessground/chessground.dart' as cg;
@@ -31,7 +32,7 @@ Future<(AppDatabase, Game)> _seedAnalyzedGame() async {
       openingName: const Value('Italian Game'),
       ecoCode: const Value('C50'),
       playedAt: 1732500000,
-      pgn: '1. e4 e5 2. Nf3 Nc6 3. Bc4 1-0',
+      pgn: '1. e4 e5 2. Nh3 1-0',
       analysisStatus: const Value('done'),
       whiteAccuracy: const Value(84.5),
       blackAccuracy: const Value(78.2),
@@ -46,6 +47,8 @@ Future<(AppDatabase, Game)> _seedAnalyzedGame() async {
       'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2';
   const fen3 =
       'rnbqkbnr/pppp1ppp/8/4p3/4P3/7N/PPPP1PPP/RNBQKB1R b KQkq - 1 2';
+  const fen4 =
+      'rnbqkbnr/ppp2ppp/3p4/4p3/4P3/7N/PPPP1PPP/RNBQKB1R w KQkq - 0 3';
 
   final blunderFact = const MotifFact(
     motif: MotifType.hangsPiece,
@@ -119,6 +122,22 @@ Future<(AppDatabase, Game)> _seedAnalyzedGame() async {
         classification: 'blunder',
         motifFactsJson: Value(blunderFact),
       ),
+      MovesCompanion.insert(
+        gameId: game.id,
+        ply: 4,
+        fenBefore: fen3,
+        fenAfter: fen4,
+        uciMove: 'd7d6',
+        sanMove: 'd6',
+        bestMoveUci: const Value('b8c6'),
+        bestMoveSan: const Value('Nc6'),
+        cpEvalBefore: const Value(-190),
+        cpEvalAfter: const Value(-160),
+        bestPvUci: const Value('b8c6 f1c4'),
+        winPctDrop: 1.5,
+        moveAccuracy: 92.0,
+        classification: 'good',
+      ),
     ],
   );
 
@@ -136,7 +155,7 @@ final _testRealizer = TemplateRealizer(const {
 
 void main() {
   testWidgets(
-      'ReviewScreen steps moves, flips board, toggles Best Line PV, and runs Retry Mistake',
+      'ReviewScreen steps moves, suppresses phantom arrows & good badges, syncs EvalBar in Retry/PV, and runs Retry Mistake',
       (tester) async {
     final (db, game) = await _seedAnalyzedGame();
 
@@ -165,68 +184,99 @@ void main() {
     expect(find.byKey(const Key('review_header')), findsOneWidget);
     expect(find.textContaining('Italian Game'), findsOneWidget);
     expect(find.text('White Acc 85% · Black Acc 78%'), findsOneWidget);
-    expect(find.text('Ply 0 / 3'), findsOneWidget);
+    expect(find.text('Ply 0 / 4'), findsOneWidget);
     expect(find.text('Starting Position'), findsOneWidget);
 
-    // Step Next -> Ply 1
+    // Step Next -> Ply 1 (Book move: no phantom best-move arrow, typographic 'B' badge)
     await tester.tap(find.byKey(const Key('nav_next_button')));
     await tester.pumpAndSettle();
-    expect(find.text('Ply 1 / 3'), findsOneWidget);
+    expect(find.text('Ply 1 / 4'), findsOneWidget);
     expect(
       tester.widget<Text>(find.byKey(const Key('coach_move_san'))).data,
       '1. e4',
     );
     expect(find.text('+0.3'), findsWidgets);
+    var reviewBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
+    expect(reviewBoard.bestMoveUci, isNull);
+    expect(reviewBoard.annotationSymbol, 'B');
 
-    // Step Last -> Ply 3 (user blunder)
-    await tester.tap(find.byKey(const Key('nav_last_button')));
+    // Step Next -> Ply 2 (Best move: no phantom best-move arrow)
+    await tester.tap(find.byKey(const Key('nav_next_button')));
     await tester.pumpAndSettle();
-    expect(find.text('Ply 3 / 3'), findsOneWidget);
+    reviewBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
+    expect(reviewBoard.bestMoveUci, isNull);
+
+    // Step Next -> Ply 3 (user blunder: shows best move arrow & '??' badge)
+    await tester.tap(find.byKey(const Key('nav_next_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Ply 3 / 4'), findsOneWidget);
     expect(
       tester.widget<Text>(find.byKey(const Key('coach_move_san'))).data,
       '2. Nh3',
     );
     expect(find.text('-1.9'), findsWidgets);
     expect(find.textContaining('awkwardly on h3'), findsOneWidget);
+    reviewBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
+    expect(reviewBoard.bestMoveUci, 'g1f3');
+    expect(reviewBoard.annotationSymbol, '??');
+
+    // Native board has autoQueenPromotion: false
+    final cgBoard = tester.widget<cg.Board>(
+      find.byKey(const Key('review_chessground_board')),
+    );
+    expect(cgBoard.settings.autoQueenPromotion, isFalse);
 
     // Flip board button toggles chessground orientation
-    cg.Board boardBeforeFlip =
-        tester.widget<cg.Board>(find.byKey(const Key('review_chessground_board')));
-    expect(boardBeforeFlip.data.orientation, cg.Side.white);
-
+    expect(cgBoard.data.orientation, cg.Side.white);
     await tester.tap(find.byKey(const Key('flip_board_button')));
     await tester.pumpAndSettle();
-    cg.Board boardAfterFlip =
-        tester.widget<cg.Board>(find.byKey(const Key('review_chessground_board')));
+    final boardAfterFlip = tester.widget<cg.Board>(
+      find.byKey(const Key('review_chessground_board')),
+    );
     expect(boardAfterFlip.data.orientation, cg.Side.black);
 
-    // Toggle Show Best Line PV preview and step along PV
+    // Toggle Show Best Line PV preview: EvalBar syncs to cpEvalBefore (+0.3), last PV step suppresses phantom arrow
     await tester.tap(find.byKey(const Key('toggle_best_line_button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('pv_stepper_bar')), findsOneWidget);
     expect(find.text('Best Line 1/3 · Nf3'), findsOneWidget);
+    final evalBarInPv = tester.widget<EvalBar>(find.byType(EvalBar));
+    expect(evalBarInPv.cpWhite, 25);
 
+    // Step to step 2/3 -> arrow points to step 3 (f1c4)
     await tester.tap(find.byKey(const Key('pv_next_button')));
     await tester.pumpAndSettle();
     expect(find.text('Best Line 2/3 · Nc6'), findsOneWidget);
+    expect(
+      tester.widget<ReviewBoard>(find.byType(ReviewBoard)).bestMoveUci,
+      'f1c4',
+    );
 
+    // Step to last step 3/3 -> arrow is suppressed (no phantom arrow!)
+    await tester.tap(find.byKey(const Key('pv_next_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Best Line 3/3 · Bc4'), findsOneWidget);
+    expect(
+      tester.widget<ReviewBoard>(find.byType(ReviewBoard)).bestMoveUci,
+      isNull,
+    );
+
+    // Step Prev and Exit Line
     await tester.tap(find.byKey(const Key('pv_prev_button')));
     await tester.pumpAndSettle();
-    expect(find.text('Best Line 1/3 · Nf3'), findsOneWidget);
-
-    // Exit Line
+    expect(find.text('Best Line 2/3 · Nc6'), findsOneWidget);
     await tester.tap(find.byKey(const Key('toggle_best_line_button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('pv_stepper_bar')), findsNothing);
 
-    // Enter Retry Mistake mode
+    // Enter Retry Mistake mode -> EvalBar syncs to cpEvalBefore (25)
     await tester.tap(find.byKey(const Key('retry_mistake_button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('retry_feedback_banner')), findsOneWidget);
+    expect(tester.widget<EvalBar>(find.byType(EvalBar)).cpWhite, 25);
 
     // Board should be reset to fenBefore with no best-move arrow
-    final retryBoard =
-        tester.widget<ReviewBoard>(find.byType(ReviewBoard));
+    final retryBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
     expect(retryBoard.interactive, isTrue);
     expect(retryBoard.bestMoveUci, isNull);
 
@@ -236,8 +286,7 @@ void main() {
     expect(find.text('Not quite — try again!'), findsOneWidget);
 
     // Play correct best move (g1f3)
-    final retryBoard2 =
-        tester.widget<ReviewBoard>(find.byType(ReviewBoard));
+    final retryBoard2 = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
     retryBoard2.onMovePlayed!('g1f3');
     await tester.pumpAndSettle();
     expect(find.text('Correct! You found the best move.'), findsOneWidget);
@@ -251,31 +300,149 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Best move: Nf3'), findsOneWidget);
 
+    // Step Last -> Ply 4 (Good move suppresses board annotation badge clutter)
+    await tester.tap(find.byKey(const Key('nav_last_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Ply 4 / 4'), findsOneWidget);
+    final goodMoveBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
+    expect(goodMoveBoard.annotationSymbol, isNull);
+
     // Step Prev and First
     await tester.tap(find.byKey(const Key('nav_prev_button')));
     await tester.pumpAndSettle();
-    expect(find.text('Ply 2 / 3'), findsOneWidget);
+    expect(find.text('Ply 3 / 4'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('nav_first_button')));
     await tester.pumpAndSettle();
-    expect(find.text('Ply 0 / 3'), findsOneWidget);
+    expect(find.text('Ply 0 / 4'), findsOneWidget);
 
     // Tap EvalGraph jumps to a ply
     expect(find.byType(EvalGraph), findsOneWidget);
     final graphRect = tester.getRect(find.byType(LineChart));
     await tester.tapAt(Offset(graphRect.right - 8, graphRect.center.dy));
     await tester.pumpAndSettle();
-    expect(find.text('Ply 0 / 3'), findsNothing);
+    expect(find.text('Ply 0 / 4'), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 10));
     await db.close();
   });
 
-  testWidgets('ReviewScreen renders cleanly on mobile viewport without overflow',
+  testWidgets(
+      'ReviewScreen enforces exact 5-char UCI for underpromotions and highlights king in check',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    await db.insertGamesIgnoreDuplicates([
+      GamesCompanion.insert(
+        chesscomUrl: 'https://www.chess.com/game/live/4099',
+        username: 'hikaru',
+        userColor: 'white',
+        whitePlayer: 'Hikaru',
+        blackPlayer: 'OpponentGM',
+        whiteRating: 3250,
+        blackRating: 3190,
+        result: '1-0',
+        timeControl: '180',
+        timeClass: 'blitz',
+        playedAt: 1732500000,
+        pgn: '1. e8=Q 1-0',
+        analysisStatus: const Value('done'),
+        whiteAccuracy: const Value(75.0),
+        blackAccuracy: const Value(70.0),
+      ),
+    ]);
+    final game = (await db.getGamesForUser('hikaru')).first;
+
+    // Position where e7->e8=Q gives check on g8, while e7->e8=N is the winning underpromotion.
+    const fenBefore = '6k1/4P3/6K1/8/8/8/8/8 w - - 0 1';
+    const fenCheck = '4Q1k1/8/6K1/8/8/8/8/8 b - - 0 1';
+
+    await db.saveGameAnalysis(
+      gameId: game.id,
+      whiteAccuracy: 75.0,
+      blackAccuracy: 70.0,
+      moveEntries: [
+        MovesCompanion.insert(
+          gameId: game.id,
+          ply: 1,
+          fenBefore: fenBefore,
+          fenAfter: fenCheck,
+          uciMove: 'e7e8q',
+          sanMove: 'e8=Q',
+          bestMoveUci: const Value('e7e8n'),
+          bestMoveSan: const Value('e8=N+'),
+          cpEvalBefore: const Value(500),
+          cpEvalAfter: const Value(0),
+          winPctDrop: 40.0,
+          moveAccuracy: 15.0,
+          classification: 'blunder',
+        ),
+      ],
+    );
+
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          templateRealizerProvider.overrideWith((ref) async => _testRealizer),
+        ],
+        child: MaterialApp(
+          theme: ChessAnalyzerApp.buildDarkTheme(),
+          home: ReviewScreen(game: game),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('nav_next_button')));
+    await tester.pumpAndSettle();
+
+    // Verify king-in-check highlight on native board
+    final boardInCheck = tester.widget<cg.Board>(
+      find.byKey(const Key('review_chessground_board')),
+    );
+    expect(boardInCheck.data.isCheck, isTrue);
+
+    // Enter Retry Mistake and test exact underpromotion matching
+    await tester.tap(find.byKey(const Key('retry_mistake_button')));
+    await tester.pumpAndSettle();
+
+    var retryBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
+    // Queen promotion must NOT match expected knight underpromotion 'e7e8n'
+    retryBoard.onMovePlayed!('e7e8q');
+    await tester.pumpAndSettle();
+    expect(find.text('Not quite — try again!'), findsOneWidget);
+
+    // Bare 4-char move must NOT match 5-char promotion
+    retryBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
+    retryBoard.onMovePlayed!('e7e8');
+    await tester.pumpAndSettle();
+    expect(find.text('Not quite — try again!'), findsOneWidget);
+
+    // Exact knight underpromotion 'e7e8n' succeeds
+    retryBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
+    retryBoard.onMovePlayed!('e7e8n');
+    await tester.pumpAndSettle();
+    expect(find.text('Correct! You found the best move.'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 10));
+    await db.close();
+  });
+
+  testWidgets(
+      'ReviewScreen pins nav bar on portrait mobile and renders cleanly in landscape without overflow',
       (tester) async {
     final (db, game) = await _seedAnalyzedGame();
 
+    // Portrait mobile (390x844)
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
@@ -299,6 +466,16 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byKey(const Key('review_header')), findsOneWidget);
+    expect(find.byType(ReviewBoard), findsOneWidget);
+    // Nav bar is pinned in Scaffold.bottomNavigationBar on portrait mobile
+    final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(scaffold.bottomNavigationBar, isNotNull);
+    expect(find.byKey(const Key('review_nav_controls')), findsOneWidget);
+
+    // Landscape phone (844x390) - wide breakpoint, short height -> must not overflow!
+    tester.view.physicalSize = const Size(844, 390);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
     expect(find.byType(ReviewBoard), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());

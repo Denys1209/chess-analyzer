@@ -322,6 +322,210 @@ void main() {
       await db.close();
     });
 
+    testWidgets(
+        'scopes solved puzzle counts per active username without leaking across users',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://chess.com/game/u1',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Carlsen',
+          whiteRating: 3250,
+          blackRating: 3260,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 1732500000,
+          pgn: '1. e4 e5 1-0',
+        ),
+        GamesCompanion.insert(
+          chesscomUrl: 'https://chess.com/game/u2',
+          username: 'carlsen',
+          userColor: 'white',
+          whitePlayer: 'Carlsen',
+          blackPlayer: 'Hikaru',
+          whiteRating: 3260,
+          blackRating: 3250,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 1732600000,
+          pgn: '1. d4 d5 1-0',
+        ),
+      ]);
+
+      final gHikaru = (await db.getGamesForUser('hikaru')).single;
+      final gCarlsen = (await db.getGamesForUser('carlsen')).single;
+
+      await db.saveGameAnalysis(
+        gameId: gHikaru.id,
+        whiteAccuracy: 75.0,
+        blackAccuracy: 80.0,
+        moveEntries: [
+          MovesCompanion.insert(
+            gameId: gHikaru.id,
+            ply: 1,
+            fenBefore: _startFen,
+            fenAfter: _afterE4Fen,
+            uciMove: 'a2a3',
+            sanMove: 'a3',
+            bestMoveUci: const Value('e2e4'),
+            bestMoveSan: const Value('e4'),
+            winPctDrop: 25.0,
+            moveAccuracy: 20.0,
+            classification: 'blunder',
+          ),
+        ],
+      );
+      await db.saveGameAnalysis(
+        gameId: gCarlsen.id,
+        whiteAccuracy: 77.0,
+        blackAccuracy: 81.0,
+        moveEntries: [
+          MovesCompanion.insert(
+            gameId: gCarlsen.id,
+            ply: 1,
+            fenBefore: _startFen,
+            fenAfter: _afterE4Fen,
+            uciMove: 'h2h3',
+            sanMove: 'h3',
+            bestMoveUci: const Value('d2d4'),
+            bestMoveSan: const Value('d4'),
+            winPctDrop: 24.0,
+            moveAccuracy: 22.0,
+            classification: 'blunder',
+          ),
+        ],
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          activeUsernameProvider.overrideWith((ref) => 'hikaru'),
+          templateRealizerProvider.overrideWith((ref) async => _testRealizer()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: ChessAnalyzerApp.buildDarkTheme(),
+            home: const InsightsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('mistake_puzzle_section')),
+        300,
+      );
+      await tester.pumpAndSettle();
+
+      // Solve hikaru's puzzle -> Solved: 1
+      final board = tester.widget<ReviewBoard>(
+        find.byKey(const Key('puzzle_board')),
+      );
+      board.onMovePlayed?.call('e2e4');
+      await tester.pumpAndSettle();
+      expect(find.text('Solved: 1'), findsOneWidget);
+
+      // Switch active user to carlsen -> Solved: 0 (no leak!)
+      container.read(activeUsernameProvider.notifier).state = 'carlsen';
+      await tester.pumpAndSettle();
+      expect(find.text('Solved: 0'), findsOneWidget);
+      expect(find.text('Correct! You found the best move (e4).'), findsNothing);
+
+      // Switch back to hikaru -> hikaru's Solved: 1 is preserved
+      container.read(activeUsernameProvider.notifier).state = 'hikaru';
+      await tester.pumpAndSettle();
+      expect(find.text('Solved: 1'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
+      await db.close();
+    });
+
+    testWidgets(
+        'renders cleanly on 360dp narrow mobile viewport with long opening names and no overflow',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://chess.com/game/360dp',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Carlsen',
+          whiteRating: 3250,
+          blackRating: 3260,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          openingName: const Value(
+            'Sicilian Defense: Najdorf Variation, English Attack',
+          ),
+          ecoCode: const Value('B90'),
+          playedAt: 1732500000,
+          pgn: '1. e4 c5 1-0',
+        ),
+      ]);
+      final g = (await db.getGamesForUser('hikaru')).single;
+      await db.saveGameAnalysis(
+        gameId: g.id,
+        whiteAccuracy: 85.0,
+        blackAccuracy: 80.0,
+        moveEntries: [
+          MovesCompanion.insert(
+            gameId: g.id,
+            ply: 1,
+            fenBefore: _startFen,
+            fenAfter: _afterE4Fen,
+            uciMove: 'a2a3',
+            sanMove: 'a3',
+            bestMoveUci: const Value('e2e4'),
+            bestMoveSan: const Value('e4'),
+            winPctDrop: 25.0,
+            moveAccuracy: 20.0,
+            classification: 'blunder',
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(buildInsightsApp(username: 'hikaru'));
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('opening_breakdown_card')),
+        300,
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('opening_breakdown_card')), findsOneWidget);
+      expect(
+        find.text('Sicilian Defense: Najdorf Variation, English Attack'),
+        findsOneWidget,
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
+      await db.close();
+    });
+
     testWidgets('navigates between Games and Insights tabs in ChessAnalyzerApp',
         (tester) async {
       tester.view.physicalSize = const Size(390, 844);

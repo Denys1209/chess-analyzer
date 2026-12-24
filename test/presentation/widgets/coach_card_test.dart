@@ -52,12 +52,29 @@ void main() {
   });
 
   group('CoachCard helpers & styles', () {
-    test('all MoveClassifications have a ClassificationStyle', () {
+    test('all MoveClassifications have a ClassificationStyle with crisp badges',
+        () {
       for (final cls in MoveClassification.values) {
         final style = ClassificationStyle.of(cls);
-        expect(style.symbol, cls.symbol);
         expect(style.label, cls.label);
+        if (cls == MoveClassification.book) {
+          expect(style.symbol, 'B');
+          expect(style.icon, Icons.menu_book_rounded);
+        } else {
+          expect(style.symbol, cls.symbol);
+        }
       }
+
+      // Good moves suppress board badge clutter.
+      expect(ClassificationStyle.of(MoveClassification.good).showOnBoard, isFalse);
+      expect(ClassificationStyle.of(MoveClassification.blunder).showOnBoard, isTrue);
+
+      // Blunder (#EF4444) and Miss (#F97316) have distinct colors.
+      final blunderStyle = ClassificationStyle.of(MoveClassification.blunder);
+      final missStyle = ClassificationStyle.of(MoveClassification.miss);
+      expect(blunderStyle.color, const Color(0xFFEF4444));
+      expect(missStyle.color, const Color(0xFFF97316));
+      expect(blunderStyle.color, isNot(missStyle.color));
     });
 
     test('canRetryMove enforces user turn, error classification, and bestMoveUci',
@@ -109,6 +126,25 @@ void main() {
       expect(find.text('Starting Position'), findsOneWidget);
     });
 
+    testWidgets('renders book icon badge instead of emoji for book moves',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CoachCard(
+              move: _makeMove(ply: 1, san: 'e4', classification: 'book'),
+              gameId: 7,
+              userColor: 'white',
+              templateRealizer: realizer,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byIcon(Icons.menu_book_rounded), findsOneWidget);
+      expect(find.text('📖'), findsNothing);
+    });
+
     testWidgets('renders classification badge, realized explanation, and buttons',
         (tester) async {
       var toggledBestLine = false;
@@ -137,6 +173,7 @@ void main() {
         ),
       );
 
+      expect(find.byType(AnimatedSwitcher), findsOneWidget);
       expect(find.text('??'), findsOneWidget);
       expect(find.text('3. Qh5'), findsOneWidget);
       expect(find.text('-2.8'), findsOneWidget);
@@ -228,6 +265,7 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
 
       expect(find.text('Correct! You found the best move.'), findsOneWidget);
       expect(find.byKey(const Key('retry_show_solution_button')), findsNothing);

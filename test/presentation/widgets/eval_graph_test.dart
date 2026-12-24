@@ -76,9 +76,9 @@ void main() {
       expect(find.byKey(const Key('eval_graph_empty')), findsOneWidget);
     });
 
-    testWidgets('renders LineChart and invokes onSelectPly on tap',
+    testWidgets('renders LineChart and invokes onSelectPly exactly once per tap',
         (tester) async {
-      int? selectedPly;
+      final selectedPlies = <int>[];
       final moves = [
         _makeMove(ply: 1, cpAfter: 50),
         _makeMove(ply: 2, cpAfter: -50),
@@ -96,7 +96,7 @@ void main() {
                 child: EvalGraph(
                   moves: moves,
                   currentPly: 1,
-                  onSelectPly: (ply) => selectedPly = ply,
+                  onSelectPly: selectedPlies.add,
                 ),
               ),
             ),
@@ -112,8 +112,8 @@ void main() {
       await tester.tapAt(Offset(rect.left + rect.width * 0.75, rect.center.dy));
       await tester.pump();
 
-      expect(selectedPly, isNotNull);
-      expect(selectedPly, inInclusiveRange(0, 4));
+      expect(selectedPlies.length, 1);
+      expect(selectedPlies.first, inInclusiveRange(2, 4));
     });
   });
 }

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/utils/win_probability.dart';
 import '../../data/db/app_database.dart';
+import '../theme/app_palette.dart';
 
 /// Interactive evaluation graph plotting clamped White advantage across all plies.
 class EvalGraph extends StatelessWidget {
@@ -55,19 +56,23 @@ class EvalGraph extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     if (moves.isEmpty) {
-      return Container(
-        key: const Key('eval_graph_empty'),
-        height: height,
-        decoration: BoxDecoration(
-          color: const Color(0xFF1E293B),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFF334155)),
-        ),
-        alignment: Alignment.center,
-        child: const Text(
-          'No evaluation data available',
-          style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+      return Semantics(
+        label: 'Evaluation graph: no data available',
+        child: Container(
+          key: const Key('eval_graph_empty'),
+          height: height,
+          decoration: BoxDecoration(
+            color: palette.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: palette.border),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            'No evaluation data available',
+            style: TextStyle(fontSize: 12, color: palette.textMuted),
+          ),
         ),
       );
     }
@@ -76,96 +81,99 @@ class EvalGraph extends StatelessWidget {
     final maxPly = moves.last.ply;
     final clampedPly = currentPly.clamp(0, maxPly);
 
-    return Container(
-      key: const Key('eval_graph'),
-      height: height,
-      padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFF334155)),
-      ),
-      child: LineChart(
-        LineChartData(
-          minX: 0,
-          maxX: maxPly.toDouble(),
-          minY: -maxAbsPawns,
-          maxY: maxAbsPawns,
-          clipData: const FlClipData.all(),
-          backgroundColor: const Color(0xFF0F172A),
-          gridData: const FlGridData(show: false),
-          titlesData: const FlTitlesData(show: false),
-          borderData: FlBorderData(
-            show: true,
-            border: Border.all(color: const Color(0xFF334155), width: 1),
-          ),
-          extraLinesData: ExtraLinesData(
-            horizontalLines: [
-              HorizontalLine(
-                y: 0,
-                color: const Color(0xFF475569),
-                strokeWidth: 1,
-                dashArray: const [4, 4],
-              ),
-            ],
-            verticalLines: [
-              VerticalLine(
-                x: clampedPly.toDouble(),
-                color: const Color(0xFF10B981),
-                strokeWidth: 2,
-              ),
-            ],
-          ),
-          lineTouchData: LineTouchData(
-            enabled: true,
-            handleBuiltInTouches: false,
-            touchSpotThreshold: 60,
-            touchCallback: (FlTouchEvent event, LineTouchResponse? response) {
-              if (event is FlTapUpEvent ||
-                  event is FlTapDownEvent ||
-                  event is FlPanUpdateEvent) {
-                final touched = response?.lineBarSpots;
-                if (touched != null && touched.isNotEmpty) {
-                  final targetPly = touched.first.x.round().clamp(0, maxPly);
-                  onSelectPly(targetPly);
-                }
-              }
-            },
-          ),
-          lineBarsData: [
-            LineChartBarData(
-              spots: spots,
-              isCurved: false,
-              color: const Color(0xFFF8FAFC),
-              barWidth: 2,
-              isStrokeCapRound: true,
-              belowBarData: BarAreaData(
-                show: true,
-                cutOffY: 0,
-                applyCutOffY: true,
-                color: const Color(0xFFE2E8F0).withOpacity(0.28),
-              ),
-              aboveBarData: BarAreaData(
-                show: true,
-                cutOffY: 0,
-                applyCutOffY: true,
-                color: const Color(0xFF020617).withOpacity(0.55),
-              ),
-              dotData: FlDotData(
-                show: true,
-                checkToShowDot: (spot, barData) =>
-                    spot.x.round() == clampedPly,
-                getDotPainter: (spot, percent, barData, index) {
-                  return FlDotCirclePainter(
-                    radius: 4.5,
-                    color: const Color(0xFF10B981),
-                    strokeWidth: 2,
-                    strokeColor: const Color(0xFFF8FAFC),
-                  );
-                },
-              ),
+    return Semantics(
+      label: 'Evaluation graph, ply $clampedPly of $maxPly',
+      child: Container(
+        key: const Key('eval_graph'),
+        height: height,
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+        decoration: BoxDecoration(
+          color: palette.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: palette.border),
+        ),
+        child: LineChart(
+          LineChartData(
+            minX: 0,
+            maxX: maxPly.toDouble(),
+            minY: -maxAbsPawns,
+            maxY: maxAbsPawns,
+            clipData: const FlClipData.all(),
+            backgroundColor: palette.background,
+            gridData: const FlGridData(show: false),
+            titlesData: const FlTitlesData(show: false),
+            borderData: FlBorderData(
+              show: true,
+              border: Border.all(color: palette.border, width: 1),
             ),
-          ],
+            extraLinesData: ExtraLinesData(
+              horizontalLines: [
+                HorizontalLine(
+                  y: 0,
+                  color: const Color(0xFF475569),
+                  strokeWidth: 1,
+                  dashArray: const [4, 4],
+                ),
+              ],
+              verticalLines: [
+                VerticalLine(
+                  x: clampedPly.toDouble(),
+                  color: palette.emerald,
+                  strokeWidth: 2,
+                ),
+              ],
+            ),
+            lineTouchData: LineTouchData(
+              enabled: true,
+              handleBuiltInTouches: false,
+              touchSpotThreshold: 60,
+              touchCallback: (FlTouchEvent event, LineTouchResponse? response) {
+                if (event is FlTapDownEvent || event is FlPanUpdateEvent) {
+                  final touched = response?.lineBarSpots;
+                  if (touched != null && touched.isNotEmpty) {
+                    final targetPly = touched.first.x.round().clamp(0, maxPly);
+                    if (targetPly != clampedPly) {
+                      onSelectPly(targetPly);
+                    }
+                  }
+                }
+              },
+            ),
+            lineBarsData: [
+              LineChartBarData(
+                spots: spots,
+                isCurved: false,
+                color: palette.textPrimary,
+                barWidth: 2,
+                isStrokeCapRound: true,
+                belowBarData: BarAreaData(
+                  show: true,
+                  cutOffY: 0,
+                  applyCutOffY: true,
+                  color: palette.textSecondary.withValues(alpha: 0.28),
+                ),
+                aboveBarData: BarAreaData(
+                  show: true,
+                  cutOffY: 0,
+                  applyCutOffY: true,
+                  color: const Color(0xFF020617).withValues(alpha: 0.55),
+                ),
+                dotData: FlDotData(
+                  show: true,
+                  checkToShowDot: (spot, barData) =>
+                      spot.x.round() == clampedPly,
+                  getDotPainter: (spot, percent, barData, index) {
+                    return FlDotCirclePainter(
+                      radius: 4.5,
+                      color: palette.emerald,
+                      strokeWidth: 2,
+                      strokeColor: palette.textPrimary,
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
