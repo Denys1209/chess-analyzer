@@ -285,5 +285,112 @@ void main() {
           'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
       expect(GameAnalyzer.uciToSan(castleFen, 'e1g1'), 'O-O');
     });
+
+    test(
+        'delivering checkmate with UCI score mate 0 is never classified as a blunder',
+        () async {
+      // Scholar's Mate: 1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7#
+      const scholarsMatePgn = '1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0';
+      final game = await insertSampleGame(pgn: scholarsMatePgn);
+      final engine = _ScriptedChessEngine((fen, callIndex) {
+        // Terminal checkmate position (Black to move, already mated):
+        // simulate real UCI Stockfish returning `score mate 0` and `bestmove (none)`.
+        if (fen.startsWith('r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b')) {
+          return const EngineEval(
+            bestMoveUci: '',
+            primary: EngineLine(rank: 1, mateWhite: 0),
+          );
+        }
+        // Pre-mate position (White has Qxf7# mate in 1).
+        if (fen.startsWith('r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w')) {
+          return const EngineEval(
+            bestMoveUci: 'h5f7',
+            primary: EngineLine(rank: 1, mateWhite: 1, pvUci: ['h5f7']),
+            secondary: EngineLine(rank: 2, cpWhite: 0, pvUci: ['h5e2']),
+          );
+        }
+        return const EngineEval(
+          bestMoveUci: 'e2e4',
+          primary: EngineLine(rank: 1, cpWhite: 20, pvUci: ['e2e4']),
+        );
+      });
+
+      final analyzer = GameAnalyzer(
+        database: db,
+        engine: engine,
+        ecoBook: EcoBook.empty(),
+      );
+      final result = await analyzer.analyzeGame(game);
+      await analyzer.dispose();
+
+      expect(result, isNotNull);
+      final moves = await db.getMovesForGame(game.id);
+      final mateMove = moves.last;
+      expect(mateMove.sanMove, 'Qxf7#');
+      expect(mateMove.winPctDrop, 0.0);
+      expect(mateMove.moveAccuracy, closeTo(100.0, 0.01));
+      expect(mateMove.classification, isNot('blunder'));
+      expect(mateMove.classification, anyOf('best', 'great'));
+    });
+
+    test(
+        'clamps winPctDrop to 0.0 when player plays engine bestMoveUci despite horizon noise',
+        () async {
+      final game = await insertSampleGame(pgn: '1. e4 e5 1-0');
+      final engine = _ScriptedChessEngine((fen, callIndex) {
+        if (callIndex == 1) {
+          // Pre-move eval before 1. e4: engine says e2e4 is best with +300 cp.
+          return const EngineEval(
+            bestMoveUci: 'e2e4',
+            primary: EngineLine(rank: 1, cpWhite: 300, pvUci: ['e2e4']),
+          );
+        }
+        // Post-move eval after 1. e4 drops sharply to 0 cp due to horizon noise.
+        return const EngineEval(
+          bestMoveUci: 'e7e5',
+          primary: EngineLine(rank: 1, cpWhite: 0, pvUci: ['e7e5']),
+        );
+      });
+
+      final analyzer = GameAnalyzer(
+        database: db,
+        engine: engine,
+        ecoBook: EcoBook.empty(),
+      );
+      await analyzer.analyzeGame(game);
+      await analyzer.dispose();
+
+      final moves = await db.getMovesForGame(game.id);
+      expect(moves.first.uciMove, 'e2e4');
+      expect(moves.first.winPctDrop, 0.0);
+      expect(moves.first.moveAccuracy, closeTo(100.0, 0.01));
+      expect(moves.first.classification, 'best');
+    });
   });
+}
+
+class _ScriptedChessEngine implements ChessEngine {
+  _ScriptedChessEngine(this._handler);
+
+  final EngineEval Function(String fen, int callIndex) _handler;
+  int _calls = 0;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<EngineEval> evaluate(
+    String fen, {
+    int depth = 15,
+    int movetimeMs = 250,
+  }) async {
+    _calls++;
+    return _handler(fen, _calls);
+  }
+
+  @override
+  void cancelCurrent() {}
+
+  @override
+  Future<void> dispose() async {}
 }

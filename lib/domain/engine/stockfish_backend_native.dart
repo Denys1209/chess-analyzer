@@ -25,6 +25,8 @@ ChessEngine createBackendChessEngine() {
     threads: 2,
     hashMb: 32,
     multiPv: 2,
+    isFallback: true,
+    engineLabel: 'Heuristic Fallback (2-ply)',
   );
 }
 
@@ -130,7 +132,7 @@ void _isolateUciWorkerEntry(SendPort replyPort) {
     final cmd = message.trim();
 
     if (cmd == 'uci') {
-      replyPort.send('id name ChessAnalyzer Embedded UCI Engine');
+      replyPort.send('id name ChessAnalyzer Heuristic Fallback (2-ply)');
       replyPort.send('id author ChessAnalyzer');
       replyPort.send('option name Threads type spin default 2 min 1 max 16');
       replyPort.send('option name Hash type spin default 32 min 1 max 512');
@@ -204,7 +206,8 @@ void _emitInfoLine(
       ? 'mate ${normalizeToWhiteMate(mateWhite, isWhiteToMove: isWhiteToMove)}'
       : 'cp ${normalizeToWhiteCp(cpWhite ?? 0, isWhiteToMove: isWhiteToMove)}';
   final pvPart = pvUci.isEmpty ? '' : ' pv ${pvUci.join(' ')}';
-  replyPort.send('info depth 15 multipv $rank score $scorePart$pvPart');
+  // Report honest search depth (2-ply heuristic fallback).
+  replyPort.send('info depth 2 multipv $rank score $scorePart$pvPart');
 }
 
 bool _isWhiteTurn(String fen) {

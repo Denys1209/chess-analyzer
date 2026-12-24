@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../core/constants/piece_values.dart';
 import '../models/engine_eval.dart';
 import 'chess_rules.dart';
@@ -600,31 +602,289 @@ String? uciToSanImpl(String fenBefore, String uciMove) {
   return null;
 }
 
+List<int> _webAttackersTo(
+  List<String?> boardSquares,
+  int sq, {
+  required bool byWhite,
+}) {
+  final result = <int>[];
+  final r = sq ~/ 8;
+  final f = sq % 8;
+
+  // Pawns
+  final pawnRank = byWhite ? r - 1 : r + 1;
+  if (pawnRank >= 0 && pawnRank <= 7) {
+    final targetPawn = byWhite ? 'P' : 'p';
+    if (f > 0 && boardSquares[pawnRank * 8 + (f - 1)] == targetPawn) {
+      result.add(pawnRank * 8 + (f - 1));
+    }
+    if (f < 7 && boardSquares[pawnRank * 8 + (f + 1)] == targetPawn) {
+      result.add(pawnRank * 8 + (f + 1));
+    }
+  }
+
+  // Knights
+  const knightDeltas = [
+    [-2, -1],
+    [-2, 1],
+    [-1, -2],
+    [-1, 2],
+    [1, -2],
+    [1, 2],
+    [2, -1],
+    [2, 1],
+  ];
+  final targetKnight = byWhite ? 'N' : 'n';
+  for (final d in knightDeltas) {
+    final nr = r + d[0];
+    final nf = f + d[1];
+    if (nr >= 0 && nr <= 7 && nf >= 0 && nf <= 7) {
+      final idx = nr * 8 + nf;
+      if (boardSquares[idx] == targetKnight) result.add(idx);
+    }
+  }
+
+  // King
+  final targetKing = byWhite ? 'K' : 'k';
+  for (var dr = -1; dr <= 1; dr++) {
+    for (var df = -1; df <= 1; df++) {
+      if (dr == 0 && df == 0) continue;
+      final nr = r + dr;
+      final nf = f + df;
+      if (nr >= 0 && nr <= 7 && nf >= 0 && nf <= 7) {
+        final idx = nr * 8 + nf;
+        if (boardSquares[idx] == targetKing) result.add(idx);
+      }
+    }
+  }
+
+  // Rook / Queen rays
+  const ortho = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  final rPiece = byWhite ? 'R' : 'r';
+  final qPiece = byWhite ? 'Q' : 'q';
+  for (final d in ortho) {
+    var nr = r + d[0];
+    var nf = f + d[1];
+    while (nr >= 0 && nr <= 7 && nf >= 0 && nf <= 7) {
+      final idx = nr * 8 + nf;
+      final p = boardSquares[idx];
+      if (p != null) {
+        if (p == rPiece || p == qPiece) result.add(idx);
+        break;
+      }
+      nr += d[0];
+      nf += d[1];
+    }
+  }
+
+  // Bishop / Queen rays
+  const diag = [
+    [1, 1],
+    [1, -1],
+    [-1, 1],
+    [-1, -1],
+  ];
+  final bPiece = byWhite ? 'B' : 'b';
+  for (final d in diag) {
+    var nr = r + d[0];
+    var nf = f + d[1];
+    while (nr >= 0 && nr <= 7 && nf >= 0 && nf <= 7) {
+      final idx = nr * 8 + nf;
+      final p = boardSquares[idx];
+      if (p != null) {
+        if (p == bPiece || p == qPiece) result.add(idx);
+        break;
+      }
+      nr += d[0];
+      nf += d[1];
+    }
+  }
+
+  return result;
+}
+
+bool _isWebPinnedAwayFromTarget(
+  List<String?> boardSquares,
+  int fromSq,
+  int targetSq, {
+  required bool isWhite,
+}) {
+  final kingChar = isWhite ? 'K' : 'k';
+  final kingSq = boardSquares.indexOf(kingChar);
+  if (kingSq == -1 || fromSq == kingSq) return false;
+
+  final saved = boardSquares[fromSq];
+  boardSquares[fromSq] = null;
+  final attackersToKing = _webAttackersTo(
+    boardSquares,
+    kingSq,
+    byWhite: !isWhite,
+  );
+  boardSquares[fromSq] = saved;
+
+  for (final attSq in attackersToKing) {
+    if (attSq == targetSq) continue;
+    final p = boardSquares[attSq]?.toLowerCase();
+    if (p == 'r' || p == 'b' || p == 'q') {
+      return true;
+    }
+  }
+  return false;
+}
+
+int _staticExchangeLossWeb(
+  _WebBoard after,
+  int targetSq, {
+  required bool defenderIsWhite,
+  required List<_WebMove> legalReplies,
+}) {
+  final targetPiece = after.squares[targetSq];
+  if (targetPiece == null || _WebBoard._isWhite(targetPiece) != defenderIsWhite) {
+    return 0;
+  }
+
+  final legalCapturers = <int>{
+    for (final m in legalReplies)
+      if (m.to == targetSq) m.from,
+  };
+  if (legalCapturers.isEmpty) return 0;
+
+  final boardCopy = List<String?>.from(after.squares);
+  final gains = <int>[];
+  var sideIsWhite = !defenderIsWhite;
+  var currentPieceValue = PieceValues.ofSymbol(targetPiece);
+
+  while (true) {
+    final attackers = _webAttackersTo(
+      boardCopy,
+      targetSq,
+      byWhite: sideIsWhite,
+    );
+    if (attackers.isEmpty) break;
+
+    int? leastSq;
+    int leastVal = 999;
+    for (final sq in attackers) {
+      final p = boardCopy[sq];
+      if (p == null) continue;
+      final lower = p.toLowerCase();
+
+      if (gains.isEmpty) {
+        if (!legalCapturers.contains(sq)) continue;
+      } else if (lower == 'k') {
+        final saved = boardCopy[sq];
+        boardCopy[sq] = null;
+        final oppAttacks = _webAttackersTo(
+          boardCopy,
+          targetSq,
+          byWhite: !sideIsWhite,
+        ).where((s) => s != targetSq);
+        boardCopy[sq] = saved;
+        if (oppAttacks.isNotEmpty) continue;
+      } else if (_isWebPinnedAwayFromTarget(
+        boardCopy,
+        sq,
+        targetSq,
+        isWhite: sideIsWhite,
+      )) {
+        continue;
+      }
+
+      final val = lower == 'k' ? 100 : PieceValues.ofSymbol(lower);
+      if (val < leastVal) {
+        leastVal = val;
+        leastSq = sq;
+      }
+    }
+    if (leastSq == null) break;
+
+    gains.add(currentPieceValue);
+    boardCopy[leastSq] = null;
+    currentPieceValue = leastVal;
+    sideIsWhite = !sideIsWhite;
+  }
+
+  if (gains.isEmpty) return 0;
+
+  for (var i = gains.length - 1; i > 0; i--) {
+    gains[i - 1] = gains[i - 1] - math.max(0, gains[i]);
+  }
+  return math.max(0, gains.first);
+}
+
 bool isMaterialSacrificeImpl({
   required String fenBefore,
   required String uciMove,
 }) {
-  final board = _WebBoard.fromFen(fenBefore);
-  _WebMove? targetMove;
-  for (final m in board.legalMoves()) {
-    if (m.uci == uciMove) {
-      targetMove = m;
-      break;
+  try {
+    final board = _WebBoard.fromFen(fenBefore);
+    _WebMove? targetMove;
+    for (final m in board.legalMoves()) {
+      if (m.uci == uciMove) {
+        targetMove = m;
+        break;
+      }
     }
+    if (targetMove == null) return false;
+    final moving = board.squares[targetMove.from];
+    if (moving == null) return false;
+
+    final moverIsWhite = board.whiteToMove;
+    var immediateGain = 0;
+    final captured = board.squares[targetMove.to];
+    if (captured != null && _WebBoard._isWhite(captured) != moverIsWhite) {
+      immediateGain += PieceValues.ofSymbol(captured);
+    } else if (moving.toLowerCase() == 'p' && targetMove.to == board.epSquare) {
+      immediateGain += PieceValues.pawn;
+    }
+
+    final after = board.applyMove(targetMove);
+    final legalReplies = after.legalMoves();
+    if (legalReplies.isEmpty && after.inCheck(after.whiteToMove)) {
+      return false;
+    }
+
+    final movedPiece = after.squares[targetMove.to];
+    if (movedPiece != null &&
+        _WebBoard._isWhite(movedPiece) == moverIsWhite &&
+        movedPiece.toLowerCase() != 'k') {
+      final seeLoss = _staticExchangeLossWeb(
+        after,
+        targetMove.to,
+        defenderIsWhite: moverIsWhite,
+        legalReplies: legalReplies,
+      );
+      if (seeLoss - immediateGain >= 2) {
+        return true;
+      }
+    }
+
+    for (var sq = 0; sq < 64; sq++) {
+      if (sq == targetMove.to) continue;
+      final piece = after.squares[sq];
+      if (piece == null || _WebBoard._isWhite(piece) != moverIsWhite) continue;
+      if (PieceValues.ofSymbol(piece) < PieceValues.knight) continue;
+
+      final seeLossAfter = _staticExchangeLossWeb(
+        after,
+        sq,
+        defenderIsWhite: moverIsWhite,
+        legalReplies: legalReplies,
+      );
+      if (seeLossAfter - immediateGain >= PieceValues.knight) {
+        return true;
+      }
+    }
+
+    return false;
+  } catch (_) {
+    return false;
   }
-  if (targetMove == null) return false;
-  final moving = board.squares[targetMove.from];
-  if (moving == null) return false;
-  final captured = board.squares[targetMove.to];
-  final gain = captured != null ? PieceValues.ofSymbol(captured) : 0;
-  final after = board.applyMove(targetMove);
-  final movedVal = PieceValues.ofSymbol(moving);
-  if (movedVal >= 3 &&
-      after._isSquareAttacked(targetMove.to, byWhite: after.whiteToMove) &&
-      movedVal - gain >= 2) {
-    return true;
-  }
-  return false;
 }
 
 EngineEval evaluatePositionSyncImpl(String fen) {

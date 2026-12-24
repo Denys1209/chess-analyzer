@@ -81,6 +81,47 @@ void main() {
       expect(parser.isComplete, isTrue);
       expect(parser.buildResult().bestMoveUci, isEmpty);
     });
+
+    test('filters out lowerbound and upperbound aspiration-window info lines',
+        () {
+      final parser = UciOutputParser(isWhiteToMove: true);
+      parser.parseLine(
+        'info depth 14 multipv 1 score cp 45 pv e2e4 e7e5',
+      );
+      parser.parseLine(
+        'info depth 15 multipv 1 score cp 210 lowerbound pv e2e4 e7e5',
+      );
+      parser.parseLine(
+        'info depth 15 multipv 1 score cp -180 upperbound pv d2d4 d7d5',
+      );
+      parser.parseLine('bestmove e2e4');
+
+      final eval = parser.buildResult();
+      expect(eval.bestMoveUci, 'e2e4');
+      // Exact depth-14 score must not be overwritten by depth-15 bounds.
+      expect(eval.primary.cpWhite, 45);
+    });
+
+    test('handles terminal score mate 0 for both White-mated and Black-mated',
+        () {
+      // Black is to move and already checkmated -> White won (+10000).
+      final blackMated = UciOutputParser(isWhiteToMove: false);
+      blackMated.parseLine('info depth 0 score mate 0');
+      blackMated.parseLine('bestmove (none)');
+      final blackMatedEval = blackMated.buildResult();
+      expect(blackMatedEval.bestMoveUci, isEmpty);
+      expect(blackMatedEval.primary.mateWhite, 0);
+      expect(blackMatedEval.primary.cpWhite, 10000);
+
+      // White is to move and already checkmated -> Black won (-10000).
+      final whiteMated = UciOutputParser(isWhiteToMove: true);
+      whiteMated.parseLine('info depth 0 score mate 0');
+      whiteMated.parseLine('bestmove (none)');
+      final whiteMatedEval = whiteMated.buildResult();
+      expect(whiteMatedEval.bestMoveUci, isEmpty);
+      expect(whiteMatedEval.primary.mateWhite, 0);
+      expect(whiteMatedEval.primary.cpWhite, -10000);
+    });
   });
 
   group('StockfishIsolateEngine', () {
@@ -153,9 +194,91 @@ void main() {
       await engine.dispose();
     });
 
+    test(
+        'enforces isready/readyok stop-barrier after cancelCurrent so stale bestmove cannot resolve next request',
+        () async {
+      final transport = _FakeUciTransport();
+      final engine = StockfishIsolateEngine(transport: transport);
+
+      final initFuture = engine.initialize();
+      await pumpEventQueue();
+      transport.emit('uciok');
+      await pumpEventQueue();
+      transport.emit('readyok');
+      await initFuture;
+
+      const fenA = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+      const fenB =
+          'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+
+      final evalA = engine.evaluate(fenA);
+      await pumpEventQueue();
+
+      // Cancel search A.
+      engine.cancelCurrent();
+      await expectLater(evalA, throwsA(isA<EngineCancelledException>()));
+
+      // Immediately start search B before stale bestmove from A arrives.
+      final evalB = engine.evaluate(fenB);
+      await pumpEventQueue();
+
+      // Engine must send `isready` and NOT send `position fen $fenB` yet.
+      expect(transport.sentCommands.last, 'isready');
+      expect(transport.sentCommands, isNot(contains('position fen $fenB')));
+
+      // Stale output from aborted search A arrives before `readyok` -> must be ignored!
+      transport.emit('info depth 12 multipv 1 score cp 999 pv a2a3');
+      transport.emit('bestmove a2a3');
+      await pumpEventQueue();
+
+      // Now engine finishes draining and emits `readyok`.
+      transport.emit('readyok');
+      await pumpEventQueue();
+
+      // Now search B's position and go commands are sent.
+      expect(transport.sentCommands, contains('position fen $fenB'));
+      transport.emit('info depth 15 multipv 1 score cp -20 pv c7c5');
+      transport.emit('bestmove c7c5');
+
+      final resultB = await evalB;
+      expect(resultB.bestMoveUci, 'c7c5');
+      expect(resultB.primary.cpWhite, 20);
+
+      await engine.dispose();
+    });
+
+    test('deduplicates concurrent initialize() calls and reads UCI id name',
+        () async {
+      final transport = _FakeUciTransport();
+      final engine = StockfishIsolateEngine(transport: transport);
+
+      final init1 = engine.initialize();
+      final init2 = engine.initialize();
+      await pumpEventQueue();
+
+      expect(
+        transport.sentCommands.where((c) => c == 'uci').length,
+        1,
+      );
+
+      transport.emit('id name Stockfish 17');
+      transport.emit('uciok');
+      await pumpEventQueue();
+      transport.emit('readyok');
+
+      await Future.wait([init1, init2]);
+      expect(engine.isFallback, isFalse);
+      expect(engine.engineLabel, 'Stockfish 17');
+
+      await engine.dispose();
+    });
+
     test('spawns real background Isolate UCI worker via platform backend',
         () async {
       final engine = createPlatformChessEngine();
+      expect(engine.isFallback, isTrue);
+      expect(engine.engineLabel, contains('2-ply'));
+
       await engine.initialize();
 
       // White to move with mate-in-1 (Qxf7#).

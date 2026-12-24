@@ -274,6 +274,32 @@ bool _hasLegalCaptureOn(Position posAfter, Square targetSq) {
   return false;
 }
 
+bool _isPinnedAwayFromTarget(
+  Board board,
+  SquareSet occupied,
+  Square fromSq,
+  Square targetSq,
+  Side side,
+) {
+  final kingSq = board.kingOf(side);
+  if (kingSq == null || fromSq == kingSq) return false;
+  final nextOccupied = occupied.withoutSquare(fromSq);
+  final attackersToKing = board
+      .attacksTo(kingSq, side.opposite, occupied: nextOccupied)
+      .intersect(nextOccupied)
+      .withoutSquare(targetSq);
+  for (final attSq in attackersToKing.squares) {
+    final attPiece = board.pieceAt(attSq);
+    if (attPiece != null &&
+        (attPiece.role == Role.rook ||
+            attPiece.role == Role.bishop ||
+            attPiece.role == Role.queen)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 int _staticExchangeLoss(
   Position posAfter,
   Square targetSq,
@@ -304,6 +330,32 @@ int _staticExchangeLoss(
     for (final sq in attackers.squares) {
       final p = posAfter.board.pieceAt(sq);
       if (p == null) continue;
+
+      if (gains.isEmpty) {
+        // First capture must be fully legal (respects pins, checks, king safety).
+        final legalDests = posAfter.legalMoves[sq];
+        if (legalDests == null || !legalDests.has(targetSq)) continue;
+      } else if (p.role == Role.king) {
+        final afterKingOcc = occupied.withoutSquare(sq);
+        final oppAttacks = posAfter.board
+            .attacksTo(
+              targetSq,
+              sideToCapture.opposite,
+              occupied: afterKingOcc,
+            )
+            .intersect(afterKingOcc)
+            .withoutSquare(targetSq);
+        if (oppAttacks.isNotEmpty) continue;
+      } else if (_isPinnedAwayFromTarget(
+        posAfter.board,
+        occupied,
+        sq,
+        targetSq,
+        sideToCapture,
+      )) {
+        continue;
+      }
+
       final val =
           p.role == Role.king ? 100 : PieceValues.ofSymbol(p.role.char);
       if (val < leastVal) {

@@ -7,12 +7,22 @@ const int mateCpClamp = 10000;
 /// White-perspective centipawn integer.
 ///
 /// Positive [mateWhite] clamps to `+10000`; negative [mateWhite] clamps to
-/// `-10000`. Falls back to [cpWhite] (or `0` if both are null).
-int evalToWhiteCp({int? cpWhite, int? mateWhite}) {
+/// `-10000`. When [mateWhite] is `0` (side-to-move is already checkmated),
+/// returns `-10000` if [isWhiteToMove] is `true` (White is mated), `+10000`
+/// if [isWhiteToMove] is `false` (Black is mated), or falls back to
+/// [cpWhite] (or `0`) when [isWhiteToMove] is omitted.
+int evalToWhiteCp({
+  int? cpWhite,
+  int? mateWhite,
+  bool? isWhiteToMove,
+}) {
   if (mateWhite != null) {
     if (mateWhite > 0) return mateCpClamp;
     if (mateWhite < 0) return -mateCpClamp;
-    return 0;
+    if (isWhiteToMove != null) {
+      return isWhiteToMove ? -mateCpClamp : mateCpClamp;
+    }
+    return cpWhite ?? 0;
   }
   return cpWhite ?? 0;
 }
