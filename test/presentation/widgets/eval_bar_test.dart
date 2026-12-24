@@ -1,0 +1,77 @@
+import 'package:chess_analyzer/presentation/widgets/eval_bar.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  group('EvalBar formatting and fill math', () {
+    test('formats centipawn and mate scores cleanly', () {
+      expect(EvalBar.formatEvalLabel(cpWhite: 140), '+1.4');
+      expect(EvalBar.formatEvalLabel(cpWhite: -80), '-0.8');
+      expect(EvalBar.formatEvalLabel(cpWhite: 0), '0.0');
+      expect(EvalBar.formatEvalLabel(cpWhite: 4), '0.0');
+      expect(EvalBar.formatEvalLabel(mateWhite: 3), 'M3');
+      expect(EvalBar.formatEvalLabel(mateWhite: -2), '-M2');
+      expect(EvalBar.formatEvalLabel(mateWhite: 0), 'M0');
+    });
+
+    test('computes white fill fraction with mate clamping', () {
+      expect(EvalBar.whiteFillFraction(cpWhite: 0), closeTo(0.5, 0.001));
+      expect(EvalBar.whiteFillFraction(cpWhite: 300), greaterThan(0.7));
+      expect(EvalBar.whiteFillFraction(cpWhite: -300), lessThan(0.3));
+      expect(EvalBar.whiteFillFraction(mateWhite: 2), 1.0);
+      expect(EvalBar.whiteFillFraction(mateWhite: -1), 0.0);
+    });
+  });
+
+  group('EvalBar widget', () {
+    testWidgets('renders White advantage label at bottom when whiteAtBottom',
+        (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                height: 320,
+                child: EvalBar(cpWhite: 140, whiteAtBottom: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('+1.4'), findsOneWidget);
+      final whiteRect =
+          tester.getRect(find.byKey(const Key('eval_bar_white_fill')));
+      final blackRect =
+          tester.getRect(find.byKey(const Key('eval_bar_black_fill')));
+      expect(whiteRect.height, greaterThan(blackRect.height));
+      expect(whiteRect.bottom, greaterThan(blackRect.bottom));
+    });
+
+    testWidgets('respects flipped orientation (whiteAtBottom: false)',
+        (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                height: 320,
+                child: EvalBar(mateWhite: -2, whiteAtBottom: false),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('-M2'), findsOneWidget);
+      final whiteRect =
+          tester.getRect(find.byKey(const Key('eval_bar_white_fill')));
+      final blackRect =
+          tester.getRect(find.byKey(const Key('eval_bar_black_fill')));
+      expect(whiteRect.height, closeTo(0.0, 0.5));
+      expect(blackRect.height, closeTo(318.0, 4.0));
+    });
+  });
+}

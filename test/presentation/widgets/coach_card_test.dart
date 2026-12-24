@@ -1,0 +1,236 @@
+import 'package:chess_analyzer/data/db/app_database.dart';
+import 'package:chess_analyzer/domain/coach/template_realizer.dart';
+import 'package:chess_analyzer/domain/models/motif_fact.dart';
+import 'package:chess_analyzer/domain/models/move_classification.dart';
+import 'package:chess_analyzer/presentation/widgets/classification_style.dart';
+import 'package:chess_analyzer/presentation/widgets/coach_card.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Move _makeMove({
+  int ply = 5,
+  String san = 'Qh5',
+  String classification = 'blunder',
+  String? bestMoveUci = 'g1f3',
+  String? bestMoveSan = 'Nf3',
+  String? bestPvUci = 'g1f3 b8c6',
+  String? motifJson,
+}) {
+  return Move(
+    id: ply,
+    gameId: 7,
+    ply: ply,
+    fenBefore: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
+    fenAfter: 'rnbqkbnr/pppp1ppp/8/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 1 2',
+    uciMove: 'd1h5',
+    sanMove: san,
+    bestMoveUci: bestMoveUci,
+    bestMoveSan: bestMoveSan,
+    cpEvalBefore: 30,
+    mateEvalBefore: null,
+    cpEvalAfter: -280,
+    mateEvalAfter: null,
+    secondBestCp: 10,
+    secondBestMate: null,
+    bestPvUci: bestPvUci,
+    refutationPvUci: null,
+    winPctDrop: 24.5,
+    moveAccuracy: 34.0,
+    classification: classification,
+    motifFactsJson: motifJson,
+  );
+}
+
+void main() {
+  final realizer = TemplateRealizer(const {
+    'blunder:hangs_piece': [
+      '{played} leaves your {piece} undefended on {square}; {best} was much safer.',
+    ],
+    'default:default': [
+      '{played} continues the game.',
+    ],
+  });
+
+  group('CoachCard helpers & styles', () {
+    test('all MoveClassifications have a ClassificationStyle', () {
+      for (final cls in MoveClassification.values) {
+        final style = ClassificationStyle.of(cls);
+        expect(style.symbol, cls.symbol);
+        expect(style.label, cls.label);
+      }
+    });
+
+    test('canRetryMove enforces user turn, error classification, and bestMoveUci',
+        () {
+      // Ply 5 is White's move
+      final whiteBlunder = _makeMove(ply: 5, classification: 'blunder');
+      expect(
+        CoachCard.canRetryMove(move: whiteBlunder, userColor: 'white'),
+        isTrue,
+      );
+      expect(
+        CoachCard.canRetryMove(move: whiteBlunder, userColor: 'black'),
+        isFalse,
+      );
+
+      final whiteBest = _makeMove(ply: 5, classification: 'best');
+      expect(
+        CoachCard.canRetryMove(move: whiteBest, userColor: 'white'),
+        isFalse,
+      );
+
+      final blackMiss = _makeMove(ply: 6, classification: 'miss');
+      expect(
+        CoachCard.canRetryMove(move: blackMiss, userColor: 'black'),
+        isTrue,
+      );
+
+      final noBest = _makeMove(ply: 5, classification: 'mistake', bestMoveUci: '');
+      expect(
+        CoachCard.canRetryMove(move: noBest, userColor: 'white'),
+        isFalse,
+      );
+    });
+  });
+
+  group('CoachCard widget', () {
+    testWidgets('renders Starting Position when move is null', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: CoachCard(
+              move: null,
+              gameId: 1,
+              userColor: 'white',
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Starting Position'), findsOneWidget);
+    });
+
+    testWidgets('renders classification badge, realized explanation, and buttons',
+        (tester) async {
+      var toggledBestLine = false;
+      var startedRetry = false;
+      const fact = MotifFact(
+        motif: MotifType.hangsPiece,
+        piece: 'Q',
+        square: 'h5',
+        playedSan: 'Qh5',
+        bestSan: 'Nf3',
+      );
+      final move = _makeMove(motifJson: fact.toJsonString());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CoachCard(
+              move: move,
+              gameId: 7,
+              userColor: 'white',
+              templateRealizer: realizer,
+              onToggleBestLine: () => toggledBestLine = true,
+              onStartRetry: () => startedRetry = true,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('??'), findsOneWidget);
+      expect(find.text('3. Qh5'), findsOneWidget);
+      expect(find.text('-2.8'), findsOneWidget);
+      expect(find.text('Acc 34%'), findsOneWidget);
+      expect(
+        find.textContaining('leaves your queen undefended on h5'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('toggle_best_line_button')));
+      await tester.tap(find.byKey(const Key('retry_mistake_button')));
+      expect(toggledBestLine, isTrue);
+      expect(startedRetry, isTrue);
+    });
+
+    testWidgets('renders PV stepper controls when isShowingBestLine is true',
+        (tester) async {
+      var prevCalled = false;
+      var nextCalled = false;
+      var exitCalled = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CoachCard(
+              move: _makeMove(),
+              gameId: 7,
+              userColor: 'white',
+              isShowingBestLine: true,
+              pvStepIndex: 1,
+              pvTotalSteps: 2,
+              pvCurrentSan: 'Nf3',
+              onPvPrev: () => prevCalled = true,
+              onPvNext: () => nextCalled = true,
+              onToggleBestLine: () => exitCalled = true,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Best Line 1/2 · Nf3'), findsOneWidget);
+      expect(find.text('Exit Line'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('pv_prev_button')));
+      await tester.tap(find.byKey(const Key('pv_next_button')));
+      await tester.tap(find.byKey(const Key('toggle_best_line_button')));
+
+      expect(prevCalled, isTrue);
+      expect(nextCalled, isTrue);
+      expect(exitCalled, isTrue);
+    });
+
+    testWidgets('renders Retry Mistake feedback states cleanly', (tester) async {
+      var showSolutionCalled = false;
+      var exitRetryCalled = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CoachCard(
+              move: _makeMove(),
+              gameId: 7,
+              userColor: 'white',
+              isRetryingMistake: true,
+              retryStatus: RetryFeedbackStatus.incorrect,
+              onShowSolution: () => showSolutionCalled = true,
+              onExitRetry: () => exitRetryCalled = true,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Not quite — try again!'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('retry_show_solution_button')));
+      await tester.tap(find.byKey(const Key('retry_exit_button')));
+      expect(showSolutionCalled, isTrue);
+      expect(exitRetryCalled, isTrue);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CoachCard(
+              move: _makeMove(),
+              gameId: 7,
+              userColor: 'white',
+              isRetryingMistake: true,
+              retryStatus: RetryFeedbackStatus.correct,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Correct! You found the best move.'), findsOneWidget);
+      expect(find.byKey(const Key('retry_show_solution_button')), findsNothing);
+    });
+  });
+}

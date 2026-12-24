@@ -37,3 +37,11 @@ bool isMaterialSacrificeRules({
 
 EngineEval evaluatePositionSyncRules(String fen) =>
     evaluatePositionSyncImpl(fen);
+
+/// Applies [uciMove] to [fen] if legal, returning the resulting FEN or `null`.
+String? applyUciMoveRules(String fen, String uciMove) =>
+    applyUciMoveImpl(fen, uciMove);
+
+/// Returns legal destination squares grouped by origin square for [fen].
+Map<String, Set<String>> legalMovesBySquareRules(String fen) =>
+    legalMovesBySquareImpl(fen);

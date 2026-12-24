@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/db/app_database.dart';
 import '../../domain/engine/game_analyzer.dart';
 import '../providers/app_providers.dart';
+import 'review_screen.dart';
 
 /// Home screen for syncing and browsing Chess.com games offline.
 class HomeScreen extends ConsumerStatefulWidget {
@@ -232,6 +233,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               onAnalyze: () => ref
                                   .read(analysisControllerProvider.notifier)
                                   .analyzeGame(game),
+                              onReview: game.analysisStatus == 'done'
+                                  ? () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              ReviewScreen(game: game),
+                                        ),
+                                      );
+                                    }
+                                  : null,
                             ),
                           );
                         },
@@ -528,12 +539,14 @@ class GameCard extends StatelessWidget {
     super.key,
     required this.game,
     this.onAnalyze,
+    this.onReview,
     this.isAnalysisBusy = false,
     this.isAnalyzingThisGame = false,
   });
 
   final Game game;
   final VoidCallback? onAnalyze;
+  final VoidCallback? onReview;
   final bool isAnalysisBusy;
   final bool isAnalyzingThisGame;
 
@@ -590,9 +603,13 @@ class GameCard extends StatelessWidget {
 
     return Card(
       margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: Key('game_card_${game.id}'),
+        onTap: game.analysisStatus == 'done' ? onReview : null,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
@@ -669,9 +686,38 @@ class GameCard extends StatelessWidget {
                 game.whiteAccuracy != null &&
                 game.blackAccuracy != null) ...[
               const SizedBox(height: 10),
-              _AccuracySummaryBadge(
-                whiteAccuracy: game.whiteAccuracy!,
-                blackAccuracy: game.blackAccuracy!,
+              Row(
+                children: [
+                  _AccuracySummaryBadge(
+                    whiteAccuracy: game.whiteAccuracy!,
+                    blackAccuracy: game.blackAccuracy!,
+                  ),
+                  const Spacer(),
+                  if (onReview != null)
+                    FilledButton.tonalIcon(
+                      key: Key('review_game_${game.id}'),
+                      onPressed: onReview,
+                      style: FilledButton.styleFrom(
+                        backgroundColor:
+                            const Color(0xFF10B981).withOpacity(0.16),
+                        foregroundColor: const Color(0xFF34D399),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.rate_review_outlined, size: 15),
+                      label: const Text(
+                        'Review',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ] else if (game.analysisStatus == 'pending' ||
                 game.analysisStatus == 'failed') ...[
@@ -735,6 +781,7 @@ class GameCard extends StatelessWidget {
             ],
           ],
         ),
+      ),
       ),
     );
   }

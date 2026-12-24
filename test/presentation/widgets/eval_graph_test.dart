@@ -1,0 +1,119 @@
+import 'package:chess_analyzer/data/db/app_database.dart';
+import 'package:chess_analyzer/presentation/widgets/eval_graph.dart';
+import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Move _makeMove({
+  required int ply,
+  int? cpAfter,
+  int? mateAfter,
+}) {
+  return Move(
+    id: ply,
+    gameId: 1,
+    ply: ply,
+    fenBefore: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+    fenAfter: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+    uciMove: 'e2e4',
+    sanMove: 'e4',
+    bestMoveUci: 'e2e4',
+    bestMoveSan: 'e4',
+    cpEvalBefore: 20,
+    mateEvalBefore: null,
+    cpEvalAfter: cpAfter,
+    mateEvalAfter: mateAfter,
+    secondBestCp: 10,
+    secondBestMate: null,
+    bestPvUci: 'e2e4 e7e5',
+    refutationPvUci: null,
+    winPctDrop: 0.0,
+    moveAccuracy: 98.0,
+    classification: 'best',
+    motifFactsJson: null,
+  );
+}
+
+void main() {
+  group('EvalGraph helpers', () {
+    test('clamps centipawns and mates into [-10.0, +10.0]', () {
+      expect(EvalGraph.clampEvalPawns(cpWhite: 250), closeTo(2.5, 0.001));
+      expect(EvalGraph.clampEvalPawns(cpWhite: 1800), 10.0);
+      expect(EvalGraph.clampEvalPawns(cpWhite: -2500), -10.0);
+      expect(EvalGraph.clampEvalPawns(mateWhite: 3), 10.0);
+      expect(EvalGraph.clampEvalPawns(mateWhite: -2), -10.0);
+    });
+
+    test('builds spots starting at ply 0', () {
+      final moves = [
+        _makeMove(ply: 1, cpAfter: 40),
+        _makeMove(ply: 2, cpAfter: -120),
+        _makeMove(ply: 3, mateAfter: 2),
+      ];
+      final spots = EvalGraph.buildSpots(moves);
+      expect(spots.length, 4);
+      expect(spots[0], const FlSpot(0, 0));
+      expect(spots[1], const FlSpot(1, 0.4));
+      expect(spots[2], const FlSpot(2, -1.2));
+      expect(spots[3], const FlSpot(3, 10.0));
+    });
+  });
+
+  group('EvalGraph widget', () {
+    testWidgets('shows empty placeholder when moves list is empty',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: EvalGraph(
+              moves: const [],
+              currentPly: 0,
+              onSelectPly: (_) {},
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('eval_graph_empty')), findsOneWidget);
+    });
+
+    testWidgets('renders LineChart and invokes onSelectPly on tap',
+        (tester) async {
+      int? selectedPly;
+      final moves = [
+        _makeMove(ply: 1, cpAfter: 50),
+        _makeMove(ply: 2, cpAfter: -50),
+        _makeMove(ply: 3, cpAfter: 200),
+        _makeMove(ply: 4, cpAfter: -300),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: SizedBox(
+                width: 400,
+                child: EvalGraph(
+                  moves: moves,
+                  currentPly: 1,
+                  onSelectPly: (ply) => selectedPly = ply,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(LineChart), findsOneWidget);
+
+      final rect = tester.getRect(find.byType(LineChart));
+      // Tap near 75% across the chart (around ply 3)
+      await tester.tapAt(Offset(rect.left + rect.width * 0.75, rect.center.dy));
+      await tester.pump();
+
+      expect(selectedPly, isNotNull);
+      expect(selectedPly, inInclusiveRange(0, 4));
+    });
+  });
+}

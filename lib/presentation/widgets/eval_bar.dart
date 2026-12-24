@@ -1,0 +1,167 @@
+import 'package:flutter/material.dart';
+
+import '../../core/utils/win_probability.dart';
+
+/// Smoothly animated vertical White/Black evaluation advantage bar.
+class EvalBar extends StatelessWidget {
+  const EvalBar({
+    super.key,
+    this.cpWhite,
+    this.mateWhite,
+    this.whiteAtBottom = true,
+    this.width = 28,
+    this.duration = const Duration(milliseconds: 260),
+  });
+
+  /// White-perspective centipawn evaluation (nullable when mate is present).
+  final int? cpWhite;
+
+  /// White-perspective forced mate-in-N (`>0` White mates, `<0` Black mates).
+  final int? mateWhite;
+
+  /// When `true`, White's bar grows from the bottom; when `false` (board
+  /// flipped), White's bar grows from the top.
+  final bool whiteAtBottom;
+
+  /// Width of the vertical bar in logical pixels.
+  final double width;
+
+  /// Animation duration for smooth transitions between plies.
+  final Duration duration;
+
+  /// Computes White's vertical fill fraction in `[0.0, 1.0]` using `cpToWinPct`
+  /// and mate clamping (`±10000`).
+  static double whiteFillFraction({int? cpWhite, int? mateWhite}) {
+    if (mateWhite != null) {
+      if (mateWhite > 0) return 1.0;
+      if (mateWhite < 0) return 0.0;
+      return 0.5;
+    }
+    final clampedCp = evalToWhiteCp(cpWhite: cpWhite, mateWhite: mateWhite);
+    final winPct = cpToWinPct(clampedCp);
+    return (winPct / 100.0).clamp(0.03, 0.97).toDouble();
+  }
+
+  /// Formats a human-readable evaluation label such as `+1.4`, `-0.8`, `M3`,
+  /// `-M2`, or `0.0`.
+  static String formatEvalLabel({int? cpWhite, int? mateWhite}) {
+    if (mateWhite != null) {
+      if (mateWhite > 0) return 'M$mateWhite';
+      if (mateWhite < 0) return '-M${mateWhite.abs()}';
+      return 'M0';
+    }
+    final pawns = (cpWhite ?? 0) / 100.0;
+    if (pawns.abs() < 0.05) return '0.0';
+    if (pawns > 0) return '+${pawns.toStringAsFixed(1)}';
+    return pawns.toStringAsFixed(1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final targetFraction = whiteFillFraction(
+      cpWhite: cpWhite,
+      mateWhite: mateWhite,
+    );
+    final label = formatEvalLabel(cpWhite: cpWhite, mateWhite: mateWhite);
+    final whiteHasAdvantage = targetFraction >= 0.5;
+    final labelAtBottom =
+        whiteAtBottom ? whiteHasAdvantage : !whiteHasAdvantage;
+
+    return Semantics(
+      label: 'Evaluation $label',
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          width: width,
+          decoration: BoxDecoration(
+            color: const Color(0xFF1E293B),
+            border: Border.all(color: const Color(0xFF334155)),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final totalHeight = constraints.maxHeight.isFinite
+                  ? constraints.maxHeight
+                  : 320.0;
+
+              return TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: targetFraction),
+                duration: duration,
+                curve: Curves.easeOutCubic,
+                builder: (context, whiteFraction, _) {
+                  final whiteHeight = (totalHeight * whiteFraction)
+                      .clamp(0.0, totalHeight)
+                      .toDouble();
+                  final blackHeight = (totalHeight - whiteHeight)
+                      .clamp(0.0, totalHeight)
+                      .toDouble();
+
+                  final whiteBox = Container(
+                    key: const Key('eval_bar_white_fill'),
+                    height: whiteHeight,
+                    width: double.infinity,
+                    color: const Color(0xFFF1F5F9),
+                  );
+                  final blackBox = Container(
+                    key: const Key('eval_bar_black_fill'),
+                    height: blackHeight,
+                    width: double.infinity,
+                    color: const Color(0xFF1E293B),
+                  );
+
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Column(
+                        children: whiteAtBottom
+                            ? [blackBox, whiteBox]
+                            : [whiteBox, blackBox],
+                      ),
+                      // Center equality tick mark
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        top: totalHeight / 2 - 0.5,
+                        child: Container(
+                          height: 1,
+                          color: const Color(0xFF10B981).withOpacity(0.55),
+                        ),
+                      ),
+                      Align(
+                        alignment: labelAtBottom
+                            ? Alignment.bottomCenter
+                            : Alignment.topCenter,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 4,
+                            horizontal: 1,
+                          ),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              label,
+                              key: const Key('eval_bar_label'),
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.3,
+                                color: whiteHasAdvantage
+                                    ? const Color(0xFF0F172A)
+                                    : const Color(0xFFF8FAFC),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
