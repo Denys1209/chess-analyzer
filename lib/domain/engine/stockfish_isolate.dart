@@ -84,6 +84,11 @@ class UciOutputParser {
 
     for (var i = 1; i < tokens.length; i++) {
       final token = tokens[i];
+      if (token == 'lowerbound' || token == 'upperbound') {
+        // Ignore aspiration-window fail-low / fail-high bounds so they never
+        // overwrite exact scores from the search.
+        return;
+      }
       if (token == 'depth' && i + 1 < tokens.length) {
         depth = int.tryParse(tokens[i + 1]) ?? depth;
         i++;
@@ -101,11 +106,17 @@ class UciOutputParser {
             );
             mateWhite = null;
           } else if (scoreType == 'mate') {
-            mateWhite = normalizeToWhiteMate(
-              rawValue,
-              isWhiteToMove: isWhiteToMove,
-            );
-            cpWhite = null;
+            if (rawValue == 0) {
+              // UCI `score mate 0` means side-to-move is already checkmated.
+              mateWhite = 0;
+              cpWhite = isWhiteToMove ? -mateCpClamp : mateCpClamp;
+            } else {
+              mateWhite = normalizeToWhiteMate(
+                rawValue,
+                isWhiteToMove: isWhiteToMove,
+              );
+              cpWhite = null;
+            }
           }
         }
         i += 2;
@@ -170,16 +181,36 @@ class StockfishIsolateEngine implements ChessEngine {
     this.threads = 2,
     this.hashMb = 32,
     this.multiPv = 2,
-  }) : _transport = transport;
+    this.isFallback = false,
+    String? engineLabel,
+  })  : _transport = transport,
+        _engineLabel = engineLabel;
 
   final UciTransport _transport;
   final int threads;
   final int hashMb;
   final int multiPv;
 
+  /// Whether this engine is backed by the lightweight 2-ply heuristic fallback
+  /// rather than a full native Stockfish FFI binary.
+  final bool isFallback;
+
+  final String? _engineLabel;
+  String? _reportedIdName;
+
+  /// Human-readable engine name (explicit override, UCI `id name`, or default).
+  String get engineLabel =>
+      _engineLabel ??
+      _reportedIdName ??
+      (isFallback ? 'Heuristic Fallback (2-ply)' : 'UCI Chess Engine');
+
   StreamSubscription<String>? _lineSub;
+  Future<void>? _initFuture;
   bool _initialized = false;
   bool _disposed = false;
+  bool _needsStopBarrier = false;
+  bool _waitingForStopBarrier = false;
+  int _evalGeneration = 0;
 
   Completer<void>? _uciOkCompleter;
   Completer<void>? _readyOkCompleter;
@@ -187,27 +218,37 @@ class StockfishIsolateEngine implements ChessEngine {
   UciOutputParser? _activeParser;
 
   @override
-  Future<void> initialize() async {
+  Future<void> initialize() {
     if (_disposed) {
-      throw StateError('Cannot initialize a disposed StockfishIsolateEngine');
+      return Future<void>.error(
+        StateError('Cannot initialize a disposed StockfishIsolateEngine'),
+      );
     }
-    if (_initialized) return;
+    if (_initialized) return Future<void>.value();
+    return _initFuture ??= _doInitialize();
+  }
 
-    _lineSub = _transport.lines.listen(_handleLine);
+  Future<void> _doInitialize() async {
+    try {
+      _lineSub = _transport.lines.listen(_handleLine);
 
-    _uciOkCompleter = Completer<void>();
-    _transport.send('uci');
-    await _uciOkCompleter!.future;
+      _uciOkCompleter = Completer<void>();
+      _transport.send('uci');
+      await _uciOkCompleter!.future;
 
-    _transport.send('setoption name Threads value $threads');
-    _transport.send('setoption name Hash value $hashMb');
-    _transport.send('setoption name MultiPV value $multiPv');
+      _transport.send('setoption name Threads value $threads');
+      _transport.send('setoption name Hash value $hashMb');
+      _transport.send('setoption name MultiPV value $multiPv');
 
-    _readyOkCompleter = Completer<void>();
-    _transport.send('isready');
-    await _readyOkCompleter!.future;
+      _readyOkCompleter = Completer<void>();
+      _transport.send('isready');
+      await _readyOkCompleter!.future;
 
-    _initialized = true;
+      _initialized = true;
+    } catch (_) {
+      _initFuture = null;
+      rethrow;
+    }
   }
 
   @override
@@ -223,8 +264,30 @@ class StockfishIsolateEngine implements ChessEngine {
       await initialize();
     }
 
-    if (_evalCompleter != null && !_evalCompleter!.isCompleted) {
+    if ((_evalCompleter != null && !_evalCompleter!.isCompleted) ||
+        _waitingForStopBarrier) {
       cancelCurrent();
+    }
+
+    final generation = ++_evalGeneration;
+
+    // UCI stop-barrier: after an aborted search (`stop`), synchronize with
+    // `isready` / `readyok` before sending the next `position` + `go` so a
+    // stale `bestmove` from the aborted search can never resolve this request.
+    if (_needsStopBarrier) {
+      _needsStopBarrier = false;
+      _waitingForStopBarrier = true;
+      final barrier = Completer<void>();
+      _readyOkCompleter = barrier;
+      _transport.send('isready');
+      try {
+        await barrier.future;
+      } finally {
+        _waitingForStopBarrier = false;
+      }
+      if (_disposed || generation != _evalGeneration) {
+        throw const EngineCancelledException();
+      }
     }
 
     final isWhiteToMove = _isWhiteToMoveFromFen(fen);
@@ -240,12 +303,21 @@ class StockfishIsolateEngine implements ChessEngine {
 
   @override
   void cancelCurrent() {
+    _evalGeneration++;
     final completer = _evalCompleter;
     _evalCompleter = null;
     _activeParser = null;
     if (completer != null && !completer.isCompleted) {
+      _needsStopBarrier = true;
       _transport.send('stop');
       completer.completeError(const EngineCancelledException());
+    }
+    if (_waitingForStopBarrier &&
+        _readyOkCompleter != null &&
+        !_readyOkCompleter!.isCompleted) {
+      _waitingForStopBarrier = false;
+      _needsStopBarrier = true;
+      _readyOkCompleter!.completeError(const EngineCancelledException());
     }
   }
 
@@ -270,6 +342,14 @@ class StockfishIsolateEngine implements ChessEngine {
   void _handleLine(String rawLine) {
     final line = rawLine.trim();
     if (line.isEmpty) return;
+
+    if (line.startsWith('id name ')) {
+      final name = line.substring('id name '.length).trim();
+      if (name.isNotEmpty) {
+        _reportedIdName = name;
+      }
+      return;
+    }
 
     if (line == 'uciok') {
       if (_uciOkCompleter != null && !_uciOkCompleter!.isCompleted) {
@@ -315,6 +395,12 @@ class HeuristicFallbackEngine implements ChessEngine {
   final bool yieldBetweenCalls;
   bool _cancelled = false;
 
+  /// Always `true` for the 2-ply heuristic fallback engine.
+  bool get isFallback => true;
+
+  /// Honest human-readable label for the heuristic engine.
+  String get engineLabel => 'Heuristic Fallback (2-ply)';
+
   @override
   Future<void> initialize() async {}
 
@@ -347,5 +433,25 @@ class HeuristicFallbackEngine implements ChessEngine {
   /// Synchronously evaluates [fen] and returns MultiPV #1 and #2 lines.
   static EngineEval evaluatePositionSync(String fen) {
     return evaluatePositionSyncRules(fen);
+  }
+}
+
+/// Metadata helpers on any [ChessEngine] instance without requiring mock
+/// implementations to override extra getters.
+extension ChessEngineMetadata on ChessEngine {
+  /// Whether this engine is running the lightweight 2-ply heuristic fallback.
+  bool get isFallback {
+    final self = this;
+    if (self is StockfishIsolateEngine) return self.isFallback;
+    if (self is HeuristicFallbackEngine) return self.isFallback;
+    return false;
+  }
+
+  /// Human-readable engine label.
+  String get engineLabel {
+    final self = this;
+    if (self is StockfishIsolateEngine) return self.engineLabel;
+    if (self is HeuristicFallbackEngine) return self.engineLabel;
+    return runtimeType.toString();
   }
 }

@@ -75,6 +75,18 @@ void main() {
             'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1'),
         const EcoEntry(eco: 'B00', name: "King's Pawn"),
       );
+      // 3-field normalization: FEN with en passant target square (`e3`)
+      // matches the same ECO entry as FEN with `-`.
+      expect(
+        single.lookup(
+            'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1'),
+        const EcoEntry(eco: 'B00', name: "King's Pawn"),
+      );
+      expect(
+        EcoBook.normalizeFenKey(
+            'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1'),
+        'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq',
+      );
     });
   });
 
@@ -208,7 +220,7 @@ void main() {
       expect(notBest, MoveClassification.best);
     });
 
-    test('priority 4: Miss after opponent blunder (>= 15%) with >= 12% drop',
+    test('priority 4: Miss after opponent blunder (>= 15%) with 12% <= drop < 20%, Blunder when >= 20%',
         () {
       final miss = MoveClassifier.classify(
         ply: 30,
@@ -221,6 +233,31 @@ void main() {
       );
       expect(miss, MoveClassification.miss);
 
+      // Boundary: 19.9% drop after opponent blunder -> still Miss.
+      final boundaryMiss = MoveClassifier.classify(
+        ply: 30,
+        fenBefore: startFen,
+        uciMove: 'e2e4',
+        isWhiteMove: true,
+        winPctDrop: 19.9,
+        preMoveWinPct: 75.0,
+        opponentPrevWinPctDrop: 18.0,
+      );
+      expect(boundaryMiss, MoveClassification.miss);
+
+      // Gross blunder (>= 20% drop) after opponent error must stay Blunder,
+      // never downgraded to Miss.
+      final grossBlunder = MoveClassifier.classify(
+        ply: 30,
+        fenBefore: startFen,
+        uciMove: 'e2e4',
+        isWhiteMove: true,
+        winPctDrop: 25.0,
+        preMoveWinPct: 75.0,
+        opponentPrevWinPctDrop: 18.0,
+      );
+      expect(grossBlunder, MoveClassification.blunder);
+
       // Opponent drop below 15% -> falls through to Mistake (14% drop).
       final mistake = MoveClassifier.classify(
         ply: 30,
@@ -232,6 +269,48 @@ void main() {
         opponentPrevWinPctDrop: 10.0,
       );
       expect(mistake, MoveClassification.mistake);
+    });
+
+    test('horizon-effect safeguard: uciMove == bestMoveUci is never penalized',
+        () {
+      final bestDespiteNoise = MoveClassifier.classify(
+        ply: 25,
+        fenBefore: startFen,
+        uciMove: 'e2e4',
+        isWhiteMove: true,
+        winPctDrop: 22.0, // Horizon noise would otherwise say Blunder!
+        preMoveWinPct: 60.0,
+        bestMoveUci: 'e2e4',
+        opponentPrevWinPctDrop: 20.0,
+      );
+      expect(bestDespiteNoise, MoveClassification.best);
+
+      final greatDespiteNoise = MoveClassifier.classify(
+        ply: 25,
+        fenBefore: startFen,
+        uciMove: 'e2e4',
+        isWhiteMove: true,
+        winPctDrop: 12.0,
+        preMoveWinPct: 60.0,
+        bestMoveUci: 'e2e4',
+        multiPvWinPctGap: 18.0,
+      );
+      expect(greatDespiteNoise, MoveClassification.great);
+    });
+
+    test('pin-aware SEE does not count pinned attacker as a legal sacrifice',
+        () {
+      // Black knight on e5 is pinned to Black king on e8 by White rook on e1.
+      // White plays Bd3 -> d3 is attacked ONLY by the pinned knight on e5.
+      // Because e5 cannot legally capture on d3, Bd3 is NOT a sacrifice.
+      const pinnedAttackerFen = '4k3/8/8/4n3/8/8/2B5/4R1K1 w - - 0 1';
+      expect(
+        MoveClassifier.isMaterialSacrifice(
+          fenBefore: pinnedAttackerFen,
+          uciMove: 'c2d3',
+        ),
+        isFalse,
+      );
     });
 
     test('priority 5: Standard Win% drop thresholds', () {

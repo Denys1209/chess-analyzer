@@ -8,6 +8,9 @@ void main() {
       expect(evalToWhiteCp(mateWhite: 3), mateCpClamp);
       expect(evalToWhiteCp(mateWhite: -2), -mateCpClamp);
       expect(evalToWhiteCp(mateWhite: 0), 0);
+      expect(evalToWhiteCp(mateWhite: 0, isWhiteToMove: true), -mateCpClamp);
+      expect(evalToWhiteCp(mateWhite: 0, isWhiteToMove: false), mateCpClamp);
+      expect(evalToWhiteCp(mateWhite: 0, cpWhite: mateCpClamp), mateCpClamp);
       expect(evalToWhiteCp(cpWhite: 145), 145);
       expect(evalToWhiteCp(cpWhite: -320), -320);
       expect(evalToWhiteCp(), 0);

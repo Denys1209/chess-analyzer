@@ -252,10 +252,12 @@ class GameAnalyzer {
         final cpBeforeWhite = evalToWhiteCp(
           cpWhite: evalBefore.primary.cpWhite,
           mateWhite: evalBefore.primary.mateWhite,
+          isWhiteToMove: ply.isWhiteMove,
         );
         final cpAfterWhite = evalToWhiteCp(
           cpWhite: evalAfter.primary.cpWhite,
           mateWhite: evalAfter.primary.mateWhite,
+          isWhiteToMove: !ply.isWhiteMove,
         );
 
         final preWinPct = playerWinPct(
@@ -266,7 +268,11 @@ class GameAnalyzer {
           cpAfterWhite,
           isWhite: ply.isWhiteMove,
         );
-        final drop = math.max(0.0, preWinPct - postWinPct);
+        final isEngineBestMove = evalBefore.bestMoveUci.isNotEmpty &&
+            ply.uciMove.toLowerCase() == evalBefore.bestMoveUci.toLowerCase();
+        final drop = isEngineBestMove
+            ? 0.0
+            : math.max(0.0, preWinPct - postWinPct);
         final acc = moveAccuracy(drop);
 
         final multiPvGap = MoveClassifier.computeMultiPvGap(
