@@ -45,12 +45,52 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     await ref.read(syncControllerProvider.notifier).syncLatest(query);
   }
 
+  Future<void> _confirmDeleteGame(Game game) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        title: const Text('Delete Game?'),
+        content: Text(
+          'Remove ${game.whitePlayer} vs ${game.blackPlayer} and its local analysis from this device?',
+          style: const TextStyle(color: Color(0xFFCBD5E1)),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('cancel_delete_button'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('confirm_delete_button'),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFF43F5E),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await ref.read(appDatabaseProvider).deleteGame(game.id);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    // Trigger offline session restoration from AppSettings.
+    ref.watch(sessionBootstrapProvider);
+    ref.listen<String>(activeUsernameProvider, (previous, next) {
+      if (next.isNotEmpty && _usernameController.text.trim().isEmpty) {
+        _usernameController.text = next;
+      }
+    });
+
     final syncState = ref.watch(syncControllerProvider);
     final activeUsername = ref.watch(activeUsernameProvider);
     final gamesAsync = ref.watch(syncedGamesProvider);
-    final analysisProgress = ref.watch(analysisControllerProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -140,13 +180,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   message: syncState.statusMessage!,
                   isError: false,
                 ),
-              if (analysisProgress != null)
-                _AnalysisProgressBanner(
-                  progress: analysisProgress,
-                  onCancel: () => ref
-                      .read(analysisControllerProvider.notifier)
-                      .cancelAnalysis(),
-                ),
+              const _AnalysisProgressSection(),
               Expanded(
                 child: gamesAsync.when(
                   loading: () => const Center(
@@ -169,6 +203,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         color: const Color(0xFF10B981),
                         backgroundColor: const Color(0xFF1E293B),
                         child: ListView(
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
                           physics: const AlwaysScrollableScrollPhysics(),
                           padding: const EdgeInsets.all(24),
                           children: [
@@ -187,6 +223,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       color: const Color(0xFF10B981),
                       backgroundColor: const Color(0xFF1E293B),
                       child: ListView.builder(
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                         itemCount:
@@ -198,6 +236,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               child: Center(
                                 child: OutlinedButton.icon(
                                   key: const Key('load_older_button'),
+                                  style: OutlinedButton.styleFrom(
+                                    minimumSize: const Size(48, 48),
+                                  ),
                                   onPressed: syncState.isLoadingOlder
                                       ? null
                                       : () => ref
@@ -225,24 +266,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           final game = games[index];
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 10),
-                            child: GameCard(
+                            child: _GameCardItem(
                               game: game,
-                              isAnalysisBusy: analysisProgress != null,
-                              isAnalyzingThisGame:
-                                  analysisProgress?.gameId == game.id,
-                              onAnalyze: () => ref
-                                  .read(analysisControllerProvider.notifier)
-                                  .analyzeGame(game),
-                              onReview: game.analysisStatus == 'done'
-                                  ? () {
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute<void>(
-                                          builder: (_) =>
-                                              ReviewScreen(game: game),
-                                        ),
-                                      );
-                                    }
-                                  : null,
+                              onDelete: () => _confirmDeleteGame(game),
                             ),
                           );
                         },
@@ -365,12 +391,12 @@ class _FeedbackBanner extends StatelessWidget {
           ),
           if (onDismiss != null)
             IconButton(
+              key: const Key('dismiss_feedback_button'),
               onPressed: onDismiss,
-              icon: const Icon(Icons.close_rounded, size: 16),
+              tooltip: 'Dismiss',
+              icon: const Icon(Icons.close_rounded, size: 18),
               color: textColor,
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             ),
         ],
       ),
@@ -445,6 +471,64 @@ class _EmptyGamesState extends StatelessWidget {
   }
 }
 
+/// Isolates analysis progress rebuilds so ply ticks only rebuild this banner.
+class _AnalysisProgressSection extends ConsumerWidget {
+  const _AnalysisProgressSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final analysisProgress = ref.watch(analysisControllerProvider);
+    if (analysisProgress == null) {
+      return const SizedBox.shrink();
+    }
+    return _AnalysisProgressBanner(
+      progress: analysisProgress,
+      onCancel: () =>
+          ref.read(analysisControllerProvider.notifier).cancelAnalysis(),
+    );
+  }
+}
+
+/// Connects a single [GameCard] to `analysisControllerProvider` via `.select`
+/// so ply ticks do not rebuild cards whose busy/active booleans did not change.
+class _GameCardItem extends ConsumerWidget {
+  const _GameCardItem({
+    required this.game,
+    required this.onDelete,
+  });
+
+  final Game game;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isAnalysisBusy = ref.watch(
+      analysisControllerProvider.select((p) => p != null),
+    );
+    final isAnalyzingThisGame = ref.watch(
+      analysisControllerProvider.select((p) => p?.gameId == game.id),
+    );
+
+    return GameCard(
+      game: game,
+      isAnalysisBusy: isAnalysisBusy,
+      isAnalyzingThisGame: isAnalyzingThisGame,
+      onAnalyze: () =>
+          ref.read(analysisControllerProvider.notifier).analyzeGame(game),
+      onReview: game.analysisStatus == 'done'
+          ? () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ReviewScreen(game: game),
+                ),
+              );
+            }
+          : null,
+      onDelete: isAnalyzingThisGame ? null : onDelete,
+    );
+  }
+}
+
 /// Foreground progress banner displayed while a game is being analyzed.
 class _AnalysisProgressBanner extends StatelessWidget {
   const _AnalysisProgressBanner({
@@ -502,11 +586,11 @@ class _AnalysisProgressBanner extends StatelessWidget {
                 style: TextButton.styleFrom(
                   foregroundColor: const Color(0xFFFDA4AF),
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
+                    horizontal: 12,
+                    vertical: 8,
                   ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  minimumSize: const Size(48, 48),
+                  tapTargetSize: MaterialTapTargetSize.padded,
                 ),
                 child: const Text(
                   'Cancel',
@@ -540,6 +624,7 @@ class GameCard extends StatelessWidget {
     required this.game,
     this.onAnalyze,
     this.onReview,
+    this.onDelete,
     this.isAnalysisBusy = false,
     this.isAnalyzingThisGame = false,
   });
@@ -547,6 +632,7 @@ class GameCard extends StatelessWidget {
   final Game game;
   final VoidCallback? onAnalyze;
   final VoidCallback? onReview;
+  final VoidCallback? onDelete;
   final bool isAnalysisBusy;
   final bool isAnalyzingThisGame;
 
@@ -601,12 +687,18 @@ class GameCard extends StatelessWidget {
       _ => Icons.schedule_rounded,
     };
 
+    final VoidCallback? cardOnTap = switch (game.analysisStatus) {
+      'done' => onReview,
+      'pending' || 'failed' => isAnalysisBusy ? null : onAnalyze,
+      _ => null,
+    };
+
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         key: Key('game_card_${game.id}'),
-        onTap: game.analysisStatus == 'done' ? onReview : null,
+        onTap: cardOnTap,
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(
@@ -682,16 +774,20 @@ class GameCard extends StatelessWidget {
                 ),
               ],
             ),
-            if (game.analysisStatus == 'done' &&
-                game.whiteAccuracy != null &&
-                game.blackAccuracy != null) ...[
+            if (game.analysisStatus == 'done') ...[
               const SizedBox(height: 10),
               Row(
                 children: [
-                  _AccuracySummaryBadge(
-                    whiteAccuracy: game.whiteAccuracy!,
-                    blackAccuracy: game.blackAccuracy!,
-                  ),
+                  if (onDelete != null)
+                    IconButton(
+                      key: Key('delete_game_${game.id}'),
+                      onPressed: onDelete,
+                      tooltip: 'Delete game',
+                      icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                      color: const Color(0xFF94A3B8),
+                      constraints:
+                          const BoxConstraints(minWidth: 48, minHeight: 48),
+                    ),
                   const Spacer(),
                   if (onReview != null)
                     FilledButton.tonalIcon(
@@ -702,17 +798,17 @@ class GameCard extends StatelessWidget {
                             const Color(0xFF10B981).withOpacity(0.16),
                         foregroundColor: const Color(0xFF34D399),
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
+                          horizontal: 14,
+                          vertical: 10,
                         ),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        minimumSize: const Size(48, 48),
+                        tapTargetSize: MaterialTapTargetSize.padded,
                       ),
-                      icon: const Icon(Icons.rate_review_outlined, size: 15),
+                      icon: const Icon(Icons.rate_review_outlined, size: 16),
                       label: const Text(
                         'Review',
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: 13,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -723,8 +819,18 @@ class GameCard extends StatelessWidget {
                 game.analysisStatus == 'failed') ...[
               const SizedBox(height: 10),
               Row(
-                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
+                  if (onDelete != null)
+                    IconButton(
+                      key: Key('delete_game_${game.id}'),
+                      onPressed: onDelete,
+                      tooltip: 'Delete game',
+                      icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                      color: const Color(0xFF94A3B8),
+                      constraints:
+                          const BoxConstraints(minWidth: 48, minHeight: 48),
+                    ),
+                  const Spacer(),
                   FilledButton.tonalIcon(
                     key: Key('analyze_game_${game.id}'),
                     onPressed:
@@ -737,17 +843,19 @@ class GameCard extends StatelessWidget {
                           const Color(0xFF334155).withOpacity(0.45),
                       disabledForegroundColor: const Color(0xFF64748B),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
+                        horizontal: 14,
+                        vertical: 10,
                       ),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      minimumSize: const Size(48, 48),
+                      tapTargetSize: MaterialTapTargetSize.padded,
                     ),
-                    icon: const Icon(Icons.analytics_outlined, size: 15),
+                    icon: const Icon(Icons.analytics_outlined, size: 16),
                     label: Text(
-                      game.analysisStatus == 'failed' ? 'Retry Analyze' : 'Analyze',
+                      game.analysisStatus == 'failed'
+                          ? 'Retry Analyze'
+                          : 'Analyze',
                       style: const TextStyle(
-                        fontSize: 12,
+                        fontSize: 13,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -925,49 +1033,6 @@ class _MetaChip extends StatelessWidget {
               fontSize: 11,
               fontWeight: FontWeight.w600,
               color: Color(0xFFCBD5E1),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _AccuracySummaryBadge extends StatelessWidget {
-  const _AccuracySummaryBadge({
-    required this.whiteAccuracy,
-    required this.blackAccuracy,
-  });
-
-  final double whiteAccuracy;
-  final double blackAccuracy;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: const Color(0xFF10B981).withOpacity(0.12),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: const Color(0xFF10B981).withOpacity(0.35),
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(
-            Icons.insights_rounded,
-            size: 14,
-            color: Color(0xFF34D399),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            'W: ${whiteAccuracy.round()}% · B: ${blackAccuracy.round()}%',
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFFA7F3D0),
             ),
           ),
         ],

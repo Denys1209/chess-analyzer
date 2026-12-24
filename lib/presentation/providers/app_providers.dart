@@ -59,6 +59,19 @@ final templateRealizerProvider = FutureProvider<TemplateRealizer>((ref) async {
 /// Currently selected Chess.com username (normalized to lowercase).
 final activeUsernameProvider = StateProvider<String>((ref) => '');
 
+/// Restores the last active username from SQLite `AppSettings` on startup so
+/// locally synced games load immediately when offline.
+final sessionBootstrapProvider = FutureProvider<String?>((ref) async {
+  final db = ref.watch(appDatabaseProvider);
+  final saved = await db.getLastUsername();
+  if (saved != null &&
+      saved.isNotEmpty &&
+      ref.read(activeUsernameProvider).isEmpty) {
+    ref.read(activeUsernameProvider.notifier).state = saved;
+  }
+  return saved;
+});
+
 /// Immutable UI state for Chess.com game synchronization & archive pagination.
 class SyncState {
   const SyncState({
@@ -111,11 +124,13 @@ class SyncController extends StateNotifier<SyncState> {
   SyncController(this._ref) : super(const SyncState());
 
   final Ref _ref;
+  int _syncGeneration = 0;
 
   /// Syncs the most recent 2 monthly archives for [rawUsername].
   Future<void> syncLatest(String rawUsername, {int monthsToFetch = 2}) async {
     final username = rawUsername.trim().toLowerCase();
     if (username.isEmpty) {
+      if (!mounted) return;
       state = state.copyWith(
         errorMessage: 'Please enter a Chess.com username.',
         clearStatus: true,
@@ -123,13 +138,21 @@ class SyncController extends StateNotifier<SyncState> {
       return;
     }
 
+    final generation = ++_syncGeneration;
+    final isSwitchingUser = state.lastSyncedUsername != username;
+    final previousOffset = isSwitchingUser ? 0 : state.nextArchiveOffset;
+
     _ref.read(activeUsernameProvider.notifier).state = username;
+    if (!mounted) return;
     state = state.copyWith(
       isLoading: true,
       isLoadingOlder: false,
       clearError: true,
       clearStatus: true,
       lastSyncedUsername: username,
+      nextArchiveOffset: isSwitchingUser ? 0 : state.nextArchiveOffset,
+      totalArchiveCount: isSwitchingUser ? 0 : state.totalArchiveCount,
+      hasMoreArchives: isSwitchingUser ? false : state.hasMoreArchives,
     );
 
     try {
@@ -142,10 +165,13 @@ class SyncController extends StateNotifier<SyncState> {
         monthsToFetch: monthsToFetch,
       );
 
-      final isSameUser = state.lastSyncedUsername == username;
-      final nextOffset = isSameUser &&
-              state.nextArchiveOffset > summary.nextArchiveOffset
-          ? state.nextArchiveOffset
+      await db.setLastUsername(username);
+
+      if (!mounted || generation != _syncGeneration) return;
+
+      final nextOffset = !isSwitchingUser &&
+              previousOffset > summary.nextArchiveOffset
+          ? previousOffset
           : summary.nextArchiveOffset;
 
       state = state.copyWith(
@@ -157,11 +183,13 @@ class SyncController extends StateNotifier<SyncState> {
         statusMessage: _formatSyncMessage(summary),
       );
     } on ChessComApiException catch (e) {
+      if (!mounted || generation != _syncGeneration) return;
       state = state.copyWith(
         isLoading: false,
         errorMessage: e.message,
       );
     } catch (e) {
+      if (!mounted || generation != _syncGeneration) return;
       state = state.copyWith(
         isLoading: false,
         errorMessage: 'Unexpected sync error: $e',
@@ -182,6 +210,10 @@ class SyncController extends StateNotifier<SyncState> {
       return;
     }
 
+    final generation = _syncGeneration;
+    final offset = state.nextArchiveOffset;
+
+    if (!mounted) return;
     state = state.copyWith(
       isLoadingOlder: true,
       clearError: true,
@@ -193,9 +225,11 @@ class SyncController extends StateNotifier<SyncState> {
       final summary = await api.syncUserGames(
         db,
         username,
-        archiveOffset: state.nextArchiveOffset,
+        archiveOffset: offset,
         monthsToFetch: monthsToFetch,
       );
+
+      if (!mounted || generation != _syncGeneration) return;
 
       state = state.copyWith(
         isLoadingOlder: false,
@@ -205,11 +239,13 @@ class SyncController extends StateNotifier<SyncState> {
         statusMessage: _formatSyncMessage(summary, isOlder: true),
       );
     } on ChessComApiException catch (e) {
+      if (!mounted || generation != _syncGeneration) return;
       state = state.copyWith(
         isLoadingOlder: false,
         errorMessage: e.message,
       );
     } catch (e) {
+      if (!mounted || generation != _syncGeneration) return;
       state = state.copyWith(
         isLoadingOlder: false,
         errorMessage: 'Unexpected error loading older games: $e',
@@ -249,7 +285,7 @@ final syncedGamesProvider = StreamProvider<List<Game>>((ref) {
 
 /// Loads all analyzed moves for a given [gameId], ordered by `ply` ascending.
 final gameMovesProvider =
-    FutureProvider.family<List<Move>, int>((ref, gameId) async {
+    FutureProvider.autoDispose.family<List<Move>, int>((ref, gameId) async {
   final db = ref.watch(appDatabaseProvider);
   return db.getMovesForGame(gameId);
 });
@@ -272,24 +308,17 @@ class AnalysisController extends StateNotifier<AnalysisProgress?> {
 
   final Ref _ref;
   GameAnalyzer? _activeAnalyzer;
+  bool _isStarting = false;
+  bool _cancelRequested = false;
 
   /// Starts analyzing [game] in the foreground, updating state with live
   /// [AnalysisProgress] events.
   Future<void> analyzeGame(Game game) async {
-    if (_activeAnalyzer != null) return;
+    if (_isStarting || _activeAnalyzer != null) return;
 
-    final db = _ref.read(appDatabaseProvider);
-    final engine = _ref.read(chessEngineProvider);
-    final ecoBook = await _ref.read(ecoBookProvider.future);
-
-    final analyzer = GameAnalyzer(
-      database: db,
-      engine: engine,
-      ecoBook: ecoBook,
-      motifDetector: _ref.read(motifDetectorProvider),
-      pgnParseRunner: _ref.read(pgnParseRunnerProvider),
-    );
-    _activeAnalyzer = analyzer;
+    // Set synchronous lock BEFORE any await to prevent double-start races.
+    _isStarting = true;
+    _cancelRequested = false;
 
     if (mounted) {
       state = AnalysisProgress(
@@ -299,7 +328,25 @@ class AnalysisController extends StateNotifier<AnalysisProgress?> {
       );
     }
 
+    GameAnalyzer? analyzer;
     try {
+      final db = _ref.read(appDatabaseProvider);
+      final engine = _ref.read(chessEngineProvider);
+      final ecoBook = await _ref.read(ecoBookProvider.future);
+
+      if (!mounted || _cancelRequested) {
+        return;
+      }
+
+      analyzer = GameAnalyzer(
+        database: db,
+        engine: engine,
+        ecoBook: ecoBook,
+        motifDetector: _ref.read(motifDetectorProvider),
+        pgnParseRunner: _ref.read(pgnParseRunnerProvider),
+      );
+      _activeAnalyzer = analyzer;
+
       await analyzer.analyzeGame(
         game,
         onProgress: (progress) {
@@ -308,13 +355,21 @@ class AnalysisController extends StateNotifier<AnalysisProgress?> {
           }
         },
       );
+
+      if (mounted) {
+        _ref.invalidate(gameMovesProvider(game.id));
+      }
     } catch (_) {
       // Status is already persisted as 'failed' in AppDatabase by GameAnalyzer.
     } finally {
-      await analyzer.dispose();
-      if (identical(_activeAnalyzer, analyzer)) {
-        _activeAnalyzer = null;
+      if (analyzer != null) {
+        await analyzer.dispose();
+        if (identical(_activeAnalyzer, analyzer)) {
+          _activeAnalyzer = null;
+        }
       }
+      _isStarting = false;
+      _cancelRequested = false;
       if (mounted) {
         state = null;
       }
@@ -323,6 +378,7 @@ class AnalysisController extends StateNotifier<AnalysisProgress?> {
 
   /// Immediately cancels the active game analysis if one is running.
   void cancelAnalysis() {
+    _cancelRequested = true;
     _activeAnalyzer?.cancel();
     if (mounted) {
       state = null;
@@ -331,6 +387,7 @@ class AnalysisController extends StateNotifier<AnalysisProgress?> {
 
   @override
   void dispose() {
+    _cancelRequested = true;
     _activeAnalyzer?.cancel();
     super.dispose();
   }

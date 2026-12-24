@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
@@ -61,14 +62,32 @@ class ChessComApiClient {
     http.Client? httpClient,
     this.baseUrl = 'https://api.chess.com/pub',
     bool? sendUserAgentHeader,
+    Duration requestTimeout = const Duration(seconds: 15),
+    int maxRetries = 2,
+    Future<void> Function(Duration delay)? retryDelay,
   })  : _httpClient = httpClient ?? http.Client(),
-        _sendUserAgentHeader = sendUserAgentHeader ?? !kIsWeb;
+        _sendUserAgentHeader = sendUserAgentHeader ?? !kIsWeb,
+        _requestTimeout = requestTimeout,
+        _maxRetries = maxRetries,
+        _retryDelay = retryDelay ?? Future<void>.delayed;
 
   static const String userAgent = 'ChessReviewApp/1.0 (contact: local-user)';
+  static const String allowedArchiveHost = 'api.chess.com';
 
   final http.Client _httpClient;
   final String baseUrl;
   final bool _sendUserAgentHeader;
+  final Duration _requestTimeout;
+  final int _maxRetries;
+  final Future<void> Function(Duration delay) _retryDelay;
+
+  /// Validates that an archive URL uses HTTPS on `api.chess.com`.
+  static bool isValidArchiveUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null) return false;
+    return uri.scheme == 'https' &&
+        uri.host.toLowerCase() == allowedArchiveHost;
+  }
 
   Map<String, String> get _headers => {
         'Accept': 'application/json',
@@ -134,6 +153,11 @@ class ChessComApiClient {
 
     final parsedGames = <GamesCompanion>[];
     for (final archiveUrl in targetArchives) {
+      if (!isValidArchiveUrl(archiveUrl)) {
+        throw ChessComApiException(
+          'Invalid Chess.com archive URL: $archiveUrl',
+        );
+      }
       final response = await _getWithErrorHandling(Uri.parse(archiveUrl));
       final decoded = _decodeJsonMap(response.body);
       final rawGames = decoded['games'];
@@ -332,33 +356,52 @@ class ChessComApiClient {
   }
 
   Future<http.Response> _getWithErrorHandling(Uri uri) async {
-    http.Response response;
-    try {
-      response = await _httpClient.get(uri, headers: _headers);
-    } catch (e) {
-      throw ChessComApiException('Network request failed: $e');
+    for (var attempt = 0; attempt <= _maxRetries; attempt++) {
+      http.Response response;
+      try {
+        response = await _httpClient
+            .get(uri, headers: _headers)
+            .timeout(_requestTimeout);
+      } on TimeoutException {
+        throw ChessComApiException(
+          'Request to Chess.com timed out after ${_requestTimeout.inSeconds}s.',
+        );
+      } catch (e) {
+        throw ChessComApiException('Network request failed: $e');
+      }
+
+      if (response.statusCode == 404) {
+        throw ChessComApiException(
+          'Player or archive not found on Chess.com.',
+          statusCode: 404,
+        );
+      }
+
+      final isRetryable =
+          response.statusCode == 429 || response.statusCode >= 500;
+      if (isRetryable && attempt < _maxRetries) {
+        final backoff = Duration(milliseconds: 500 * (1 << attempt));
+        await _retryDelay(backoff);
+        continue;
+      }
+
+      if (response.statusCode == 429) {
+        throw ChessComApiException(
+          'Rate limited by Chess.com. Please try again shortly.',
+          statusCode: 429,
+        );
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw ChessComApiException(
+          'Chess.com API returned HTTP ${response.statusCode}.',
+          statusCode: response.statusCode,
+        );
+      }
+
+      return response;
     }
 
-    if (response.statusCode == 404) {
-      throw ChessComApiException(
-        'Player or archive not found on Chess.com.',
-        statusCode: 404,
-      );
-    }
-    if (response.statusCode == 429) {
-      throw ChessComApiException(
-        'Rate limited by Chess.com. Please try again shortly.',
-        statusCode: 429,
-      );
-    }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw ChessComApiException(
-        'Chess.com API returned HTTP ${response.statusCode}.',
-        statusCode: response.statusCode,
-      );
-    }
-
-    return response;
+    throw ChessComApiException('Chess.com request failed after retries.');
   }
 
   Map<String, dynamic> _decodeJsonMap(String body) {
