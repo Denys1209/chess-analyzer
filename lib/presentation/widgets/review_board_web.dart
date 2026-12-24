@@ -9,6 +9,7 @@ Widget buildPlatformReviewBoard({
   required bool whiteAtBottom,
   String? lastMoveUci,
   String? bestMoveUci,
+  String? hintSquare,
   String? annotationSymbol,
   Color? annotationColor,
   String? annotationSquare,
@@ -22,6 +23,7 @@ Widget buildPlatformReviewBoard({
     whiteAtBottom: whiteAtBottom,
     lastMoveUci: lastMoveUci,
     bestMoveUci: bestMoveUci,
+    hintSquare: hintSquare,
     annotationSymbol: annotationSymbol,
     annotationColor: annotationColor,
     annotationSquare: annotationSquare,
@@ -38,6 +40,7 @@ class _WebReviewBoard extends StatefulWidget {
     required this.whiteAtBottom,
     this.lastMoveUci,
     this.bestMoveUci,
+    this.hintSquare,
     this.annotationSymbol,
     this.annotationColor,
     this.annotationSquare,
@@ -51,6 +54,7 @@ class _WebReviewBoard extends StatefulWidget {
   final bool whiteAtBottom;
   final String? lastMoveUci;
   final String? bestMoveUci;
+  final String? hintSquare;
   final String? annotationSymbol;
   final Color? annotationColor;
   final String? annotationSquare;
@@ -130,6 +134,7 @@ class _WebReviewBoardState extends State<_WebReviewBoard> {
         ? widget.lastMoveUci!.substring(2, 4)
         : null;
 
+    final normalizedHint = widget.hintSquare?.trim().toLowerCase();
     final legalDests = (_selectedSquare != null && widget.interactive)
         ? (widget.validMoves?[_selectedSquare!] ?? const <String>{})
         : const <String>{};
@@ -155,6 +160,7 @@ class _WebReviewBoardState extends State<_WebReviewBoard> {
                     final sq = '$fileChar$rankChar';
                     final isLight = (fileIdx + rankIdx).isOdd;
                     final isLastMove = sq == lastFrom || sq == lastTo;
+                    final isHint = normalizedHint != null && sq == normalizedHint;
                     final isSelected = sq == _selectedSquare;
                     final isLegalDest = legalDests.contains(sq);
                     final piece = pieces[sq];
@@ -165,6 +171,12 @@ class _WebReviewBoardState extends State<_WebReviewBoard> {
                     if (isLastMove) {
                       squareColor = Color.alphaBlend(
                         const Color(0x99F6F669),
+                        squareColor,
+                      );
+                    }
+                    if (isHint) {
+                      squareColor = Color.alphaBlend(
+                        const Color(0xBBF59E0B),
                         squareColor,
                       );
                     }

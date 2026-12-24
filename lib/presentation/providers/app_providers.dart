@@ -8,6 +8,7 @@ import '../../domain/coach/template_realizer.dart';
 import '../../domain/engine/game_analyzer.dart';
 import '../../domain/engine/stockfish_backend.dart';
 import '../../domain/engine/stockfish_isolate.dart';
+import '../../domain/models/insights_models.dart';
 
 /// Provides the local Drift SQLite database instance.
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
@@ -251,6 +252,17 @@ final gameMovesProvider =
     FutureProvider.family<List<Move>, int>((ref, gameId) async {
   final db = ref.watch(appDatabaseProvider);
   return db.getMovesForGame(gameId);
+});
+
+/// Reactive stream of aggregated Insights analytics and personal mistake
+/// puzzles for the active username.
+final insightsSummaryProvider = StreamProvider<InsightsSummary>((ref) {
+  final username = ref.watch(activeUsernameProvider);
+  if (username.isEmpty) {
+    return Stream.value(InsightsSummary.empty);
+  }
+  final db = ref.watch(appDatabaseProvider);
+  return db.watchInsightsSummary(username);
 });
 
 /// Manages foreground game analysis execution, progress reporting, and

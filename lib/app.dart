@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'presentation/screens/home_screen.dart';
+import 'presentation/screens/insights_screen.dart';
 
 /// Root application widget with dark Material 3 styling.
 class ChessAnalyzerApp extends StatelessWidget {
@@ -85,6 +86,25 @@ class ChessAnalyzerApp extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
         ),
       ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: surface,
+        indicatorColor: emerald.withOpacity(0.2),
+        surfaceTintColor: Colors.transparent,
+        labelTextStyle: MaterialStateProperty.resolveWith<TextStyle>((states) {
+          final isSelected = states.contains(MaterialState.selected);
+          return TextStyle(
+            fontSize: 12,
+            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+            color: isSelected ? emeraldLight : const Color(0xFF94A3B8),
+          );
+        }),
+        iconTheme: MaterialStateProperty.resolveWith<IconThemeData>((states) {
+          final isSelected = states.contains(MaterialState.selected);
+          return IconThemeData(
+            color: isSelected ? emeraldLight : const Color(0xFF94A3B8),
+          );
+        }),
+      ),
     );
   }
 
@@ -94,7 +114,65 @@ class ChessAnalyzerApp extends StatelessWidget {
       title: 'Chess Analyzer',
       debugShowCheckedModeBanner: false,
       theme: buildDarkTheme(),
-      home: const HomeScreen(),
+      home: const MainNavigationShell(),
+    );
+  }
+}
+
+/// Top-level 2-tab navigation shell switching between Games and Insights.
+class MainNavigationShell extends StatefulWidget {
+  const MainNavigationShell({super.key, this.initialIndex = 0});
+
+  final int initialIndex;
+
+  @override
+  State<MainNavigationShell> createState() => _MainNavigationShellState();
+}
+
+class _MainNavigationShellState extends State<MainNavigationShell> {
+  late int _selectedIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedIndex = widget.initialIndex;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: IndexedStack(
+        index: _selectedIndex,
+        children: const [
+          HomeScreen(),
+          InsightsScreen(),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        key: const Key('main_navigation_bar'),
+        height: 60,
+        selectedIndex: _selectedIndex,
+        onDestinationSelected: (index) {
+          if (index == _selectedIndex) return;
+          setState(() {
+            _selectedIndex = index;
+          });
+        },
+        destinations: const [
+          NavigationDestination(
+            key: Key('nav_games'),
+            icon: Icon(Icons.sports_esports_outlined),
+            selectedIcon: Icon(Icons.sports_esports_rounded),
+            label: 'Games',
+          ),
+          NavigationDestination(
+            key: Key('nav_insights'),
+            icon: Icon(Icons.insights_outlined),
+            selectedIcon: Icon(Icons.insights_rounded),
+            label: 'Insights',
+          ),
+        ],
+      ),
     );
   }
 }
