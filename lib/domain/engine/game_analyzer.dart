@@ -8,6 +8,7 @@ import '../../core/utils/win_probability.dart';
 import '../../data/db/app_database.dart' hide Move;
 import '../coach/classifier.dart';
 import '../coach/eco_book.dart';
+import '../coach/motif_detector.dart';
 import '../models/engine_eval.dart';
 import '../models/move_classification.dart';
 import 'chess_rules.dart';
@@ -67,16 +68,19 @@ class GameAnalyzer {
     required AppDatabase database,
     required ChessEngine engine,
     EcoBook? ecoBook,
+    MotifDetector? motifDetector,
     PgnParseRunner? pgnParseRunner,
   })  : _db = database,
         _engine = engine,
         _ecoBook = ecoBook ?? EcoBook.empty(),
+        _motifDetector = motifDetector ?? const MotifDetector(),
         _pgnParseRunner = pgnParseRunner ??
             ((pgn) => runOffMainThread(() => parsePgnMainline(pgn)));
 
   final AppDatabase _db;
   final ChessEngine _engine;
   final EcoBook _ecoBook;
+  final MotifDetector _motifDetector;
   final PgnParseRunner _pgnParseRunner;
 
   final StreamController<AnalysisProgress> _progressController =
@@ -188,6 +192,19 @@ class GameAnalyzer {
             blackAccuracies.add(acc);
           }
 
+          final bookMotif = _motifDetector.detect(
+            fenBefore: ply.fenBefore,
+            fenAfter: ply.fenAfter,
+            uciMove: ply.uciMove,
+            sanMove: ply.sanMove,
+            isWhiteMove: ply.isWhiteMove,
+            classification: MoveClassification.book,
+            bestMoveUci: ply.uciMove,
+            bestMoveSan: ply.sanMove,
+            openingName: ecoEntry.name,
+            ecoCode: ecoEntry.eco,
+          );
+
           moveEntries.add(
             MovesCompanion.insert(
               gameId: game.id,
@@ -201,6 +218,7 @@ class GameAnalyzer {
               winPctDrop: 0.0,
               moveAccuracy: acc,
               classification: MoveClassification.book.dbValue,
+              motifFactsJson: Value(bookMotif.toJsonString()),
             ),
           );
           prevWinPctDrop = 0.0;
@@ -290,6 +308,23 @@ class GameAnalyzer {
             ? evalAfter.primary.pvUci.join(' ')
             : null;
 
+        final motifFact = _motifDetector.detect(
+          fenBefore: ply.fenBefore,
+          fenAfter: ply.fenAfter,
+          uciMove: ply.uciMove,
+          sanMove: ply.sanMove,
+          isWhiteMove: ply.isWhiteMove,
+          classification: classification,
+          bestMoveUci: bestMoveUci,
+          bestMoveSan: bestMoveSan,
+          mateEvalBefore: evalBefore.primary.mateWhite,
+          mateEvalAfter: evalAfter.primary.mateWhite,
+          cpEvalBefore: evalBefore.primary.cpWhite,
+          cpEvalAfter: evalAfter.primary.cpWhite,
+          bestPvUci: evalBefore.primary.pvUci,
+          refutationPvUci: evalAfter.primary.pvUci,
+        );
+
         moveEntries.add(
           MovesCompanion.insert(
             gameId: game.id,
@@ -311,6 +346,7 @@ class GameAnalyzer {
             winPctDrop: drop,
             moveAccuracy: acc,
             classification: classification.dbValue,
+            motifFactsJson: Value(motifFact.toJsonString()),
           ),
         );
 

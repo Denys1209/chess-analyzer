@@ -1,0 +1,1125 @@
+import '../../core/constants/piece_values.dart';
+import '../models/motif_fact.dart';
+import '../models/move_classification.dart';
+import 'motif_board.dart';
+
+class _TimelineStep {
+  const _TimelineStep({
+    required this.boardBefore,
+    required this.move,
+    required this.boardAfter,
+  });
+
+  final MotifBoard boardBefore;
+  final AppliedMotifMove move;
+  final MotifBoard boardAfter;
+}
+
+class _ForkMatch {
+  const _ForkMatch({
+    required this.forker,
+    required this.forkerSq,
+    required this.primaryTarget,
+    required this.primaryTargetSq,
+    required this.secondaryTarget,
+    required this.secondaryTargetSq,
+  });
+
+  final MotifPiece forker;
+  final int forkerSq;
+  final MotifPiece primaryTarget;
+  final int primaryTargetSq;
+  final MotifPiece secondaryTarget;
+  final int secondaryTargetSq;
+}
+
+class _PinMatch {
+  const _PinMatch({
+    required this.slider,
+    required this.sliderSq,
+    required this.pinnedPiece,
+    required this.pinnedSq,
+    required this.rearPiece,
+    required this.rearSq,
+  });
+
+  final MotifPiece slider;
+  final int sliderSq;
+  final MotifPiece pinnedPiece;
+  final int pinnedSq;
+  final MotifPiece rearPiece;
+  final int rearSq;
+}
+
+class _DiscoveredMatch {
+  const _DiscoveredMatch({
+    required this.slider,
+    required this.sliderSq,
+    required this.target,
+    required this.targetSq,
+  });
+
+  final MotifPiece slider;
+  final int sliderSq;
+  final MotifPiece target;
+  final int targetSq;
+}
+
+/// Deterministic 3-timeline tactical and positional motif detector.
+///
+/// For each non-book move, simulates up to 4 plies across:
+/// 1. **Played State** (`fenAfter`)
+/// 2. **Refutation Timeline** (`refutationPvUci` from `fenAfter`)
+/// 3. **Best-Move Timeline** (`bestPvUci` from `fenBefore`)
+///
+/// Detectors run in strict priority order, returning the single highest-priority
+/// [MotifFact].
+class MotifDetector {
+  const MotifDetector({this.maxPvPlies = 4});
+
+  /// Maximum number of PV plies simulated per timeline.
+  final int maxPvPlies;
+
+  /// Detects the primary [MotifFact] for an analyzed ply.
+  MotifFact detect({
+    required String fenBefore,
+    required String fenAfter,
+    required String uciMove,
+    required String sanMove,
+    required bool isWhiteMove,
+    required MoveClassification classification,
+    String? bestMoveUci,
+    String? bestMoveSan,
+    int? mateEvalBefore,
+    int? mateEvalAfter,
+    int? cpEvalBefore,
+    int? cpEvalAfter,
+    List<String> bestPvUci = const <String>[],
+    List<String> refutationPvUci = const <String>[],
+    String? openingName,
+    String? ecoCode,
+  }) {
+    if (classification == MoveClassification.book) {
+      return MotifFact(
+        motif: MotifType.book,
+        playedSan: sanMove,
+        bestSan: bestMoveSan ?? sanMove,
+        openingName: openingName,
+        ecoCode: ecoCode,
+      );
+    }
+
+    final boardBefore = MotifBoard.fromFen(fenBefore);
+    final boardAfter = MotifBoard.fromFen(fenAfter);
+    if (boardBefore == null || boardAfter == null) {
+      return MotifFact(
+        motif: MotifType.positionalFallback,
+        playedSan: sanMove,
+        bestSan: bestMoveSan,
+        positionalTag: PositionalTags.generic,
+      );
+    }
+
+    final playedMove = boardBefore.applyUci(uciMove);
+    final refutationSteps = _simulateTimeline(boardAfter, refutationPvUci);
+    final effectiveBestPv = bestPvUci.isNotEmpty
+        ? bestPvUci
+        : (bestMoveUci != null && bestMoveUci.isNotEmpty
+            ? <String>[bestMoveUci]
+            : const <String>[]);
+    final bestSteps = _simulateTimeline(boardBefore, effectiveBestPv);
+
+    final isBadMove = _isBadClassification(classification);
+
+    // 1. Priority 1: allows_mate / missed_mate
+    final mateFact = _detectMate(
+      isWhiteMove: isWhiteMove,
+      isBadMove: isBadMove,
+      boardAfter: boardAfter,
+      mateEvalBefore: mateEvalBefore,
+      mateEvalAfter: mateEvalAfter,
+      refutationSteps: refutationSteps,
+      bestSteps: bestSteps,
+      sanMove: sanMove,
+      bestMoveSan: bestMoveSan,
+    );
+    if (mateFact != null) return mateFact;
+
+    // 2. Priority 2: hangs_piece
+    if (isBadMove) {
+      final hangsFact = _detectHangsPiece(
+        boardBefore: boardBefore,
+        boardAfter: boardAfter,
+        playedMove: playedMove,
+        refutationSteps: refutationSteps,
+        isWhiteMove: isWhiteMove,
+        sanMove: sanMove,
+        bestMoveSan: bestMoveSan,
+      );
+      if (hangsFact != null) return hangsFact;
+    }
+
+    // 3. Priority 3: allows_fork / missed_fork / finds_fork
+    final forkFact = _detectForks(
+      boardAfter: boardAfter,
+      playedMove: playedMove,
+      refutationSteps: refutationSteps,
+      bestSteps: bestSteps,
+      isWhiteMove: isWhiteMove,
+      isBadMove: isBadMove,
+      uciMove: uciMove,
+      bestMoveUci: bestMoveUci,
+      sanMove: sanMove,
+      bestMoveSan: bestMoveSan,
+    );
+    if (forkFact != null) return forkFact;
+
+    // 4. Priority 4: allows_pin / creates_pin
+    final pinFact = _detectPins(
+      boardAfter: boardAfter,
+      playedMove: playedMove,
+      refutationSteps: refutationSteps,
+      isWhiteMove: isWhiteMove,
+      isBadMove: isBadMove,
+      sanMove: sanMove,
+      bestMoveSan: bestMoveSan,
+    );
+    if (pinFact != null) return pinFact;
+
+    // 5. Priority 5: discovered_attack
+    final discoveredFact = _detectDiscoveredAttacks(
+      boardBefore: boardBefore,
+      boardAfter: boardAfter,
+      playedMove: playedMove,
+      refutationSteps: refutationSteps,
+      bestSteps: bestSteps,
+      isWhiteMove: isWhiteMove,
+      isBadMove: isBadMove,
+      sanMove: sanMove,
+      bestMoveSan: bestMoveSan,
+    );
+    if (discoveredFact != null) return discoveredFact;
+
+    // 6. Priority 6: trapped_piece
+    final trappedFact = _detectTrappedPieces(
+      boardBefore: boardBefore,
+      boardAfter: boardAfter,
+      refutationSteps: refutationSteps,
+      isWhiteMove: isWhiteMove,
+      isBadMove: isBadMove,
+      sanMove: sanMove,
+      bestMoveSan: bestMoveSan,
+    );
+    if (trappedFact != null) return trappedFact;
+
+    // 7. Priority 7: material_swing
+    final swingFact = _detectMaterialSwing(
+      boardBefore: boardBefore,
+      boardAfter: boardAfter,
+      refutationSteps: refutationSteps,
+      bestSteps: bestSteps,
+      isWhiteMove: isWhiteMove,
+      isBadMove: isBadMove,
+      uciMove: uciMove,
+      bestMoveUci: bestMoveUci,
+      sanMove: sanMove,
+      bestMoveSan: bestMoveSan,
+    );
+    if (swingFact != null) return swingFact;
+
+    // 8. Priority 8: positional_fallback
+    return _detectPositionalFallback(
+      boardBefore: boardBefore,
+      boardAfter: boardAfter,
+      playedMove: playedMove,
+      isWhiteMove: isWhiteMove,
+      sanMove: sanMove,
+      bestMoveSan: bestMoveSan,
+    );
+  }
+
+  List<_TimelineStep> _simulateTimeline(
+    MotifBoard startBoard,
+    List<String> pvUci,
+  ) {
+    final steps = <_TimelineStep>[];
+    var current = startBoard;
+    for (var i = 0; i < pvUci.length && i < maxPvPlies; i++) {
+      final applied = current.applyUci(pvUci[i]);
+      if (applied == null) break;
+      steps.add(
+        _TimelineStep(
+          boardBefore: current,
+          move: applied,
+          boardAfter: applied.nextBoard,
+        ),
+      );
+      current = applied.nextBoard;
+    }
+    return steps;
+  }
+
+  bool _isBadClassification(MoveClassification c) {
+    return c == MoveClassification.inaccuracy ||
+        c == MoveClassification.mistake ||
+        c == MoveClassification.blunder ||
+        c == MoveClassification.miss;
+  }
+
+  int _moverMaterial(MotifBoard board, bool isWhiteMove) {
+    final whiteBal = board.materialBalanceWhite();
+    return isWhiteMove ? whiteBal : -whiteBal;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 1. allows_mate / missed_mate
+  // ---------------------------------------------------------------------------
+  MotifFact? _detectMate({
+    required bool isWhiteMove,
+    required bool isBadMove,
+    required MotifBoard boardAfter,
+    required int? mateEvalBefore,
+    required int? mateEvalAfter,
+    required List<_TimelineStep> refutationSteps,
+    required List<_TimelineStep> bestSteps,
+    required String sanMove,
+    required String? bestMoveSan,
+  }) {
+    final moverMateBefore =
+        mateEvalBefore == null ? null : (isWhiteMove ? mateEvalBefore : -mateEvalBefore);
+    final moverMateAfter =
+        mateEvalAfter == null ? null : (isWhiteMove ? mateEvalAfter : -mateEvalAfter);
+
+    // Opponent now has forced mate after the played move.
+    if (moverMateAfter != null && moverMateAfter < 0) {
+      return MotifFact(
+        motif: MotifType.allowsMate,
+        mateIn: moverMateAfter.abs(),
+        playedSan: sanMove,
+        bestSan: bestMoveSan,
+      );
+    }
+
+    // Check if refutation timeline delivers checkmate directly.
+    for (var i = 0; i < refutationSteps.length; i += 2) {
+      if (refutationSteps[i].boardAfter.isCheckmate) {
+        return MotifFact(
+          motif: MotifType.allowsMate,
+          mateIn: (i ~/ 2) + 1,
+          playedSan: sanMove,
+          bestSan: bestMoveSan,
+        );
+      }
+    }
+
+    // Player had forced mate before the move and lost it.
+    if (moverMateBefore != null &&
+        moverMateBefore > 0 &&
+        !boardAfter.isCheckmate &&
+        (moverMateAfter == null || moverMateAfter <= 0)) {
+      return MotifFact(
+        motif: MotifType.missedMate,
+        mateIn: moverMateBefore.abs(),
+        playedSan: sanMove,
+        bestSan: bestMoveSan,
+      );
+    }
+
+    // Best-move timeline delivers checkmate while played move did not.
+    if (isBadMove && !boardAfter.isCheckmate) {
+      for (var i = 0; i < bestSteps.length; i += 2) {
+        if (bestSteps[i].boardAfter.isCheckmate) {
+          return MotifFact(
+            motif: MotifType.missedMate,
+            mateIn: (i ~/ 2) + 1,
+            playedSan: sanMove,
+            bestSan: bestMoveSan,
+          );
+        }
+      }
+    }
+
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. hangs_piece
+  // ---------------------------------------------------------------------------
+  MotifFact? _detectHangsPiece({
+    required MotifBoard boardBefore,
+    required MotifBoard boardAfter,
+    required AppliedMotifMove? playedMove,
+    required List<_TimelineStep> refutationSteps,
+    required bool isWhiteMove,
+    required String sanMove,
+    required String? bestMoveSan,
+  }) {
+    if (refutationSteps.isNotEmpty) {
+      final firstReply = refutationSteps.first;
+      final captured = firstReply.move.capturedPiece;
+      if (captured != null && captured.isWhite == isWhiteMove) {
+        final targetSq = firstReply.move.toSq;
+        final materialAfterPlayed = _moverMaterial(boardAfter, isWhiteMove);
+        final materialEndRef =
+            _moverMaterial(refutationSteps.last.boardAfter, isWhiteMove);
+        final netLoss = materialAfterPlayed - materialEndRef;
+
+        final isUndefended =
+            boardAfter.attackersOf(targetSq, byWhite: isWhiteMove).isEmpty;
+        final seeLoss = boardAfter.staticExchangeLoss(
+          targetSq,
+          defenderIsWhite: isWhiteMove,
+        );
+
+        if (netLoss >= 1 && (isUndefended || seeLoss >= 1)) {
+          return MotifFact(
+            motif: MotifType.hangsPiece,
+            piece: captured.upperRole,
+            square: MotifBoard.squareName(targetSq),
+            materialDelta: -netLoss,
+            playedSan: sanMove,
+            bestSan: bestMoveSan,
+          );
+        }
+      }
+    } else if (playedMove != null) {
+      // Fallback when no refutation PV was supplied: check if the moved piece
+      // landed en prise with a clear static exchange loss.
+      final destSq = playedMove.toSq;
+      final seeLoss = boardAfter.staticExchangeLoss(
+        destSq,
+        defenderIsWhite: isWhiteMove,
+      );
+      final immediateGain = playedMove.capturedPiece != null
+          ? PieceValues.ofSymbol(playedMove.capturedPiece!.role)
+          : 0;
+      if (seeLoss - immediateGain >= 3) {
+        return MotifFact(
+          motif: MotifType.hangsPiece,
+          piece: playedMove.movedPiece.upperRole,
+          square: MotifBoard.squareName(destSq),
+          materialDelta: -(seeLoss - immediateGain),
+          playedSan: sanMove,
+          bestSan: bestMoveSan,
+        );
+      }
+    }
+
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. allows_fork / missed_fork / finds_fork
+  // ---------------------------------------------------------------------------
+  MotifFact? _detectForks({
+    required MotifBoard boardAfter,
+    required AppliedMotifMove? playedMove,
+    required List<_TimelineStep> refutationSteps,
+    required List<_TimelineStep> bestSteps,
+    required bool isWhiteMove,
+    required bool isBadMove,
+    required String uciMove,
+    required String? bestMoveUci,
+    required String sanMove,
+    required String? bestMoveSan,
+  }) {
+    // Played move finds a fork.
+    if (!isBadMove && playedMove != null) {
+      final found = _findForkAt(
+        boardAfter,
+        forkerSq: playedMove.toSq,
+        forkerIsWhite: isWhiteMove,
+      );
+      if (found != null) {
+        return MotifFact(
+          motif: MotifType.findsFork,
+          piece: found.forker.upperRole,
+          square: MotifBoard.squareName(found.forkerSq),
+          targetPiece: found.primaryTarget.upperRole,
+          targetSquare: MotifBoard.squareName(found.primaryTargetSq),
+          secondaryTargetPiece: found.secondaryTarget.upperRole,
+          secondaryTargetSquare: MotifBoard.squareName(found.secondaryTargetSq),
+          playedSan: sanMove,
+          bestSan: bestMoveSan,
+        );
+      }
+    }
+
+    // Refutation PV contains an opponent fork (indices 0, 2).
+    if (isBadMove) {
+      for (var i = 0; i < refutationSteps.length; i += 2) {
+        final step = refutationSteps[i];
+        final oppFork = _findForkAt(
+          step.boardAfter,
+          forkerSq: step.move.toSq,
+          forkerIsWhite: !isWhiteMove,
+        );
+        if (oppFork != null) {
+          return MotifFact(
+            motif: MotifType.allowsFork,
+            piece: oppFork.forker.upperRole,
+            square: MotifBoard.squareName(oppFork.forkerSq),
+            targetPiece: oppFork.primaryTarget.upperRole,
+            targetSquare: MotifBoard.squareName(oppFork.primaryTargetSq),
+            secondaryTargetPiece: oppFork.secondaryTarget.upperRole,
+            secondaryTargetSquare:
+                MotifBoard.squareName(oppFork.secondaryTargetSq),
+            playedSan: sanMove,
+            bestSan: bestMoveSan,
+          );
+        }
+      }
+
+      // Best-move PV contained a fork the player missed (indices 0, 2).
+      if (bestMoveUci == null || bestMoveUci != uciMove) {
+        for (var i = 0; i < bestSteps.length; i += 2) {
+          final step = bestSteps[i];
+          final missed = _findForkAt(
+            step.boardAfter,
+            forkerSq: step.move.toSq,
+            forkerIsWhite: isWhiteMove,
+          );
+          if (missed != null) {
+            return MotifFact(
+              motif: MotifType.missedFork,
+              piece: missed.forker.upperRole,
+              square: MotifBoard.squareName(missed.forkerSq),
+              targetPiece: missed.primaryTarget.upperRole,
+              targetSquare: MotifBoard.squareName(missed.primaryTargetSq),
+              secondaryTargetPiece: missed.secondaryTarget.upperRole,
+              secondaryTargetSquare:
+                  MotifBoard.squareName(missed.secondaryTargetSq),
+              playedSan: sanMove,
+              bestSan: bestMoveSan,
+            );
+          }
+        }
+      }
+    }
+
+    return null;
+  }
+
+  _ForkMatch? _findForkAt(
+    MotifBoard board, {
+    required int forkerSq,
+    required bool forkerIsWhite,
+  }) {
+    final forker = board.pieceAt(forkerSq);
+    if (forker == null || forker.isWhite != forkerIsWhite) return null;
+    if (forker.role == 'k') return null;
+
+    final forkerVal = PieceValues.ofSymbol(forker.role);
+    final attacked = board.attackedSquaresBy(forkerSq);
+    final targets = <(int, MotifPiece, int)>[];
+
+    for (final sq in attacked) {
+      final target = board.pieceAt(sq);
+      if (target == null || target.isWhite == forkerIsWhite) continue;
+
+      final targetVal =
+          target.role == 'k' ? 100 : PieceValues.ofSymbol(target.role);
+      final isKing = target.role == 'k';
+      final isHigherValue = targetVal > forkerVal;
+      final isUndefended =
+          board.attackersOf(sq, byWhite: !forkerIsWhite).isEmpty &&
+              targetVal >= PieceValues.knight;
+
+      if (isKing || isHigherValue || isUndefended) {
+        targets.add((sq, target, targetVal));
+      }
+    }
+
+    if (targets.length < 2) return null;
+    targets.sort((a, b) => b.$3.compareTo(a.$3));
+
+    return _ForkMatch(
+      forker: forker,
+      forkerSq: forkerSq,
+      primaryTarget: targets[0].$2,
+      primaryTargetSq: targets[0].$1,
+      secondaryTarget: targets[1].$2,
+      secondaryTargetSq: targets[1].$1,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. allows_pin / creates_pin
+  // ---------------------------------------------------------------------------
+  MotifFact? _detectPins({
+    required MotifBoard boardAfter,
+    required AppliedMotifMove? playedMove,
+    required List<_TimelineStep> refutationSteps,
+    required bool isWhiteMove,
+    required bool isBadMove,
+    required String sanMove,
+    required String? bestMoveSan,
+  }) {
+    if (!isBadMove && playedMove != null) {
+      final created = _findPinBySlider(
+        boardAfter,
+        sliderSq: playedMove.toSq,
+        sliderIsWhite: isWhiteMove,
+      );
+      if (created != null) {
+        return MotifFact(
+          motif: MotifType.createsPin,
+          piece: created.slider.upperRole,
+          square: MotifBoard.squareName(created.sliderSq),
+          targetPiece: created.pinnedPiece.upperRole,
+          targetSquare: MotifBoard.squareName(created.pinnedSq),
+          secondaryTargetPiece: created.rearPiece.upperRole,
+          secondaryTargetSquare: MotifBoard.squareName(created.rearSq),
+          playedSan: sanMove,
+          bestSan: bestMoveSan,
+        );
+      }
+    }
+
+    if (isBadMove) {
+      for (var i = 0; i < refutationSteps.length; i += 2) {
+        final step = refutationSteps[i];
+        final oppPin = _findPinBySlider(
+          step.boardAfter,
+          sliderSq: step.move.toSq,
+          sliderIsWhite: !isWhiteMove,
+        );
+        if (oppPin != null) {
+          return MotifFact(
+            motif: MotifType.allowsPin,
+            piece: oppPin.slider.upperRole,
+            square: MotifBoard.squareName(oppPin.sliderSq),
+            targetPiece: oppPin.pinnedPiece.upperRole,
+            targetSquare: MotifBoard.squareName(oppPin.pinnedSq),
+            secondaryTargetPiece: oppPin.rearPiece.upperRole,
+            secondaryTargetSquare: MotifBoard.squareName(oppPin.rearSq),
+            playedSan: sanMove,
+            bestSan: bestMoveSan,
+          );
+        }
+      }
+    }
+
+    return null;
+  }
+
+  _PinMatch? _findPinBySlider(
+    MotifBoard board, {
+    required int sliderSq,
+    required bool sliderIsWhite,
+  }) {
+    final slider = board.pieceAt(sliderSq);
+    if (slider == null || slider.isWhite != sliderIsWhite) return null;
+    final dirs = _sliderDirections(slider.role);
+    if (dirs.isEmpty) return null;
+
+    final startR = sliderSq ~/ 8;
+    final startF = sliderSq % 8;
+
+    for (final d in dirs) {
+      int? firstSq;
+      MotifPiece? firstPiece;
+      var r = startR + d[0];
+      var f = startF + d[1];
+
+      while (r >= 0 && r <= 7 && f >= 0 && f <= 7) {
+        final sq = r * 8 + f;
+        final p = board.pieceAt(sq);
+        if (p != null) {
+          if (firstPiece == null) {
+            if (p.isWhite == sliderIsWhite || p.role == 'k') {
+              break;
+            }
+            firstSq = sq;
+            firstPiece = p;
+          } else {
+            if (p.isWhite != sliderIsWhite) {
+              final firstVal = PieceValues.ofSymbol(firstPiece.role);
+              final rearVal = p.role == 'k' ? 100 : PieceValues.ofSymbol(p.role);
+              if (p.role == 'k' || rearVal > firstVal) {
+                return _PinMatch(
+                  slider: slider,
+                  sliderSq: sliderSq,
+                  pinnedPiece: firstPiece,
+                  pinnedSq: firstSq!,
+                  rearPiece: p,
+                  rearSq: sq,
+                );
+              }
+            }
+            break;
+          }
+        }
+        r += d[0];
+        f += d[1];
+      }
+    }
+
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5. discovered_attack
+  // ---------------------------------------------------------------------------
+  MotifFact? _detectDiscoveredAttacks({
+    required MotifBoard boardBefore,
+    required MotifBoard boardAfter,
+    required AppliedMotifMove? playedMove,
+    required List<_TimelineStep> refutationSteps,
+    required List<_TimelineStep> bestSteps,
+    required bool isWhiteMove,
+    required bool isBadMove,
+    required String sanMove,
+    required String? bestMoveSan,
+  }) {
+    if (!isBadMove && playedMove != null) {
+      final match = _findDiscoveredAttack(
+        boardBefore: boardBefore,
+        move: playedMove,
+        boardAfter: boardAfter,
+        moverIsWhite: isWhiteMove,
+      );
+      if (match != null) {
+        return MotifFact(
+          motif: MotifType.discoveredAttack,
+          piece: match.slider.upperRole,
+          square: MotifBoard.squareName(match.sliderSq),
+          targetPiece: match.target.upperRole,
+          targetSquare: MotifBoard.squareName(match.targetSq),
+          playedSan: sanMove,
+          bestSan: bestMoveSan,
+        );
+      }
+    }
+
+    if (isBadMove && refutationSteps.isNotEmpty) {
+      final first = refutationSteps.first;
+      final oppMatch = _findDiscoveredAttack(
+        boardBefore: first.boardBefore,
+        move: first.move,
+        boardAfter: first.boardAfter,
+        moverIsWhite: !isWhiteMove,
+      );
+      if (oppMatch != null) {
+        return MotifFact(
+          motif: MotifType.discoveredAttack,
+          piece: oppMatch.slider.upperRole,
+          square: MotifBoard.squareName(oppMatch.sliderSq),
+          targetPiece: oppMatch.target.upperRole,
+          targetSquare: MotifBoard.squareName(oppMatch.targetSq),
+          playedSan: sanMove,
+          bestSan: bestMoveSan,
+        );
+      }
+    }
+
+    if (isBadMove && bestSteps.isNotEmpty) {
+      final first = bestSteps.first;
+      final bestMatch = _findDiscoveredAttack(
+        boardBefore: first.boardBefore,
+        move: first.move,
+        boardAfter: first.boardAfter,
+        moverIsWhite: isWhiteMove,
+      );
+      if (bestMatch != null) {
+        return MotifFact(
+          motif: MotifType.discoveredAttack,
+          piece: bestMatch.slider.upperRole,
+          square: MotifBoard.squareName(bestMatch.sliderSq),
+          targetPiece: bestMatch.target.upperRole,
+          targetSquare: MotifBoard.squareName(bestMatch.targetSq),
+          playedSan: sanMove,
+          bestSan: bestMoveSan,
+        );
+      }
+    }
+
+    return null;
+  }
+
+  _DiscoveredMatch? _findDiscoveredAttack({
+    required MotifBoard boardBefore,
+    required AppliedMotifMove move,
+    required MotifBoard boardAfter,
+    required bool moverIsWhite,
+  }) {
+    final vacatedSq = move.fromSq;
+    final vacatedR = vacatedSq ~/ 8;
+    final vacatedF = vacatedSq % 8;
+
+    for (final entry in boardAfter.pieces) {
+      final sliderSq = entry.$1;
+      final slider = entry.$2;
+      if (slider.isWhite != moverIsWhite || sliderSq == move.toSq) continue;
+      final dirs = _sliderDirections(slider.role);
+      if (dirs.isEmpty) continue;
+
+      final sr = sliderSq ~/ 8;
+      final sf = sliderSq % 8;
+      final dr = vacatedR - sr;
+      final df = vacatedF - sf;
+      if (dr == 0 && df == 0) continue;
+
+      // Check alignment along one of the slider's valid directions.
+      int stepR = 0;
+      int stepF = 0;
+      if (dr == 0) {
+        stepF = df > 0 ? 1 : -1;
+      } else if (df == 0) {
+        stepR = dr > 0 ? 1 : -1;
+      } else if (dr.abs() == df.abs()) {
+        stepR = dr > 0 ? 1 : -1;
+        stepF = df > 0 ? 1 : -1;
+      } else {
+        continue;
+      }
+
+      final matchesSliderDir =
+          dirs.any((d) => d[0] == stepR && d[1] == stepF);
+      if (!matchesSliderDir) continue;
+
+      // Verify the vacated square was the FIRST blocker on this ray in boardBefore.
+      var r = sr + stepR;
+      var f = sf + stepF;
+      var blockedByVacated = false;
+      while (r >= 0 && r <= 7 && f >= 0 && f <= 7) {
+        final sq = r * 8 + f;
+        if (sq == vacatedSq) {
+          blockedByVacated = true;
+          break;
+        }
+        if (boardBefore.pieceAt(sq) != null) break;
+        r += stepR;
+        f += stepF;
+      }
+      if (!blockedByVacated) continue;
+
+      // Continue along the ray in boardAfter to find the newly exposed target.
+      r = vacatedR + stepR;
+      f = vacatedF + stepF;
+      while (r >= 0 && r <= 7 && f >= 0 && f <= 7) {
+        final sq = r * 8 + f;
+        final target = boardAfter.pieceAt(sq);
+        if (target != null) {
+          if (target.isWhite != moverIsWhite) {
+            final sliderVal = PieceValues.ofSymbol(slider.role);
+            final targetVal = target.role == 'k'
+                ? 100
+                : PieceValues.ofSymbol(target.role);
+            final isUndefended =
+                boardAfter.attackersOf(sq, byWhite: !moverIsWhite).isEmpty &&
+                    targetVal >= PieceValues.knight;
+            if (target.role == 'k' || targetVal > sliderVal || isUndefended) {
+              return _DiscoveredMatch(
+                slider: slider,
+                sliderSq: sliderSq,
+                target: target,
+                targetSq: sq,
+              );
+            }
+          }
+          break;
+        }
+        r += stepR;
+        f += stepF;
+      }
+    }
+
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6. trapped_piece
+  // ---------------------------------------------------------------------------
+  MotifFact? _detectTrappedPieces({
+    required MotifBoard boardBefore,
+    required MotifBoard boardAfter,
+    required List<_TimelineStep> refutationSteps,
+    required bool isWhiteMove,
+    required bool isBadMove,
+    required String sanMove,
+    required String? bestMoveSan,
+  }) {
+    if (isBadMove) {
+      // Check if mover's piece is now trapped after the move or opponent's reply.
+      final trappedNow = _findTrappedPiece(
+        boardAfter,
+        victimIsWhite: isWhiteMove,
+        previousBoard: boardBefore,
+      );
+      if (trappedNow != null) {
+        return MotifFact(
+          motif: MotifType.trappedPiece,
+          piece: trappedNow.$2.upperRole,
+          square: MotifBoard.squareName(trappedNow.$1),
+          playedSan: sanMove,
+          bestSan: bestMoveSan,
+        );
+      }
+      if (refutationSteps.isNotEmpty) {
+        final afterReply = refutationSteps.first.boardAfter;
+        final trappedAfterReply = _findTrappedPiece(
+          afterReply,
+          victimIsWhite: isWhiteMove,
+          previousBoard: boardAfter,
+        );
+        if (trappedAfterReply != null) {
+          return MotifFact(
+            motif: MotifType.trappedPiece,
+            piece: trappedAfterReply.$2.upperRole,
+            square: MotifBoard.squareName(trappedAfterReply.$1),
+            playedSan: sanMove,
+            bestSan: bestMoveSan,
+          );
+        }
+      }
+    } else {
+      // Good move traps an opponent piece.
+      final trappedOpp = _findTrappedPiece(
+        boardAfter,
+        victimIsWhite: !isWhiteMove,
+        previousBoard: boardBefore,
+      );
+      if (trappedOpp != null) {
+        return MotifFact(
+          motif: MotifType.trappedPiece,
+          piece: trappedOpp.$2.upperRole,
+          square: MotifBoard.squareName(trappedOpp.$1),
+          playedSan: sanMove,
+          bestSan: bestMoveSan,
+        );
+      }
+    }
+
+    return null;
+  }
+
+  (int, MotifPiece)? _findTrappedPiece(
+    MotifBoard board, {
+    required bool victimIsWhite,
+    MotifBoard? previousBoard,
+  }) {
+    for (final entry in board.pieces) {
+      final sq = entry.$1;
+      final piece = entry.$2;
+      if (piece.isWhite != victimIsWhite) continue;
+      final pieceVal = PieceValues.ofSymbol(piece.role);
+      if (pieceVal < PieceValues.knight) continue;
+
+      if (_isPieceTrappedAt(board, sq, piece)) {
+        if (previousBoard != null) {
+          final prevPiece = previousBoard.pieceAt(sq);
+          if (prevPiece == piece && _isPieceTrappedAt(previousBoard, sq, piece)) {
+            continue;
+          }
+        }
+        return (sq, piece);
+      }
+    }
+    return null;
+  }
+
+  bool _isPieceTrappedAt(MotifBoard board, int sq, MotifPiece piece) {
+    final victimIsWhite = piece.isWhite;
+    final pieceVal = PieceValues.ofSymbol(piece.role);
+
+    final attackers = board.attackersOf(sq, byWhite: !victimIsWhite);
+    if (attackers.isEmpty) return false;
+    if (board.staticExchangeLoss(sq, defenderIsWhite: victimIsWhite) < 1) {
+      return false;
+    }
+
+    final dests = board.legalDestinationsFrom(sq);
+    for (final dest in dests) {
+      final destTarget = board.pieceAt(dest);
+      final capVal =
+          destTarget != null ? PieceValues.ofSymbol(destTarget.role) : 0;
+      final enemyAttackersAtDest =
+          board.attackersOf(dest, byWhite: !victimIsWhite);
+      if (enemyAttackersAtDest.isEmpty) {
+        return false; // Found a completely safe escape square.
+      }
+      // If capturing an equal or higher value piece, escape is non-negative.
+      if (capVal >= pieceVal) {
+        return false;
+      }
+      // If defended by another friendly piece AND no cheaper enemy attacker
+      // attacks dest, exchange is non-negative.
+      final friendlyDefenders = board
+          .attackersOf(dest, byWhite: victimIsWhite)
+          .where((a) => a != sq)
+          .toList();
+      if (friendlyDefenders.isNotEmpty) {
+        final minEnemyVal = enemyAttackersAtDest.fold<int>(999, (minV, aSq) {
+          final ep = board.pieceAt(aSq);
+          if (ep == null) return minV;
+          final v = ep.role == 'k' ? 100 : PieceValues.ofSymbol(ep.role);
+          return v < minV ? v : minV;
+        });
+        if (minEnemyVal >= pieceVal - capVal) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 7. material_swing
+  // ---------------------------------------------------------------------------
+  MotifFact? _detectMaterialSwing({
+    required MotifBoard boardBefore,
+    required MotifBoard boardAfter,
+    required List<_TimelineStep> refutationSteps,
+    required List<_TimelineStep> bestSteps,
+    required bool isWhiteMove,
+    required bool isBadMove,
+    required String uciMove,
+    required String? bestMoveUci,
+    required String sanMove,
+    required String? bestMoveSan,
+  }) {
+    final materialBefore = _moverMaterial(boardBefore, isWhiteMove);
+    final refEndBoard =
+        refutationSteps.isNotEmpty ? refutationSteps.last.boardAfter : boardAfter;
+    final refDelta = _moverMaterial(refEndBoard, isWhiteMove) - materialBefore;
+
+    if (isBadMove) {
+      if (refDelta <= -1) {
+        return MotifFact(
+          motif: MotifType.materialSwing,
+          materialDelta: refDelta,
+          playedSan: sanMove,
+          bestSan: bestMoveSan,
+        );
+      }
+      if (bestSteps.isNotEmpty &&
+          (bestMoveUci == null || bestMoveUci != uciMove)) {
+        final bestDelta =
+            _moverMaterial(bestSteps.last.boardAfter, isWhiteMove) -
+                materialBefore;
+        if (bestDelta >= 1) {
+          return MotifFact(
+            motif: MotifType.materialSwing,
+            materialDelta: bestDelta,
+            playedSan: sanMove,
+            bestSan: bestMoveSan,
+          );
+        }
+      }
+    } else if (refDelta.abs() >= 1) {
+      return MotifFact(
+        motif: MotifType.materialSwing,
+        materialDelta: refDelta,
+        playedSan: sanMove,
+        bestSan: bestMoveSan,
+      );
+    }
+
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 8. positional_fallback
+  // ---------------------------------------------------------------------------
+  MotifFact _detectPositionalFallback({
+    required MotifBoard boardBefore,
+    required MotifBoard boardAfter,
+    required AppliedMotifMove? playedMove,
+    required bool isWhiteMove,
+    required String sanMove,
+    required String? bestMoveSan,
+  }) {
+    String tag = PositionalTags.generic;
+    String? piece;
+    String? square;
+
+    if (playedMove != null) {
+      piece = playedMove.movedPiece.upperRole;
+      square = MotifBoard.squareName(playedMove.toSq);
+
+      final fromRank = playedMove.fromSq ~/ 8;
+      final toRank = playedMove.toSq ~/ 8;
+      final backRank = isWhiteMove ? 0 : 7;
+
+      if (playedMove.isCastling ||
+          sanMove.startsWith('O-O') ||
+          sanMove.startsWith('0-0')) {
+        tag = PositionalTags.castled;
+      } else if ((playedMove.movedPiece.role == 'n' ||
+              playedMove.movedPiece.role == 'b') &&
+          fromRank == backRank &&
+          toRank != backRank) {
+        tag = PositionalTags.developedMinor;
+      } else if (playedMove.movedPiece.role == 'p' &&
+          boardAfter.isPassedPawn(playedMove.toSq, isWhite: isWhiteMove)) {
+        tag = PositionalTags.passedPawn;
+      } else if (_isKingSafetyMove(boardBefore, boardAfter, playedMove, isWhiteMove)) {
+        tag = PositionalTags.kingSafety;
+      }
+    }
+
+    return MotifFact(
+      motif: MotifType.positionalFallback,
+      piece: piece,
+      square: square,
+      positionalTag: tag,
+      playedSan: sanMove,
+      bestSan: bestMoveSan,
+    );
+  }
+
+  bool _isKingSafetyMove(
+    MotifBoard boardBefore,
+    MotifBoard boardAfter,
+    AppliedMotifMove move,
+    bool isWhiteMove,
+  ) {
+    if (move.movedPiece.role == 'k') return true;
+    if (boardAfter.isInCheck(isWhite: !isWhiteMove)) return true;
+    final kingSq = boardAfter.kingSquare(isWhite: isWhiteMove);
+    if (kingSq != null && move.movedPiece.role == 'p') {
+      final kf = kingSq % 8;
+      final kr = kingSq ~/ 8;
+      final pf = move.fromSq % 8;
+      final pr = move.fromSq ~/ 8;
+      if ((pf - kf).abs() <= 1 && (pr - kr).abs() <= 2) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static List<List<int>> _sliderDirections(String role) {
+    switch (role) {
+      case 'r':
+        return const [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ];
+      case 'b':
+        return const [
+          [1, 1],
+          [1, -1],
+          [-1, 1],
+          [-1, -1],
+        ];
+      case 'q':
+        return const [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+          [1, 1],
+          [1, -1],
+          [-1, 1],
+          [-1, -1],
+        ];
+      default:
+        return const <List<int>>[];
+    }
+  }
+}

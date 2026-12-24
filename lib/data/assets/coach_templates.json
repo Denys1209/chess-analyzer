@@ -1,0 +1,343 @@
+{
+  "book:book": [
+    "This is standard theory in {opening}.",
+    "You stayed in well-known book lines for {opening}.",
+    "A solid theoretical move following {opening}.",
+    "Right on track with established {opening} theory."
+  ],
+  "brilliant:finds_fork": [
+    "Brilliant! Playing {played} sacrifices material to unleash a devastating {piece} fork on {square} against the {targetPiece} and {secondaryTargetPiece}.",
+    "What a find! {played} sets up a crushing fork on {square}, hitting both the {targetPiece} on {targetSquare} and the {secondaryTargetPiece} on {secondaryTargetSquare}.",
+    "Spectacular tactic! Your {piece} jumps into {square}, forking the {targetPiece} and {secondaryTargetPiece} in one stroke."
+  ],
+  "brilliant:creates_pin": [
+    "Brilliant! {played} locks the {targetPiece} on {targetSquare} in a deadly pin against the {secondaryTargetPiece} on {secondaryTargetSquare}.",
+    "A bold, brilliant idea: {played} pins the {targetPiece} to the {secondaryTargetPiece} along the line from {square}.",
+    "Inspired play! Putting your {piece} on {square} freezes the {targetPiece} in front of the {secondaryTargetPiece}."
+  ],
+  "brilliant:discovered_attack": [
+    "Brilliant! {played} unleashes a lethal discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}.",
+    "Stunning sacrifice! Clearing the line with {played} exposes the {targetPiece} on {targetSquare} to your {piece}.",
+    "What a shot! {played} opens a devastating discovered attack on the {targetPiece} at {targetSquare}."
+  ],
+  "brilliant:trapped_piece": [
+    "Brilliant! {played} springs a trap that leaves the enemy {piece} on {square} with no safe escape.",
+    "Inspired tactic! After {played}, the opponent's {piece} on {square} is completely cornered.",
+    "A dazzling resource: {played} cuts off every retreat for the {piece} on {square}."
+  ],
+  "brilliant:material_swing": [
+    "Brilliant sacrifice! {played} gives up material upfront to come out ahead by {material} after the forcing sequence.",
+    "Fearless and accurate: {played} turns a bold sacrifice into a decisive tactical advantage.",
+    "A stunningly deep shot! {played} looks risky at first glance, yet it works out cleanly in your favor."
+  ],
+  "brilliant:positional_fallback": [
+    "Brilliant! {played} is a bold sacrifice that seizes the initiative while {positionalPhrase}.",
+    "An extraordinary move! {played} sacrifices material for overwhelming activity and long-term pressure.",
+    "What a creative resource! {played} completely transforms the position in your favor."
+  ],
+  "great:finds_fork": [
+    "Great move! {played} spots the only winning resource, forking the {targetPiece} on {targetSquare} and {secondaryTargetPiece} on {secondaryTargetSquare}.",
+    "Sharp eye! Playing {played} lands a decisive {piece} fork on {square}.",
+    "You found the critical tactic: {played} attacks both the {targetPiece} and the {secondaryTargetPiece} at once."
+  ],
+  "great:creates_pin": [
+    "Great find! {played} is the key move, pinning the {targetPiece} on {targetSquare} to the {secondaryTargetPiece} on {secondaryTargetSquare}.",
+    "Nice precision! Putting your {piece} on {square} creates a punishing pin against the {targetPiece}.",
+    "Well spotted! {played} ties down the {targetPiece} in front of the {secondaryTargetPiece}."
+  ],
+  "great:discovered_attack": [
+    "Great move! {played} uncovers a powerful discovered attack from your {piece} on {square} toward the {targetPiece} on {targetSquare}.",
+    "Clinical tactic! Moving out of the way with {played} opens fire on the {targetPiece} at {targetSquare}.",
+    "Well found! {played} unleashes your {piece} on {square} directly onto the {targetPiece}."
+  ],
+  "great:trapped_piece": [
+    "Great move! {played} traps the opponent's {piece} on {square} with no safe squares left.",
+    "Sharp play! After {played}, the enemy {piece} on {square} has nowhere to run.",
+    "You nailed the key resource: {played} seals the fate of the {piece} on {square}."
+  ],
+  "great:material_swing": [
+    "Great move! {played} was the one line that keeps you firmly on top in the tactical sequence.",
+    "Crucial find! {played} navigates the complications and swings the balance by {material}.",
+    "Clutch decision: {played} punishes the position cleanly and shifts {material}."
+  ],
+  "best:finds_fork": [
+    "Best move! {played} forks the {targetPiece} on {targetSquare} and the {secondaryTargetPiece} on {secondaryTargetSquare}.",
+    "Spot on! Your {piece} on {square} attacks both the {targetPiece} and the {secondaryTargetPiece}.",
+    "Exactly right: {played} lands a clean double attack on {targetSquare} and {secondaryTargetSquare}."
+  ],
+  "best:creates_pin": [
+    "Best move! {played} pins the {targetPiece} on {targetSquare} against the {secondaryTargetPiece} on {secondaryTargetSquare}.",
+    "Accurate play: placing your {piece} on {square} locks down the {targetPiece}.",
+    "Top engine choice! {played} puts immediate pressure on the pinned {targetPiece} at {targetSquare}."
+  ],
+  "best:discovered_attack": [
+    "Best move! {played} opens a discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}.",
+    "Clean tactics: {played} clears the line for your {piece} to target the {targetPiece}.",
+    "Top choice! Uncovering your {piece} on {square} puts the enemy {targetPiece} under fire."
+  ],
+  "best:trapped_piece": [
+    "Best move! {played} traps the enemy {piece} on {square}.",
+    "Exact play: after {played}, the opponent's {piece} on {square} cannot escape safely.",
+    "Right on target! {played} leaves the {piece} on {square} completely boxed in."
+  ],
+  "best:material_swing": [
+    "Best move! {played} captures the key tactical opportunity and shifts {material}.",
+    "Strong choice: {played} leads to the best concrete outcome in the sequence.",
+    "Top move! {played} maximizes your material edge."
+  ],
+  "best:positional_fallback": [
+    "Best move! {played} strengthens your position by {positionalPhrase}.",
+    "Top engine choice: {played} keeps your pieces coordinated while {positionalPhrase}.",
+    "Strong positional play—{played} improves your setup by {positionalPhrase}."
+  ],
+  "excellent:positional_fallback": [
+    "Excellent move! {played} keeps you right on track while {positionalPhrase}.",
+    "Very solid choice: {played} maintains control by {positionalPhrase}.",
+    "Clean and accurate—{played} keeps your position healthy while {positionalPhrase}."
+  ],
+  "good:positional_fallback": [
+    "A solid move: {played} keeps the game steady by {positionalPhrase}.",
+    "Reasonable choice—{played} holds the position together while {positionalPhrase}.",
+    "Good practical play with {played}, focusing on {positionalPhrase}."
+  ],
+  "inaccuracy:hangs_piece": [
+    "Inaccuracy: {played} leaves your {piece} on {square} vulnerable to capture. {best} kept everything protected.",
+    "Watch out—{played} loosens the defense of your {piece} on {square}. Playing {best} was safer.",
+    "A slight slip: {played} exposes your {piece} on {square}. Prefer {best} to stay solid."
+  ],
+  "inaccuracy:allows_fork": [
+    "Inaccuracy: {played} lets the opponent's {piece} jump to {square} and fork your {targetPiece} and {secondaryTargetPiece}. {best} prevented it.",
+    "Careful here: after {played}, a {piece} fork on {square} targets your {targetPiece} and {secondaryTargetPiece}. {best} was cleaner.",
+    "This allows a fork on {square} against your {targetPiece} and {secondaryTargetPiece}; {best} kept things under control."
+  ],
+  "inaccuracy:missed_fork": [
+    "Inaccuracy: {played} passes up a tactical fork. {best} would have hit the {targetPiece} and {secondaryTargetPiece} together.",
+    "You had a sharper option: {best} set up a {piece} fork on {square} against the {targetPiece} and {secondaryTargetPiece}.",
+    "A missed tactical nudge—{best} would have forked the {targetPiece} and {secondaryTargetPiece}."
+  ],
+  "inaccuracy:allows_pin": [
+    "Inaccuracy: {played} allows an annoying pin on your {targetPiece} at {targetSquare} against the {secondaryTargetPiece}. {best} avoided the bind.",
+    "After {played}, the opponent can pin your {targetPiece} to your {secondaryTargetPiece} from {square}. {best} was steadier.",
+    "This walks into a pin on {targetSquare}; {best} kept your pieces free."
+  ],
+  "inaccuracy:positional_fallback": [
+    "A slight inaccuracy: {played} loses a bit of momentum while {positionalPhrase}. {best} kept more pressure.",
+    "Not bad, though {played} is a touch passive. {best} gave your pieces more activity.",
+    "A small concession: {played} gives your opponent breathing room, whereas {best} stayed sharper."
+  ],
+  "mistake:allows_mate": [
+    "Mistake: {played} walks into a forced {mate}. Playing {best} kept your king alive.",
+    "Danger! After {played}, your opponent has {mate}. {best} was needed to defend.",
+    "Costly slip: {played} opens the door to {mate} instead of defending with {best}."
+  ],
+  "mistake:missed_mate": [
+    "Mistake: {played} lets a forced {mate} slip away. {best} finished the game on the spot.",
+    "You had a winning finish! {best} started a forced {mate}, while {played} lets the opponent fight on.",
+    "A big missed chance: {best} led to {mate} instead of {played}."
+  ],
+  "mistake:hangs_piece": [
+    "Mistake: {played} leaves your {piece} on {square} hanging, costing {material}. {best} kept it safe.",
+    "Ouch—{played} drops the {piece} on {square} for {material}. {best} was much better.",
+    "This hangs your {piece} on {square}. Playing {best} avoided losing {material}."
+  ],
+  "mistake:allows_fork": [
+    "Mistake: {played} walks into a {piece} fork on {square}, hitting your {targetPiece} on {targetSquare} and {secondaryTargetPiece} on {secondaryTargetSquare}. {best} stopped it.",
+    "Careful! After {played}, the enemy {piece} lands on {square} to fork your {targetPiece} and {secondaryTargetPiece}. {best} was the safe choice.",
+    "This allows a painful fork on {square} against your {targetPiece} and {secondaryTargetPiece}; {best} prevented the tactic."
+  ],
+  "mistake:missed_fork": [
+    "Mistake: {played} misses a winning {piece} fork on {square} against the {targetPiece} and {secondaryTargetPiece}. {best} was much stronger.",
+    "You overlooked a tactic here—{best} would have forked the {targetPiece} on {targetSquare} and {secondaryTargetPiece} on {secondaryTargetSquare}.",
+    "A missed tactical shot: {best} sets up a decisive fork on {square} instead of {played}."
+  ],
+  "mistake:allows_pin": [
+    "Mistake: {played} walks into a strong pin on your {targetPiece} at {targetSquare} in front of your {secondaryTargetPiece}. {best} avoided it.",
+    "After {played}, the opponent's {piece} on {square} pins your {targetPiece} to the {secondaryTargetPiece}. {best} was much safer.",
+    "This hands over a nasty pin on {targetSquare}; {best} kept your setup intact."
+  ],
+  "mistake:discovered_attack": [
+    "Mistake: {played} allows a dangerous discovered attack from the {piece} on {square} against the {targetPiece} on {targetSquare}. {best} avoided the trouble.",
+    "Watch the hidden line! {played} exposes the {targetPiece} on {targetSquare} to a discovered attack. {best} was stronger.",
+    "This runs into a discovered attack involving the {piece} on {square}; {best} kept things under control."
+  ],
+  "mistake:trapped_piece": [
+    "Mistake: {played} leaves your {piece} on {square} trapped with no safe retreat. {best} gave it an escape.",
+    "Your {piece} on {square} gets cornered after {played}. Playing {best} kept it out of danger.",
+    "Careful—{played} traps the {piece} on {square}; {best} was much safer."
+  ],
+  "mistake:material_swing": [
+    "Mistake: {played} drops {material} after the forcing sequence. {best} kept the balance.",
+    "Tactical slip: {played} leads to a {material} swing against you. {best} was the stronger continuation.",
+    "This costs {material} once the dust settles; {best} held the position together."
+  ],
+  "blunder:allows_mate": [
+    "Blunder! {played} allows a forced {mate}. {best} was essential to stay in the game.",
+    "Fatal oversight: after {played}, your opponent can force {mate}. {best} was the defense.",
+    "Game-ending slip—{played} walks straight into {mate} instead of playing {best}."
+  ],
+  "blunder:missed_mate": [
+    "Blunder! {played} throws away a forced {mate}. {best} would have sealed the win.",
+    "Heartbreaking miss: {best} led directly to {mate}, whereas {played} lets your opponent escape.",
+    "You had {mate} with {best}, but {played} lets the winning attack vanish."
+  ],
+  "blunder:hangs_piece": [
+    "Blunder! {played} hangs your {piece} on {square}, losing {material}. {best} kept your position intact.",
+    "Huge slip: {played} leaves the {piece} on {square} undefended for {material}. {best} was far better.",
+    "Ouch! {played} gives away your {piece} on {square}. Playing {best} avoided the blunder."
+  ],
+  "blunder:allows_fork": [
+    "Blunder! {played} allows a crushing {piece} fork on {square} against your {targetPiece} on {targetSquare} and {secondaryTargetPiece} on {secondaryTargetSquare}. {best} prevented it.",
+    "Disaster on {square}: {played} lets the enemy {piece} fork your {targetPiece} and {secondaryTargetPiece}. {best} was much safer.",
+    "This walks straight into a fork on {square} hitting your {targetPiece} and {secondaryTargetPiece}; {best} kept you safe."
+  ],
+  "blunder:missed_fork": [
+    "Blunder! {played} misses a decisive {piece} fork on {square} against the {targetPiece} and {secondaryTargetPiece}. {best} was winning.",
+    "Big tactical miss: {best} launched a {piece} fork on {square}, whereas {played} lets the chance slip.",
+    "You had a crushing fork with {best} hitting the {targetPiece} and {secondaryTargetPiece}."
+  ],
+  "blunder:allows_pin": [
+    "Blunder! {played} walks straight into a devastating pin on your {targetPiece} at {targetSquare} against the {secondaryTargetPiece}. {best} was needed.",
+    "Severe bind: after {played}, the enemy {piece} on {square} pins your {targetPiece} to your {secondaryTargetPiece}. {best} avoided it.",
+    "This hands your opponent a winning pin on {targetSquare}; {best} was far safer."
+  ],
+  "blunder:discovered_attack": [
+    "Blunder! {played} walks into a crushing discovered attack from the {piece} on {square} against the {targetPiece} on {targetSquare}. {best} stopped it.",
+    "Hidden danger! {played} unleashes a lethal discovered attack on {targetSquare}. {best} was required.",
+    "This misses a devastating discovered attack from {square}; {best} kept the position safe."
+  ],
+  "blunder:trapped_piece": [
+    "Blunder! {played} traps your {piece} on {square} with no way out. {best} saved it.",
+    "Your {piece} on {square} is completely trapped after {played}. {best} kept an escape route open.",
+    "Costly error: {played} leaves the {piece} on {square} stranded; {best} was much better."
+  ],
+  "blunder:material_swing": [
+    "Blunder! {played} loses {material} in the resulting tactics. {best} kept you in the fight.",
+    "Heavy material loss: {played} gives up {material}. Playing {best} was far stronger.",
+    "This swings {material} to your opponent; {best} avoided the collapse."
+  ],
+  "miss:missed_mate": [
+    "Missed win! {best} started a forced {mate}, while {played} lets your opponent survive.",
+    "You had a forced {mate} right there with {best}, but {played} missed the knockout blow.",
+    "So close! Playing {best} forced {mate} instead of {played}."
+  ],
+  "miss:missed_fork": [
+    "Missed tactic! {best} would have launched a {piece} fork on {square} against the {targetPiece} and {secondaryTargetPiece}.",
+    "You let your opponent off the hook—{best} forked the {targetPiece} on {targetSquare} and {secondaryTargetPiece} on {secondaryTargetSquare}.",
+    "A golden chance slipped by: {best} hit both the {targetPiece} and {secondaryTargetPiece} with a fork."
+  ],
+  "miss:material_swing": [
+    "Missed opportunity! {best} would have won {material}, while {played} lets the opponent off the hook.",
+    "You had a concrete tactic: {best} gained {material} instead of settling for {played}.",
+    "A big chance missed—{best} punished the previous mistake for {material}."
+  ],
+  "brilliant:default": [
+    "Brilliant move! {played} is a bold, creative resource that takes over the game.",
+    "What a stunner! {played} finds a deep tactical idea that few players would spot.",
+    "Inspired play—{played} turns the position sharply in your favor."
+  ],
+  "great:default": [
+    "Great move! {played} finds the only strong continuation in a critical moment.",
+    "Sharp calculation! {played} keeps you firmly in control.",
+    "Clutch move—{played} nailed the key resource."
+  ],
+  "best:default": [
+    "Best move! {played} is the strongest continuation available.",
+    "Right on the money: {played} keeps maximum pressure on the position.",
+    "Top engine choice—{played} plays the position cleanly."
+  ],
+  "excellent:default": [
+    "Excellent move! {played} maintains a strong and accurate position.",
+    "Very clean play with {played}, keeping your advantage intact.",
+    "Accurate choice—{played} stays right in step with the best plan."
+  ],
+  "good:default": [
+    "Solid move: {played} keeps the game well balanced.",
+    "A sensible choice with {played} that holds your position together.",
+    "Steady play—{played} keeps you on solid footing."
+  ],
+  "inaccuracy:default": [
+    "Inaccuracy: {played} gives away a little edge. {best} was slightly more accurate.",
+    "A small slip—{played} lets the opponent ease the pressure. {best} was sharper.",
+    "Not terrible, though {best} kept a better grip on the position than {played}."
+  ],
+  "mistake:default": [
+    "Mistake: {played} hands the initiative to your opponent. {best} was much stronger.",
+    "A costly slip—{played} weakens your position where {best} kept things under control.",
+    "This makes life much harder; {best} was the cleaner continuation than {played}."
+  ],
+  "blunder:default": [
+    "Blunder! {played} severely damages your position. {best} was necessary.",
+    "A major error: {played} throws away the game where {best} kept you fighting.",
+    "Tough mistake—{played} lets the position collapse instead of playing {best}."
+  ],
+  "miss:default": [
+    "Missed opportunity! {best} punished your opponent's error much harder than {played}.",
+    "You had a winning chance with {best}, but {played} lets your opponent recover.",
+    "A golden tactical moment slipped by—{best} was the killer blow."
+  ],
+  "default:allows_mate": [
+    "{played} allows a forced {mate}. {best} was needed to defend.",
+    "Watch out—{played} walks into {mate} instead of playing {best}.",
+    "This opens the door to {mate}; {best} kept the king safe."
+  ],
+  "default:missed_mate": [
+    "{played} misses a forced {mate} that started with {best}.",
+    "You had {mate} available with {best} instead of {played}.",
+    "A forced {mate} was on the board with {best}."
+  ],
+  "default:hangs_piece": [
+    "{played} leaves the {piece} on {square} undefended. {best} was safer.",
+    "Careful: {played} hangs the {piece} on {square} for {material}.",
+    "This drops the {piece} on {square}; {best} kept it protected."
+  ],
+  "default:allows_fork": [
+    "{played} allows a {piece} fork on {square} against the {targetPiece} and {secondaryTargetPiece}.",
+    "After {played}, a fork on {square} hits both the {targetPiece} and {secondaryTargetPiece}.",
+    "{best} prevented the {piece} fork on {square}."
+  ],
+  "default:missed_fork": [
+    "{played} overlooks a {piece} fork on {square} against the {targetPiece} and {secondaryTargetPiece}.",
+    "{best} would have forked the {targetPiece} and {secondaryTargetPiece}.",
+    "A fork on {square} was available with {best}."
+  ],
+  "default:finds_fork": [
+    "{played} lands a strong {piece} fork on {square} against the {targetPiece} and {secondaryTargetPiece}.",
+    "Nice tactic! {played} attacks both the {targetPiece} on {targetSquare} and {secondaryTargetPiece} on {secondaryTargetSquare}.",
+    "Your {piece} on {square} hits the {targetPiece} and {secondaryTargetPiece} at once."
+  ],
+  "default:allows_pin": [
+    "{played} allows a pin on the {targetPiece} at {targetSquare} against the {secondaryTargetPiece}.",
+    "After {played}, the {piece} on {square} pins the {targetPiece} to the {secondaryTargetPiece}.",
+    "{best} avoided walking into the pin on {targetSquare}."
+  ],
+  "default:creates_pin": [
+    "{played} pins the {targetPiece} on {targetSquare} against the {secondaryTargetPiece} on {secondaryTargetSquare}.",
+    "Putting your {piece} on {square} locks down the {targetPiece}.",
+    "Strong pressure: {played} ties the {targetPiece} to the {secondaryTargetPiece}."
+  ],
+  "default:discovered_attack": [
+    "{played} involves a discovered attack from the {piece} on {square} onto the {targetPiece} at {targetSquare}.",
+    "Opening the line brings the {piece} on {square} directly against the {targetPiece}.",
+    "A discovered attack on {targetSquare} shapes the tactics here."
+  ],
+  "default:trapped_piece": [
+    "The {piece} on {square} is trapped with no safe escape squares.",
+    "After {played}, the {piece} on {square} has nowhere safe to go.",
+    "The {piece} on {square} is completely boxed in."
+  ],
+  "default:material_swing": [
+    "{played} shifts the material balance by {material}.",
+    "The tactical sequence around {played} changes the balance by {material}.",
+    "When the tactics settle, {material} changes hands."
+  ],
+  "default:positional_fallback": [
+    "{played} shapes the position by {positionalPhrase}.",
+    "A positional choice with {played}, focused on {positionalPhrase}.",
+    "{played} adjusts the board while {positionalPhrase}."
+  ],
+  "default:default": [
+    "{played} leads into the next phase of the game.",
+    "The position evolves after {played}.",
+    "{played} keeps the battle moving forward."
+  ]
+}

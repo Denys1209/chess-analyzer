@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/db/app_database.dart';
 import '../../data/remote/chesscom_api_client.dart';
 import '../../domain/coach/eco_book.dart';
+import '../../domain/coach/motif_detector.dart';
+import '../../domain/coach/template_realizer.dart';
 import '../../domain/engine/game_analyzer.dart';
 import '../../domain/engine/stockfish_backend.dart';
 import '../../domain/engine/stockfish_isolate.dart';
@@ -41,6 +43,16 @@ final ecoBookProvider = FutureProvider<EcoBook>((ref) async {
   } catch (_) {
     return EcoBook.empty();
   }
+});
+
+/// Provides the deterministic 3-timeline tactical & positional motif detector.
+final motifDetectorProvider = Provider<MotifDetector>((ref) {
+  return const MotifDetector();
+});
+
+/// Loads and caches the plain-English coach template realizer.
+final templateRealizerProvider = FutureProvider<TemplateRealizer>((ref) async {
+  return TemplateRealizer.fromAsset();
 });
 
 /// Currently selected Chess.com username (normalized to lowercase).
@@ -255,6 +267,7 @@ class AnalysisController extends StateNotifier<AnalysisProgress?> {
       database: db,
       engine: engine,
       ecoBook: ecoBook,
+      motifDetector: _ref.read(motifDetectorProvider),
       pgnParseRunner: _ref.read(pgnParseRunnerProvider),
     );
     _activeAnalyzer = analyzer;
