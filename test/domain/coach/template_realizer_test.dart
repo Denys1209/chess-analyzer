@@ -119,6 +119,216 @@ void main() {
         ply: 5,
       );
       expect(globalFallback, 'Global fallback for pawn to e4.');
+
+      // Crucial regression check: default:{motif} MUST win over {cls}:default!
+      final motifBeatsClassDefault = minimal.realize(
+        classification: MoveClassification.great,
+        fact: const MotifFact(
+          motif: MotifType.trappedPiece,
+          piece: 'N',
+          square: 'h8',
+          playedSan: 'g6',
+        ),
+        gameId: 1,
+        ply: 5,
+      );
+      expect(motifBeatsClassDefault, 'Motif fallback for knight on h8.');
+    });
+
+    test('bundled templates reach default:{motif} instead of {cls}:default', () {
+      // `good:finds_fork` does not exist, while both `good:default` and
+      // `default:finds_fork` exist. The motif-specific template must win.
+      final text = realizer.realize(
+        classification: MoveClassification.good,
+        fact: const MotifFact(
+          motif: MotifType.findsFork,
+          piece: 'N',
+          square: 'c7',
+          targetPiece: 'K',
+          targetSquare: 'e8',
+          secondaryTargetPiece: 'R',
+          secondaryTargetSquare: 'a8',
+          playedSan: 'Nc7+',
+        ),
+        gameId: 1,
+        ply: 1,
+      );
+      expect(text.toLowerCase(), anyOf(contains('fork'), contains('knight')));
+      expect(text, isNot(contains('well balanced')));
+    });
+
+    test('renders directional discovered attack variants and legacy fallback',
+        () {
+      final findsText = realizer.realize(
+        classification: MoveClassification.best,
+        fact: const MotifFact(
+          motif: MotifType.findsDiscoveredAttack,
+          piece: 'R',
+          square: 'e1',
+          targetPiece: 'K',
+          targetSquare: 'e8',
+          playedSan: 'Nd6+',
+        ),
+        gameId: 1,
+        ply: 0,
+      );
+      expect(
+        findsText.toLowerCase(),
+        anyOf(
+          contains('discovered attack'),
+          contains('clears the line'),
+          contains('uncovering'),
+        ),
+      );
+      expect(findsText.toLowerCase(), isNot(contains('allows')));
+      expect(findsText.toLowerCase(), isNot(contains('misses')));
+
+      final allowsText = realizer.realize(
+        classification: MoveClassification.blunder,
+        fact: const MotifFact(
+          motif: MotifType.allowsDiscoveredAttack,
+          piece: 'R',
+          square: 'e8',
+          targetPiece: 'K',
+          targetSquare: 'e1',
+          playedSan: 'a3',
+          bestSan: 'Kf1',
+        ),
+        gameId: 1,
+        ply: 0,
+      );
+      expect(
+        allowsText.toLowerCase(),
+        anyOf(contains('discovered attack'), contains('uncovers')),
+      );
+      expect(allowsText.toLowerCase(), isNot(contains('best move')));
+
+      final missedText = realizer.realize(
+        classification: MoveClassification.miss,
+        fact: const MotifFact(
+          motif: MotifType.missedDiscoveredAttack,
+          piece: 'R',
+          square: 'e1',
+          targetPiece: 'K',
+          targetSquare: 'e8',
+          playedSan: 'a3',
+          bestSan: 'Nd6+',
+        ),
+        gameId: 1,
+        ply: 0,
+      );
+      expect(
+        missedText.toLowerCase(),
+        anyOf(contains('discovered attack'), contains('cleared the line')),
+      );
+
+      // Legacy DB row with `discovered_attack` still renders cleanly.
+      final legacyText = realizer.realize(
+        classification: MoveClassification.mistake,
+        fact: const MotifFact(
+          motif: MotifType.discoveredAttack,
+          piece: 'R',
+          square: 'e8',
+          targetPiece: 'K',
+          targetSquare: 'e1',
+          playedSan: 'a3',
+          bestSan: 'Kf1',
+        ),
+        gameId: 1,
+        ply: 0,
+      );
+      expect(legacyText, isNotEmpty);
+      expect(legacyText.contains('{'), isFalse);
+    });
+
+    test('renders accurate gain vs loss phrasing for material_swing', () {
+      // Negative delta on blunder/mistake -> loss phrasing, never "-3" or "wins".
+      for (var ply = 0; ply < 3; ply++) {
+        final lossText = realizer.realize(
+          classification: MoveClassification.mistake,
+          fact: const MotifFact(
+            motif: MotifType.materialSwing,
+            materialDelta: -3,
+            playedSan: 'Qh5',
+            bestSan: 'Nc3',
+          ),
+          gameId: 2,
+          ply: ply,
+        );
+        expect(lossText, isNot(contains('-3')));
+        expect(lossText.toLowerCase(), isNot(contains('wins')));
+        expect(
+          lossText.toLowerCase(),
+          anyOf(contains('loses'), contains('drops'), contains('costs')),
+        );
+      }
+
+      // Positive delta on mistake -> missed gain phrasing, never "drops" or "loses".
+      for (var ply = 0; ply < 3; ply++) {
+        final missedGainText = realizer.realize(
+          classification: MoveClassification.mistake,
+          fact: const MotifFact(
+            motif: MotifType.materialSwing,
+            materialDelta: 3,
+            playedSan: 'a3',
+            bestSan: 'Nxe5',
+          ),
+          gameId: 2,
+          ply: ply,
+        );
+        expect(missedGainText, isNot(contains('-3')));
+        expect(missedGainText.toLowerCase(), isNot(contains('drops')));
+        expect(missedGainText.toLowerCase(), isNot(contains('loses')));
+        expect(
+          missedGainText.toLowerCase(),
+          anyOf(contains('won'), contains('picked up'), contains('gain')),
+        );
+      }
+
+      // Negative delta on brilliant sacrifice -> sacrifice phrasing, never "ahead by" or "wins".
+      for (var ply = 0; ply < 3; ply++) {
+        final sacText = realizer.realize(
+          classification: MoveClassification.brilliant,
+          fact: const MotifFact(
+            motif: MotifType.materialSwing,
+            materialDelta: -2,
+            playedSan: 'Bxf7+',
+            bestSan: 'Bxf7+',
+          ),
+          gameId: 3,
+          ply: ply,
+        );
+        expect(sacText, isNot(contains('-2')));
+        expect(sacText.toLowerCase(), isNot(contains('ahead by')));
+        expect(
+          sacText.toLowerCase(),
+          anyOf(
+            contains('gives up'),
+            contains('invests'),
+            contains('sacrifices'),
+          ),
+        );
+      }
+
+      // Positive delta on best move -> winning phrasing.
+      for (var ply = 0; ply < 3; ply++) {
+        final winText = realizer.realize(
+          classification: MoveClassification.best,
+          fact: const MotifFact(
+            motif: MotifType.materialSwing,
+            materialDelta: 4,
+            playedSan: 'Qxd5',
+            bestSan: 'Qxd5',
+          ),
+          gameId: 3,
+          ply: ply,
+        );
+        expect(winText, isNot(contains('-4')));
+        expect(
+          winText.toLowerCase(),
+          anyOf(contains('wins'), contains('ahead by')),
+        );
+      }
     });
 
     test('renders all 6 core scenarios in plain English with zero leaked tokens', () {
@@ -213,33 +423,51 @@ void main() {
       }
     });
 
-    test('never leaks placeholders across all classifications and motifs', () {
+    test('never leaks placeholders across all classifications, motifs, and deltas',
+        () {
       for (final cls in MoveClassification.values) {
         for (final motif in MotifType.values) {
-          final text = realizer.realize(
-            classification: cls,
-            fact: MotifFact(
-              motif: motif,
-              piece: 'N',
-              square: 'e5',
-              targetPiece: 'Q',
-              targetSquare: 'd7',
-              secondaryTargetPiece: 'R',
-              secondaryTargetSquare: 'f7',
-              mateIn: 2,
-              materialDelta: 3,
-              playedSan: 'Ne5',
-              bestSan: 'Nd5',
-              positionalTag: PositionalTags.castled,
-              openingName: 'Sicilian Defense',
-              ecoCode: 'B20',
-            ),
-            gameId: 7,
-            ply: 12,
-          );
-          expect(text, isNotEmpty);
-          expect(text.contains('{'), isFalse, reason: '$cls:$motif -> $text');
-          expect(text.contains('}'), isFalse, reason: '$cls:$motif -> $text');
+          for (final delta in const [-3, 0, 3]) {
+            for (var ply = 0; ply < 3; ply++) {
+              final text = realizer.realize(
+                classification: cls,
+                fact: MotifFact(
+                  motif: motif,
+                  piece: 'N',
+                  square: 'e5',
+                  targetPiece: 'Q',
+                  targetSquare: 'd7',
+                  secondaryTargetPiece: 'R',
+                  secondaryTargetSquare: 'f7',
+                  mateIn: 2,
+                  materialDelta: delta,
+                  playedSan: 'Ne5',
+                  bestSan: 'Nd5',
+                  positionalTag: PositionalTags.castled,
+                  openingName: 'Sicilian Defense',
+                  ecoCode: 'B20',
+                ),
+                gameId: 7,
+                ply: ply,
+              );
+              expect(text, isNotEmpty);
+              expect(
+                text.contains('{'),
+                isFalse,
+                reason: '$cls:$motif (delta=$delta) -> $text',
+              );
+              expect(
+                text.contains('}'),
+                isFalse,
+                reason: '$cls:$motif (delta=$delta) -> $text',
+              );
+              expect(
+                text.contains('-3'),
+                isFalse,
+                reason: 'Negative literal leaked for $cls:$motif -> $text',
+              );
+            }
+          }
         }
       }
     });

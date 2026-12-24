@@ -10,9 +10,11 @@ import '../models/move_classification.dart';
 ///
 /// Looks up phrasing variations in `coach_templates.json` using the fallback
 /// chain:
-/// 1. `"{classification}:{motif}"`
-/// 2. `"{classification}:default"`
-/// 3. `"default:{motif}"`
+/// 1. `"{classification}:{motif}"` (or directional `material_swing_loss` /
+///    `material_swing_gain` for `material_swing`)
+/// 2. `"default:{motif}"` (motif-specific explanations always beat generic
+///    classification fallbacks)
+/// 3. `"{classification}:default"`
 /// 4. `"default:default"`
 ///
 /// Selects a variation deterministically via `(gameId * 31 + ply) % length`
@@ -73,7 +75,7 @@ class TemplateRealizer {
     required int gameId,
     required int ply,
   }) {
-    final variants = _resolveVariants(classification, fact.motif);
+    final variants = _resolveVariants(classification, fact);
     final index = (gameId * 31 + ply).abs() % variants.length;
     final template = variants[index];
 
@@ -91,19 +93,40 @@ class TemplateRealizer {
 
   List<String> _resolveVariants(
     MoveClassification classification,
-    MotifType motif,
+    MotifFact fact,
   ) {
     final clsKey = classification.dbValue;
-    final motifKey = motif.value;
+    final motifKey = fact.motif.value;
 
-    final exact = _templates['$clsKey:$motifKey'];
-    if (exact != null && exact.isNotEmpty) return exact;
+    // For material_swing with a signed delta, prefer directional loss/gain
+    // templates so negative vs positive deltas always render accurate phrasing.
+    if (fact.motif == MotifType.materialSwing &&
+        fact.materialDelta != null &&
+        fact.materialDelta != 0) {
+      final dirKey =
+          fact.materialDelta! < 0 ? 'material_swing_loss' : 'material_swing_gain';
+
+      final exactDir = _templates['$clsKey:$dirKey'];
+      if (exactDir != null && exactDir.isNotEmpty) return exactDir;
+
+      final exact = _templates['$clsKey:$motifKey'];
+      if (exact != null && exact.isNotEmpty) return exact;
+
+      final defaultDir = _templates['default:$dirKey'];
+      if (defaultDir != null && defaultDir.isNotEmpty) return defaultDir;
+
+      final motifDefault = _templates['default:$motifKey'];
+      if (motifDefault != null && motifDefault.isNotEmpty) return motifDefault;
+    } else {
+      final exact = _templates['$clsKey:$motifKey'];
+      if (exact != null && exact.isNotEmpty) return exact;
+
+      final motifDefault = _templates['default:$motifKey'];
+      if (motifDefault != null && motifDefault.isNotEmpty) return motifDefault;
+    }
 
     final clsDefault = _templates['$clsKey:default'];
     if (clsDefault != null && clsDefault.isNotEmpty) return clsDefault;
-
-    final motifDefault = _templates['default:$motifKey'];
-    if (motifDefault != null && motifDefault.isNotEmpty) return motifDefault;
 
     final globalDefault = _templates['default:default'];
     if (globalDefault != null && globalDefault.isNotEmpty) return globalDefault;

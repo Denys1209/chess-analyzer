@@ -8,6 +8,23 @@ void main() {
         expect(MotifType.fromValue(type.value), type);
       }
       expect(MotifType.fromValue('  ALLOWS_FORK  '), MotifType.allowsFork);
+      expect(
+        MotifType.fromValue('finds_discovered_attack'),
+        MotifType.findsDiscoveredAttack,
+      );
+      expect(
+        MotifType.fromValue('allows_discovered_attack'),
+        MotifType.allowsDiscoveredAttack,
+      );
+      expect(
+        MotifType.fromValue('missed_discovered_attack'),
+        MotifType.missedDiscoveredAttack,
+      );
+      // Backward-compatible legacy value for previously persisted DB rows.
+      expect(
+        MotifType.fromValue('discovered_attack'),
+        MotifType.discoveredAttack,
+      );
       expect(MotifType.fromValue(null), MotifType.positionalFallback);
       expect(MotifType.fromValue('nonexistent'), MotifType.positionalFallback);
     });

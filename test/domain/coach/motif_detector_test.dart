@@ -337,7 +337,8 @@ void main() {
       expect(allowedPin.secondaryTargetSquare, 'e1');
     });
 
-    test('Fixture 8: detects discovered_attack', () {
+    test('Fixture 8a: detects finds_discovered_attack when player uncovers attack',
+        () {
       // Moving Knight from e4 to d6 uncovers White Rook on e1 against Black King on e8.
       const fenBefore = '4k3/8/8/8/4N3/8/8/4R1K1 w - - 0 1';
       const fenAfter = '4k3/8/3N4/8/8/8/8/4R1K1 b - - 1 1';
@@ -353,7 +354,58 @@ void main() {
         bestMoveSan: 'Nd6+',
       );
 
-      expect(fact.motif, MotifType.discoveredAttack);
+      expect(fact.motif, MotifType.findsDiscoveredAttack);
+      expect(fact.piece, 'R');
+      expect(fact.square, 'e1');
+      expect(fact.targetPiece, 'K');
+      expect(fact.targetSquare, 'e8');
+    });
+
+    test('Fixture 8b: detects allows_discovered_attack on opponent refutation',
+        () {
+      // White plays a3?? allowing Black ...Nd3+ uncovering Black Rook on e8 against White King on e1.
+      const fenBefore = '4r1k1/8/8/4n3/8/8/P7/4K3 w - - 0 1';
+      const fenAfter = '4r1k1/8/8/4n3/8/P7/8/4K3 b - - 0 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'a2a3',
+        sanMove: 'a3',
+        isWhiteMove: true,
+        classification: MoveClassification.blunder,
+        bestMoveUci: 'e1f1',
+        bestMoveSan: 'Kf1',
+        bestPvUci: const ['e1f1'],
+        refutationPvUci: const ['e5d3'],
+      );
+
+      expect(fact.motif, MotifType.allowsDiscoveredAttack);
+      expect(fact.piece, 'R');
+      expect(fact.square, 'e8');
+      expect(fact.targetPiece, 'K');
+      expect(fact.targetSquare, 'e1');
+    });
+
+    test('Fixture 8c: detects missed_discovered_attack in best-move PV', () {
+      // White plays a3 (miss) instead of Nd6+ uncovering White Rook on e1 against Black King on e8.
+      const fenBefore = '4k3/8/8/8/4N3/8/P7/4R1K1 w - - 0 1';
+      const fenAfter = '4k3/8/8/8/4N3/P7/8/4R1K1 b - - 0 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'a2a3',
+        sanMove: 'a3',
+        isWhiteMove: true,
+        classification: MoveClassification.miss,
+        bestMoveUci: 'e4d6',
+        bestMoveSan: 'Nd6+',
+        bestPvUci: const ['e4d6'],
+        refutationPvUci: const ['e8d7'],
+      );
+
+      expect(fact.motif, MotifType.missedDiscoveredAttack);
       expect(fact.piece, 'R');
       expect(fact.square, 'e1');
       expect(fact.targetPiece, 'K');
@@ -400,6 +452,167 @@ void main() {
 
       expect(fact.motif, MotifType.materialSwing);
       expect(fact.materialDelta, 1);
+    });
+
+    test('delivering checkmate is never mislabeled as allows_mate or missed_mate',
+        () {
+      // White plays Qe8# delivering back-rank checkmate.
+      const fenBefore = '6k1/5ppp/8/8/8/8/5PPP/4Q1K1 w - - 0 1';
+      const fenAfter = '4Q1k1/5ppp/8/8/8/8/5PPP/6K1 b - - 1 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'e1e8',
+        sanMove: 'Qe8#',
+        isWhiteMove: true,
+        classification: MoveClassification.best,
+        bestMoveUci: 'e1e8',
+        bestMoveSan: 'Qe8#',
+        mateEvalBefore: 1,
+        // Even if an engine reports mateEvalAfter <= 0 on a mated board,
+        // delivering checkmate must never trigger allows_mate or missed_mate.
+        mateEvalAfter: -1,
+      );
+
+      expect(fact.motif, isNot(MotifType.allowsMate));
+      expect(fact.motif, isNot(MotifType.missedMate));
+    });
+
+    test('detects en passant hangs_piece on the actual captured pawn square', () {
+      // White plays d2-d4?? allowing Black ...cxd3 e.p. winning the pawn cleanly.
+      const fenBefore = '4k3/8/8/8/2p5/8/3P4/4K3 w - - 0 1';
+      const fenAfter = '4k3/8/8/8/2pP4/8/8/4K3 b - d3 0 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'd2d4',
+        sanMove: 'd4',
+        isWhiteMove: true,
+        classification: MoveClassification.mistake,
+        bestMoveUci: 'e1d2',
+        bestMoveSan: 'Kd2',
+        refutationPvUci: const ['c4d3'],
+      );
+
+      expect(fact.motif, MotifType.hangsPiece);
+      expect(fact.piece, 'P');
+      expect(fact.square, 'd4');
+      expect(fact.materialDelta, -1);
+    });
+
+    test('does not report hangs_piece when en passant capture is recapturable', () {
+      // White plays d2-d4 with a pawn on c2 that recaptures on d3 after ...cxd3 e.p.
+      const fenBefore = '4k3/8/8/8/2p5/8/2PP4/4K3 w - - 0 1';
+      const fenAfter = '4k3/8/8/8/2pP4/8/2P5/4K3 b - d3 0 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'd2d4',
+        sanMove: 'd4',
+        isWhiteMove: true,
+        classification: MoveClassification.inaccuracy,
+        bestMoveUci: 'e1d2',
+        bestMoveSan: 'Kd2',
+        refutationPvUci: const ['c4d3', 'c2d3'],
+      );
+
+      expect(fact.motif, isNot(MotifType.hangsPiece));
+    });
+
+    test('does not report hangs_piece for an equal queen trade', () {
+      // White trades queens Qxd8 Rxd8 (marked inaccuracy for positional reasons).
+      const fenBefore = '3qr1k1/5ppp/8/8/8/8/5PPP/3Q2K1 w - - 0 1';
+      const fenAfter = '3Qr1k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'd1d8',
+        sanMove: 'Qxd8',
+        isWhiteMove: true,
+        classification: MoveClassification.inaccuracy,
+        bestMoveUci: 'd1a4',
+        bestMoveSan: 'Qa4',
+        refutationPvUci: const ['e8d8'],
+      );
+
+      expect(fact.motif, isNot(MotifType.hangsPiece));
+    });
+
+    test('trapped_piece guards against in-check turn flip without false positives',
+        () {
+      // White plays Rh8+ (giving check to Black's king on e8) while White's
+      // bishop on a4 is attacked by a Black rook on a8, yet has safe escapes
+      // (b5, c6, b3, c2). Flipping turns while Black is in check must NOT
+      // throw or falsely label Ba4 as trapped.
+      const fenBefore = 'r3k3/8/8/8/B7/8/8/4K2R w - - 0 1';
+      const fenAfter = 'r3k2R/8/8/8/B7/8/8/4K3 b - - 1 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'h1h8',
+        sanMove: 'Rh8+',
+        isWhiteMove: true,
+        classification: MoveClassification.inaccuracy,
+        bestMoveUci: 'a4b5',
+        bestMoveSan: 'Bb5+',
+        refutationPvUci: const ['e8e7'],
+      );
+
+      expect(fact.motif, isNot(MotifType.trappedPiece));
+    });
+
+    test('trapped_piece detects X-ray attacker through the vacated square', () {
+      // Black's queen on a5 is safe before White plays Re8-a8 (defended by Bb7).
+      // After Ra8, b6/b5/b4 are blocked by Black's own pawns, Qxa8 loses Q for R,
+      // and retreating down the a-file (a4, a3, a2, a1) is STILL attacked by Ra8
+      // via X-ray through the vacated a5 square.
+      const xrayBefore = '4R3/1B4k1/1p6/qp6/1p6/8/8/6K1 w - - 0 1';
+      const xrayAfter = 'R7/1B4k1/1p6/qp6/1p6/8/8/6K1 b - - 1 1';
+
+      final fact = detector.detect(
+        fenBefore: xrayBefore,
+        fenAfter: xrayAfter,
+        uciMove: 'e8a8',
+        sanMove: 'Ra8',
+        isWhiteMove: true,
+        classification: MoveClassification.best,
+        bestMoveUci: 'e8a8',
+        bestMoveSan: 'Ra8',
+      );
+
+      expect(fact.motif, MotifType.trappedPiece);
+      expect(fact.piece, 'Q');
+      expect(fact.square, 'a5');
+    });
+
+    test('pin-aware SEE detects hanging piece whose only defender is pinned', () {
+      // White's knight on d3 is "defended" only by White's bishop on e2, which is
+      // absolutely pinned to White's king on e1 by Black's rook on e8!
+      // White plays a3?? allowing Black ...Rxd3 winning the knight cleanly.
+      const pinBefore = '3rr1k1/8/8/8/8/3N4/P3B3/4K3 w - - 0 1';
+      const pinAfter = '3rr1k1/8/8/8/8/P2N4/4B3/4K3 b - - 0 1';
+
+      final fact = detector.detect(
+        fenBefore: pinBefore,
+        fenAfter: pinAfter,
+        uciMove: 'a2a3',
+        sanMove: 'a3',
+        isWhiteMove: true,
+        classification: MoveClassification.blunder,
+        bestMoveUci: 'e1f1',
+        bestMoveSan: 'Kf1',
+        refutationPvUci: const ['d8d3'],
+      );
+
+      expect(fact.motif, MotifType.hangsPiece);
+      expect(fact.piece, 'N');
+      expect(fact.square, 'd3');
+      expect(fact.materialDelta, -3);
     });
   });
 }

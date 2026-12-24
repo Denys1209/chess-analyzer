@@ -186,7 +186,7 @@ class MotifDetector {
     );
     if (pinFact != null) return pinFact;
 
-    // 5. Priority 5: discovered_attack
+    // 5. Priority 5: finds_discovered_attack / allows_discovered_attack / missed_discovered_attack
     final discoveredFact = _detectDiscoveredAttacks(
       boardBefore: boardBefore,
       boardAfter: boardAfter,
@@ -195,6 +195,8 @@ class MotifDetector {
       bestSteps: bestSteps,
       isWhiteMove: isWhiteMove,
       isBadMove: isBadMove,
+      uciMove: uciMove,
+      bestMoveUci: bestMoveUci,
       sanMove: sanMove,
       bestMoveSan: bestMoveSan,
     );
@@ -285,6 +287,11 @@ class MotifDetector {
     required String sanMove,
     required String? bestMoveSan,
   }) {
+    // If the played move itself delivered checkmate, it never allows or misses mate.
+    if (boardAfter.isCheckmate) {
+      return null;
+    }
+
     final moverMateBefore =
         mateEvalBefore == null ? null : (isWhiteMove ? mateEvalBefore : -mateEvalBefore);
     final moverMateAfter =
@@ -358,28 +365,58 @@ class MotifDetector {
       final firstReply = refutationSteps.first;
       final captured = firstReply.move.capturedPiece;
       if (captured != null && captured.isWhite == isWhiteMove) {
-        final targetSq = firstReply.move.toSq;
-        final materialAfterPlayed = _moverMaterial(boardAfter, isWhiteMove);
+        final replyToSq = firstReply.move.toSq;
+        final isEnPassant = firstReply.move.movedPiece.role == 'p' &&
+            captured.role == 'p' &&
+            boardAfter.pieceAt(replyToSq) == null;
+        final capturedSq = isEnPassant
+            ? (firstReply.move.movedPiece.isWhite
+                ? replyToSq - 8
+                : replyToSq + 8)
+            : replyToSq;
+
+        final materialBefore = _moverMaterial(boardBefore, isWhiteMove);
         final materialEndRef =
             _moverMaterial(refutationSteps.last.boardAfter, isWhiteMove);
-        final netLoss = materialAfterPlayed - materialEndRef;
+        final netLoss = materialBefore - materialEndRef;
 
-        final isUndefended =
-            boardAfter.attackersOf(targetSq, byWhite: isWhiteMove).isEmpty;
-        final seeLoss = boardAfter.staticExchangeLoss(
-          targetSq,
-          defenderIsWhite: isWhiteMove,
-        );
+        if (netLoss >= 1) {
+          if (isEnPassant) {
+            final replySeeLoss = firstReply.boardAfter.staticExchangeLoss(
+              replyToSq,
+              defenderIsWhite: !isWhiteMove,
+            );
+            final epNetLoss =
+                refutationSteps.length >= 2 ? netLoss : netLoss - replySeeLoss;
+            if (epNetLoss >= 1) {
+              return MotifFact(
+                motif: MotifType.hangsPiece,
+                piece: captured.upperRole,
+                square: MotifBoard.squareName(capturedSq),
+                materialDelta: -epNetLoss,
+                playedSan: sanMove,
+                bestSan: bestMoveSan,
+              );
+            }
+          } else {
+            final isUndefended =
+                boardAfter.attackersOf(capturedSq, byWhite: isWhiteMove).isEmpty;
+            final seeLoss = boardAfter.staticExchangeLoss(
+              capturedSq,
+              defenderIsWhite: isWhiteMove,
+            );
 
-        if (netLoss >= 1 && (isUndefended || seeLoss >= 1)) {
-          return MotifFact(
-            motif: MotifType.hangsPiece,
-            piece: captured.upperRole,
-            square: MotifBoard.squareName(targetSq),
-            materialDelta: -netLoss,
-            playedSan: sanMove,
-            bestSan: bestMoveSan,
-          );
+            if (isUndefended || seeLoss >= 1) {
+              return MotifFact(
+                motif: MotifType.hangsPiece,
+                piece: captured.upperRole,
+                square: MotifBoard.squareName(capturedSq),
+                materialDelta: -netLoss,
+                playedSan: sanMove,
+                bestSan: bestMoveSan,
+              );
+            }
+          }
         }
       }
     } else if (playedMove != null) {
@@ -659,7 +696,7 @@ class MotifDetector {
   }
 
   // ---------------------------------------------------------------------------
-  // 5. discovered_attack
+  // 5. finds_discovered_attack / allows_discovered_attack / missed_discovered_attack
   // ---------------------------------------------------------------------------
   MotifFact? _detectDiscoveredAttacks({
     required MotifBoard boardBefore,
@@ -669,6 +706,8 @@ class MotifDetector {
     required List<_TimelineStep> bestSteps,
     required bool isWhiteMove,
     required bool isBadMove,
+    required String uciMove,
+    required String? bestMoveUci,
     required String sanMove,
     required String? bestMoveSan,
   }) {
@@ -681,7 +720,7 @@ class MotifDetector {
       );
       if (match != null) {
         return MotifFact(
-          motif: MotifType.discoveredAttack,
+          motif: MotifType.findsDiscoveredAttack,
           piece: match.slider.upperRole,
           square: MotifBoard.squareName(match.sliderSq),
           targetPiece: match.target.upperRole,
@@ -702,7 +741,7 @@ class MotifDetector {
       );
       if (oppMatch != null) {
         return MotifFact(
-          motif: MotifType.discoveredAttack,
+          motif: MotifType.allowsDiscoveredAttack,
           piece: oppMatch.slider.upperRole,
           square: MotifBoard.squareName(oppMatch.sliderSq),
           targetPiece: oppMatch.target.upperRole,
@@ -713,7 +752,9 @@ class MotifDetector {
       }
     }
 
-    if (isBadMove && bestSteps.isNotEmpty) {
+    if (isBadMove &&
+        bestSteps.isNotEmpty &&
+        (bestMoveUci == null || bestMoveUci != uciMove)) {
       final first = bestSteps.first;
       final bestMatch = _findDiscoveredAttack(
         boardBefore: first.boardBefore,
@@ -723,7 +764,7 @@ class MotifDetector {
       );
       if (bestMatch != null) {
         return MotifFact(
-          motif: MotifType.discoveredAttack,
+          motif: MotifType.missedDiscoveredAttack,
           piece: bestMatch.slider.upperRole,
           square: MotifBoard.squareName(bestMatch.sliderSq),
           targetPiece: bestMatch.target.upperRole,
@@ -921,7 +962,12 @@ class MotifDetector {
 
   bool _isPieceTrappedAt(MotifBoard board, int sq, MotifPiece piece) {
     final victimIsWhite = piece.isWhite;
-    final pieceVal = PieceValues.ofSymbol(piece.role);
+
+    // A piece cannot be judged trapped while its own king is in check because
+    // check-evasion restrictions artificially empty its legal destination list.
+    if (board.isInCheck(isWhite: victimIsWhite)) {
+      return false;
+    }
 
     final attackers = board.attackersOf(sq, byWhite: !victimIsWhite);
     if (attackers.isEmpty) return false;
@@ -934,31 +980,24 @@ class MotifDetector {
       final destTarget = board.pieceAt(dest);
       final capVal =
           destTarget != null ? PieceValues.ofSymbol(destTarget.role) : 0;
+
+      // Evaluate the escape square on the post-escape board so X-ray enemy
+      // attackers and X-ray friendly defenders through `sq` are both accurate.
+      final afterEscape = board.movePieceForQuery(sq, dest);
+      if (afterEscape == null) continue;
+
       final enemyAttackersAtDest =
-          board.attackersOf(dest, byWhite: !victimIsWhite);
+          afterEscape.attackersOf(dest, byWhite: !victimIsWhite);
       if (enemyAttackersAtDest.isEmpty) {
         return false; // Found a completely safe escape square.
       }
-      // If capturing an equal or higher value piece, escape is non-negative.
-      if (capVal >= pieceVal) {
-        return false;
-      }
-      // If defended by another friendly piece AND no cheaper enemy attacker
-      // attacks dest, exchange is non-negative.
-      final friendlyDefenders = board
-          .attackersOf(dest, byWhite: victimIsWhite)
-          .where((a) => a != sq)
-          .toList();
-      if (friendlyDefenders.isNotEmpty) {
-        final minEnemyVal = enemyAttackersAtDest.fold<int>(999, (minV, aSq) {
-          final ep = board.pieceAt(aSq);
-          if (ep == null) return minV;
-          final v = ep.role == 'k' ? 100 : PieceValues.ofSymbol(ep.role);
-          return v < minV ? v : minV;
-        });
-        if (minEnemyVal >= pieceVal - capVal) {
-          return false;
-        }
+
+      final seeLossAtDest = afterEscape.staticExchangeLoss(
+        dest,
+        defenderIsWhite: victimIsWhite,
+      );
+      if (seeLossAtDest - capVal <= 0) {
+        return false; // Escape square is non-losing (capture or defended).
       }
     }
 

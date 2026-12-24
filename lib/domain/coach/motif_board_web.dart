@@ -85,7 +85,7 @@ class _WebMotifBoard implements MotifBoard {
   bool isInCheck({required bool isWhite}) {
     final kSq = kingSquare(isWhite: isWhite);
     if (kSq == null) return false;
-    return attackersOf(kSq, byWhite: !isWhite).isNotEmpty;
+    return _rawAttackersOf(kSq, byWhite: !isWhite).isNotEmpty;
   }
 
   @override
@@ -204,11 +204,51 @@ class _WebMotifBoard implements MotifBoard {
     );
   }
 
+  bool _isLegalCapture(
+    int fromSq,
+    int targetSq,
+    bool moverIsWhite, {
+    Set<int>? removedSquares,
+  }) {
+    final kSq = kingSquare(isWhite: moverIsWhite);
+    if (kSq == null) return true;
+    final moving = squares[fromSq];
+    if (moving == null) return false;
+
+    final nextRemoved = <int>{
+      if (removedSquares != null) ...removedSquares,
+      fromSq,
+    };
+    final checkTargetSq = moving.role == 'k' ? targetSq : kSq;
+    final enemyAttackers = _rawAttackersOf(
+      checkTargetSq,
+      byWhite: !moverIsWhite,
+      removedSquares: nextRemoved,
+      occupiedOverride: targetSq,
+    );
+    return enemyAttackers.where((sq) => sq != targetSq).isEmpty;
+  }
+
   @override
-  List<int> attackersOf(
+  List<int> attackersOf(int targetSq, {required bool byWhite}) {
+    if (targetSq < 0 || targetSq > 63) return const <int>[];
+    final raw = _rawAttackersOf(targetSq, byWhite: byWhite);
+    final targetPiece = squares[targetSq];
+    if (targetPiece != null &&
+        targetPiece.role == 'k' &&
+        targetPiece.isWhite != byWhite) {
+      return raw;
+    }
+    return raw
+        .where((sq) => _isLegalCapture(sq, targetSq, byWhite))
+        .toList(growable: false);
+  }
+
+  List<int> _rawAttackersOf(
     int targetSq, {
     required bool byWhite,
     Set<int>? removedSquares,
+    int? occupiedOverride,
   }) {
     if (targetSq < 0 || targetSq > 63) return const <int>[];
     final result = <int>[];
@@ -216,6 +256,9 @@ class _WebMotifBoard implements MotifBoard {
     final f = targetSq % 8;
 
     MotifPiece? at(int sq) {
+      if (occupiedOverride != null && sq == occupiedOverride) {
+        return const MotifPiece(role: 'p', isWhite: true);
+      }
       if (removedSquares != null && removedSquares.contains(sq)) return null;
       return squares[sq];
     }
@@ -419,7 +462,7 @@ class _WebMotifBoard implements MotifBoard {
     var currentVal = target.role == 'k' ? 100 : PieceValues.ofSymbol(target.role);
 
     while (true) {
-      final attackers = attackersOf(
+      final attackers = _rawAttackersOf(
         targetSq,
         byWhite: sideToCapture,
         removedSquares: removed,
@@ -429,6 +472,14 @@ class _WebMotifBoard implements MotifBoard {
       int? leastSq;
       var leastVal = 999;
       for (final sq in attackers) {
+        if (!_isLegalCapture(
+          sq,
+          targetSq,
+          sideToCapture,
+          removedSquares: removed,
+        )) {
+          continue;
+        }
         final p = squares[sq];
         if (p == null) continue;
         final val = p.role == 'k' ? 100 : PieceValues.ofSymbol(p.role);
@@ -492,32 +543,32 @@ class _WebMotifBoard implements MotifBoard {
           if (castling.contains('K') &&
               squares[5] == null &&
               squares[6] == null &&
-              attackersOf(5, byWhite: false).isEmpty &&
-              attackersOf(6, byWhite: false).isEmpty) {
+              _rawAttackersOf(5, byWhite: false).isEmpty &&
+              _rawAttackersOf(6, byWhite: false).isEmpty) {
             pseudo.add(6);
           }
           if (castling.contains('Q') &&
               squares[3] == null &&
               squares[2] == null &&
               squares[1] == null &&
-              attackersOf(3, byWhite: false).isEmpty &&
-              attackersOf(2, byWhite: false).isEmpty) {
+              _rawAttackersOf(3, byWhite: false).isEmpty &&
+              _rawAttackersOf(2, byWhite: false).isEmpty) {
             pseudo.add(2);
           }
         } else if (!p.isWhite && fromSq == 60) {
           if (castling.contains('k') &&
               squares[61] == null &&
               squares[62] == null &&
-              attackersOf(61, byWhite: true).isEmpty &&
-              attackersOf(62, byWhite: true).isEmpty) {
+              _rawAttackersOf(61, byWhite: true).isEmpty &&
+              _rawAttackersOf(62, byWhite: true).isEmpty) {
             pseudo.add(62);
           }
           if (castling.contains('q') &&
               squares[59] == null &&
               squares[58] == null &&
               squares[57] == null &&
-              attackersOf(59, byWhite: true).isEmpty &&
-              attackersOf(58, byWhite: true).isEmpty) {
+              _rawAttackersOf(59, byWhite: true).isEmpty &&
+              _rawAttackersOf(58, byWhite: true).isEmpty) {
             pseudo.add(58);
           }
         }
@@ -537,6 +588,22 @@ class _WebMotifBoard implements MotifBoard {
       }
     }
     return legal;
+  }
+
+  @override
+  MotifBoard? movePieceForQuery(int fromSq, int toSq) {
+    if (fromSq < 0 || fromSq > 63 || toSq < 0 || toSq > 63) return null;
+    final moving = squares[fromSq];
+    if (moving == null) return null;
+    final next = List<MotifPiece?>.from(squares);
+    next[fromSq] = null;
+    next[toSq] = moving;
+    return _WebMotifBoard(
+      squares: next,
+      isWhiteTurn: !moving.isWhite,
+      castling: '-',
+      epSquare: null,
+    );
   }
 
   @override

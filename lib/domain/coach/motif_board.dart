@@ -99,6 +99,11 @@ abstract class MotifBoard {
   /// Returns all legal destination squares for the piece on [fromSq].
   List<int> legalDestinationsFrom(int fromSq);
 
+  /// Returns a board snapshot with the piece at [fromSq] moved to [toSq] for
+  /// read-only attack/SEE simulation (e.g. X-ray checks when evaluating escape
+  /// squares). Returns `null` if [fromSq] is empty.
+  MotifBoard? movePieceForQuery(int fromSq, int toSq);
+
   /// Returns total material balance from White's perspective in pawn units.
   int materialBalanceWhite();
 

@@ -17,28 +17,40 @@ MotifBoard? motifBoardFromFenImpl(String fen) {
 }
 
 class _NativeMotifBoard implements MotifBoard {
-  _NativeMotifBoard(this._pos);
+  _NativeMotifBoard(Position pos)
+      : _pos = pos,
+        _board = pos.board,
+        _turn = pos.turn;
 
-  final Position _pos;
+  _NativeMotifBoard._query({
+    required Board board,
+    required Side turn,
+  })  : _pos = null,
+        _board = board,
+        _turn = turn;
+
+  final Position? _pos;
+  final Board _board;
+  final Side _turn;
 
   @override
-  bool get isWhiteTurn => _pos.turn == Side.white;
+  bool get isWhiteTurn => _turn == Side.white;
 
   @override
-  bool get isCheckmate => _pos.isCheckmate;
+  bool get isCheckmate => _pos?.isCheckmate ?? false;
 
   @override
   bool isInCheck({required bool isWhite}) {
-    final kingSq = _pos.board.kingOf(isWhite ? Side.white : Side.black);
+    final kingSq = _board.kingOf(isWhite ? Side.white : Side.black);
     if (kingSq == null) return false;
     final enemy = isWhite ? Side.black : Side.white;
-    return _pos.board.attacksTo(kingSq, enemy).isNotEmpty;
+    return _board.attacksTo(kingSq, enemy).isNotEmpty;
   }
 
   @override
   MotifPiece? pieceAt(int sq) {
     if (sq < 0 || sq > 63) return null;
-    final p = _pos.board.pieceAt(sq);
+    final p = _board.pieceAt(sq);
     if (p == null) return null;
     return MotifPiece(
       role: p.role.char.toLowerCase(),
@@ -49,7 +61,7 @@ class _NativeMotifBoard implements MotifBoard {
   @override
   List<(int, MotifPiece)> get pieces {
     final result = <(int, MotifPiece)>[];
-    for (final entry in _pos.board.pieces) {
+    for (final entry in _board.pieces) {
       result.add((
         entry.$1,
         MotifPiece(
@@ -63,21 +75,23 @@ class _NativeMotifBoard implements MotifBoard {
 
   @override
   int? kingSquare({required bool isWhite}) {
-    return _pos.board.kingOf(isWhite ? Side.white : Side.black);
+    return _board.kingOf(isWhite ? Side.white : Side.black);
   }
 
   @override
   AppliedMotifMove? applyUci(String uci) {
+    final pos = _pos;
+    if (pos == null) return null;
     final trimmed = uci.trim().toLowerCase();
     if (trimmed.length < 4) return null;
 
-    NormalMove? legalMove = _resolveLegalMove(trimmed);
+    NormalMove? legalMove = _resolveLegalMove(pos, trimmed);
     if (legalMove == null) return null;
 
-    final moving = _pos.board.pieceAt(legalMove.from);
+    final moving = pos.board.pieceAt(legalMove.from);
     if (moving == null) return null;
 
-    final targetPiece = _pos.board.pieceAt(legalMove.to);
+    final targetPiece = pos.board.pieceAt(legalMove.to);
     final isCastling = moving.role == Role.king &&
         ((targetPiece != null &&
                 targetPiece.role == Role.rook &&
@@ -91,7 +105,7 @@ class _NativeMotifBoard implements MotifBoard {
           role: targetPiece.role.char.toLowerCase(),
           isWhite: targetPiece.color == Side.white,
         );
-      } else if (moving.role == Role.pawn && legalMove.to == _pos.epSquare) {
+      } else if (moving.role == Role.pawn && legalMove.to == pos.epSquare) {
         captured = MotifPiece(
           role: 'p',
           isWhite: moving.color != Side.white,
@@ -99,7 +113,7 @@ class _NativeMotifBoard implements MotifBoard {
       }
     }
 
-    final nextPos = _pos.playUnchecked(legalMove);
+    final nextPos = pos.playUnchecked(legalMove);
 
     // Normalize king destination square for Chess960-style castling moves.
     var destSq = legalMove.to;
@@ -111,7 +125,7 @@ class _NativeMotifBoard implements MotifBoard {
     }
 
     return AppliedMotifMove(
-      uci: normalizeMoveToStandardUci(_pos, legalMove),
+      uci: normalizeMoveToStandardUci(pos, legalMove),
       fromSq: legalMove.from,
       toSq: destSq,
       movedPiece: MotifPiece(
@@ -125,16 +139,16 @@ class _NativeMotifBoard implements MotifBoard {
     );
   }
 
-  NormalMove? _resolveLegalMove(String uci) {
+  NormalMove? _resolveLegalMove(Position pos, String uci) {
     final parsed = Move.fromUci(uci);
-    if (parsed is NormalMove && _pos.isLegal(parsed)) {
+    if (parsed is NormalMove && pos.isLegal(parsed)) {
       return parsed;
     }
-    for (final entry in _pos.legalMoves.entries) {
+    for (final entry in pos.legalMoves.entries) {
       final from = entry.key;
       for (final to in entry.value.squares) {
         final candidate = NormalMove(from: from, to: to);
-        if (normalizeMoveToStandardUci(_pos, candidate) == uci) {
+        if (normalizeMoveToStandardUci(pos, candidate) == uci) {
           return candidate;
         }
       }
@@ -142,39 +156,70 @@ class _NativeMotifBoard implements MotifBoard {
     return null;
   }
 
+  /// Returns `true` if the piece on [fromSq] of [moverSide] can legally move
+  /// to [targetSq] under [occupied] without exposing [moverSide]'s king to
+  /// check (pin-aware and king-safety-aware).
+  bool _isLegalCaptureOnBoard(
+    int fromSq,
+    int targetSq,
+    Side moverSide,
+    SquareSet occupied,
+  ) {
+    final kingSq = _board.kingOf(moverSide);
+    if (kingSq == null) return true;
+    final movingPiece = _board.pieceAt(fromSq);
+    if (movingPiece == null) return false;
+
+    final nextOcc = occupied.withoutSquare(fromSq).withSquare(targetSq);
+    final checkTargetSq = movingPiece.role == Role.king ? targetSq : kingSq;
+    final enemyAttackers = _board
+        .attacksTo(checkTargetSq, moverSide.opposite, occupied: nextOcc)
+        .intersect(nextOcc.withoutSquare(targetSq));
+    return enemyAttackers.isEmpty;
+  }
+
   @override
   List<int> attackersOf(int targetSq, {required bool byWhite}) {
     if (targetSq < 0 || targetSq > 63) return const <int>[];
     final side = byWhite ? Side.white : Side.black;
-    final set = _pos.board.attacksTo(targetSq, side);
-    return set.squares.toList(growable: false);
+    final set = _board.attacksTo(targetSq, side);
+    final targetPiece = _board.pieceAt(targetSq);
+    // A pinned piece still gives check to the opponent's king.
+    if (targetPiece != null &&
+        targetPiece.role == Role.king &&
+        targetPiece.color != side) {
+      return set.squares.toList(growable: false);
+    }
+    return set.squares
+        .where((sq) => _isLegalCaptureOnBoard(sq, targetSq, side, _board.occupied))
+        .toList(growable: false);
   }
 
   @override
   List<int> attackedSquaresBy(int fromSq) {
     if (fromSq < 0 || fromSq > 63) return const <int>[];
-    final p = _pos.board.pieceAt(fromSq);
+    final p = _board.pieceAt(fromSq);
     if (p == null) return const <int>[];
-    final set = attacks(p, fromSq, _pos.board.occupied);
+    final set = attacks(p, fromSq, _board.occupied);
     return set.squares.toList(growable: false);
   }
 
   @override
   int staticExchangeLoss(int targetSq, {required bool defenderIsWhite}) {
-    final targetPiece = _pos.board.pieceAt(targetSq);
+    final targetPiece = _board.pieceAt(targetSq);
     final defender = defenderIsWhite ? Side.white : Side.black;
     if (targetPiece == null || targetPiece.color != defender) return 0;
 
     final attacker = defender.opposite;
     final gains = <int>[];
-    var occupied = _pos.board.occupied;
+    var occupied = _board.occupied;
     var sideToCapture = attacker;
     var currentVal = targetPiece.role == Role.king
         ? 100
         : PieceValues.ofSymbol(targetPiece.role.char);
 
     while (true) {
-      final attackers = _pos.board
+      final attackers = _board
           .attacksTo(targetSq, sideToCapture, occupied: occupied)
           .intersect(occupied);
       if (attackers.isEmpty) break;
@@ -182,7 +227,10 @@ class _NativeMotifBoard implements MotifBoard {
       Square? leastSq;
       var leastVal = 999;
       for (final sq in attackers.squares) {
-        final p = _pos.board.pieceAt(sq);
+        if (!_isLegalCaptureOnBoard(sq, targetSq, sideToCapture, occupied)) {
+          continue;
+        }
+        final p = _board.pieceAt(sq);
         if (p == null) continue;
         final val = p.role == Role.king ? 100 : PieceValues.ofSymbol(p.role.char);
         if (val < leastVal) {
@@ -207,37 +255,101 @@ class _NativeMotifBoard implements MotifBoard {
 
   @override
   List<int> legalDestinationsFrom(int fromSq) {
-    final piece = _pos.board.pieceAt(fromSq);
+    final piece = _board.pieceAt(fromSq);
     if (piece == null) return const <int>[];
-    if ((piece.color == Side.white) == isWhiteTurn) {
-      final dests = _pos.legalMoves[fromSq];
+    final pos = _pos;
+    if (pos != null && (piece.color == Side.white) == isWhiteTurn) {
+      final dests = pos.legalMoves[fromSq];
       if (dests == null) return const <int>[];
       return dests.squares.toList(growable: false);
     }
-    // If querying the non-moving side, generate moves from a flipped-turn setup
-    // so trapped-piece checks work regardless of whose turn it currently is.
-    final flippedSetup = Setup(
-      board: _pos.board,
-      turn: piece.color,
-      unmovedRooks: SquareSet.empty,
-      epSquare: null,
-      halfmoves: _pos.halfmoves,
-      fullmoves: _pos.fullmoves,
-    );
-    try {
+
+    // If querying the non-moving side when the current side-to-move is NOT in
+    // check, use a flipped-turn Chess position; otherwise compute own-king-safe
+    // destinations directly so we never trigger an illegal oppositeCheck setup.
+    final canFlipTurn = pos != null &&
+        !isInCheck(isWhite: isWhiteTurn) &&
+        _board.kingOf(Side.white) != null &&
+        _board.kingOf(Side.black) != null;
+    if (canFlipTurn) {
+      final flippedSetup = Setup(
+        board: _board,
+        turn: piece.color,
+        unmovedRooks: SquareSet.empty,
+        epSquare: null,
+        halfmoves: pos.halfmoves,
+        fullmoves: pos.fullmoves,
+      );
       final flippedPos = Chess.fromSetup(flippedSetup);
       final dests = flippedPos.legalMoves[fromSq];
       if (dests == null) return const <int>[];
       return dests.squares.toList(growable: false);
-    } catch (_) {
-      return const <int>[];
     }
+
+    return _ownKingSafeDestinations(fromSq, piece);
+  }
+
+  List<int> _ownKingSafeDestinations(int fromSq, Piece piece) {
+    final candidates = <int>[];
+    if (piece.role == Role.pawn) {
+      final r = squareRank(fromSq);
+      final f = squareFile(fromSq);
+      final dir = piece.color == Side.white ? 1 : -1;
+      final startRank = piece.color == Side.white ? 1 : 6;
+      final nr = r + dir;
+      if (nr >= 0 && nr <= 7) {
+        final oneStep = nr * 8 + f;
+        if (_board.pieceAt(oneStep) == null) {
+          candidates.add(oneStep);
+          if (r == startRank) {
+            final twoStep = (r + 2 * dir) * 8 + f;
+            if (_board.pieceAt(twoStep) == null) {
+              candidates.add(twoStep);
+            }
+          }
+        }
+        for (final df in const [-1, 1]) {
+          final nf = f + df;
+          if (nf >= 0 && nf <= 7) {
+            final diagSq = nr * 8 + nf;
+            final target = _board.pieceAt(diagSq);
+            if (target != null && target.color != piece.color) {
+              candidates.add(diagSq);
+            }
+          }
+        }
+      }
+    } else {
+      final friendly = _board.bySide(piece.color);
+      final pseudo = attacks(piece, fromSq, _board.occupied).diff(friendly);
+      candidates.addAll(pseudo.squares);
+    }
+
+    final legal = <int>[];
+    for (final to in candidates) {
+      if (_isLegalCaptureOnBoard(fromSq, to, piece.color, _board.occupied)) {
+        legal.add(to);
+      }
+    }
+    return legal;
+  }
+
+  @override
+  MotifBoard? movePieceForQuery(int fromSq, int toSq) {
+    if (fromSq < 0 || fromSq > 63 || toSq < 0 || toSq > 63) return null;
+    final piece = _board.pieceAt(fromSq);
+    if (piece == null) return null;
+    final nextBoard = _board.removePieceAt(fromSq).setPieceAt(toSq, piece);
+    return _NativeMotifBoard._query(
+      board: nextBoard,
+      turn: piece.color.opposite,
+    );
   }
 
   @override
   int materialBalanceWhite() {
     var balance = 0;
-    for (final entry in _pos.board.pieces) {
+    for (final entry in _board.pieces) {
       final val = PieceValues.ofSymbol(entry.$2.role.char);
       balance += entry.$2.color == Side.white ? val : -val;
     }
@@ -246,14 +358,14 @@ class _NativeMotifBoard implements MotifBoard {
 
   @override
   bool isPassedPawn(int sq, {required bool isWhite}) {
-    final p = _pos.board.pieceAt(sq);
+    final p = _board.pieceAt(sq);
     if (p == null || p.role != Role.pawn) return false;
     if ((p.color == Side.white) != isWhite) return false;
 
     final file = squareFile(sq);
     final rank = squareRank(sq);
     final enemySide = isWhite ? Side.black : Side.white;
-    final enemyPawns = _pos.board.byPiece(Piece(color: enemySide, role: Role.pawn));
+    final enemyPawns = _board.byPiece(Piece(color: enemySide, role: Role.pawn));
 
     for (final enemySq in enemyPawns.squares) {
       final ef = squareFile(enemySq);
