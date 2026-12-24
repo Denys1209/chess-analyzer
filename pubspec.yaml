@@ -72,6 +72,7 @@ flutter:
 
   assets:
     - lib/data/assets/eco_openings.json
+    - lib/data/assets/coach_templates.json
 
   # To add assets to your application, add an assets section, like this:
   # assets:

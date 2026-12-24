@@ -5,6 +5,7 @@ import 'package:chess_analyzer/domain/coach/eco_book.dart';
 import 'package:chess_analyzer/domain/engine/game_analyzer.dart';
 import 'package:chess_analyzer/domain/engine/stockfish_isolate.dart';
 import 'package:chess_analyzer/domain/models/engine_eval.dart';
+import 'package:chess_analyzer/domain/models/motif_fact.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -194,10 +195,27 @@ void main() {
       expect(storedMoves.first.ply, 1);
       expect(storedMoves.first.sanMove, 'e4');
       expect(storedMoves.first.classification, 'book');
+      expect(storedMoves.first.motifFactsJson, isNotNull);
+      final firstMotif =
+          MotifFact.fromJsonString(storedMoves.first.motifFactsJson!);
+      expect(firstMotif.motif, MotifType.book);
+      expect(firstMotif.ecoCode, isNotEmpty);
+
       expect(storedMoves.last.ply, 80);
       expect(storedMoves[20].cpEvalBefore, isNotNull);
       expect(storedMoves[20].bestPvUci, isNotEmpty);
       expect(storedMoves[20].refutationPvUci, isNotEmpty);
+      expect(storedMoves[20].motifFactsJson, isNotNull);
+      final midMotif =
+          MotifFact.fromJsonString(storedMoves[20].motifFactsJson!);
+      expect(midMotif.playedSan, storedMoves[20].sanMove);
+
+      // Every persisted move must have a valid serialized MotifFact JSON payload.
+      for (final m in storedMoves) {
+        expect(m.motifFactsJson, isNotNull);
+        final decoded = MotifFact.fromJsonString(m.motifFactsJson!);
+        expect(decoded.playedSan, m.sanMove);
+      }
     });
 
     test('supports immediate cancellation and resets status to pending',
