@@ -29,12 +29,6 @@ List<ParsedPly> parsePgnMainlineRules(String pgn) => parsePgnMainlineImpl(pgn);
 String? uciToSanRules(String fenBefore, String uciMove) =>
     uciToSanImpl(fenBefore, uciMove);
 
-bool isMaterialSacrificeRules({
-  required String fenBefore,
-  required String uciMove,
-}) =>
-    isMaterialSacrificeImpl(fenBefore: fenBefore, uciMove: uciMove);
-
 EngineEval evaluatePositionSyncRules(String fen) =>
     evaluatePositionSyncImpl(fen);
 

@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import '../../core/constants/classification_thresholds.dart';
 import '../../core/utils/win_probability.dart';
-import '../engine/chess_rules.dart';
 import '../models/move_classification.dart';
 import 'eco_book.dart';
 
@@ -107,15 +106,5 @@ abstract final class MoveClassifier {
     final bestWinPct = playerWinPct(bestCp, isWhite: isWhiteMove);
     final secondWinPct = playerWinPct(secondCp, isWhite: isWhiteMove);
     return math.max(0.0, bestWinPct - secondWinPct);
-  }
-
-  /// Determines whether playing [uciMove] from [fenBefore] leaves the moved
-  /// piece or another friendly non-king piece en prise / losing static
-  /// material via a Static Exchange Evaluation (SEE) check on the next ply.
-  static bool isMaterialSacrifice({
-    required String fenBefore,
-    required String uciMove,
-  }) {
-    return isMaterialSacrificeRules(fenBefore: fenBefore, uciMove: uciMove);
   }
 }

@@ -125,18 +125,9 @@ void main() {
 
     test('sound material sacrifice classifies as Great or Best (no Brilliant)',
         () {
-      // Classic Greek Gift sacrifice: White bishop on d3 captures h7 pawn (Bxh7+),
-      // Black king on g8 can capture the bishop (Kxh7), losing 3 - 1 = 2 net material.
+      // Classic Greek Gift sacrifice: White bishop on d3 captures h7 pawn (Bxh7+).
       const greekGiftFen =
           'r1bq1rk1/ppp2ppp/2n1pn2/3p4/3P4/2PBPN2/PP3PPP/RNBQ1RK1 w - - 0 8';
-
-      expect(
-        MoveClassifier.isMaterialSacrifice(
-          fenBefore: greekGiftFen,
-          uciMove: 'd3h7',
-        ),
-        isTrue,
-      );
 
       // Sound only-move sacrifice with MultiPV gap >= 15% classifies as Great (!).
       final onlyMoveSac = MoveClassifier.classify(
@@ -175,15 +166,6 @@ void main() {
         bestMoveUci: 'c1d2',
       );
       expect(unsound, MoveClassification.blunder);
-
-      // Safe developing move is not a sacrifice.
-      expect(
-        MoveClassifier.isMaterialSacrifice(
-          fenBefore: startFen,
-          uciMove: 'e2e4',
-        ),
-        isFalse,
-      );
     });
 
     test('priority 3: Great (!) when playing best move with MultiPV gap >= 15%',
@@ -300,21 +282,6 @@ void main() {
         multiPvWinPctGap: 18.0,
       );
       expect(greatDespiteNoise, MoveClassification.great);
-    });
-
-    test('pin-aware SEE does not count pinned attacker as a legal sacrifice',
-        () {
-      // Black knight on e5 is pinned to Black king on e8 by White rook on e1.
-      // White plays Bd3 -> d3 is attacked ONLY by the pinned knight on e5.
-      // Because e5 cannot legally capture on d3, Bd3 is NOT a sacrifice.
-      const pinnedAttackerFen = '4k3/8/8/4n3/8/8/2B5/4R1K1 w - - 0 1';
-      expect(
-        MoveClassifier.isMaterialSacrifice(
-          fenBefore: pinnedAttackerFen,
-          uciMove: 'c2d3',
-        ),
-        isFalse,
-      );
     });
 
     test('priority 5: Standard Win% drop thresholds', () {

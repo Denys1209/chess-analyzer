@@ -154,6 +154,7 @@ class GameAnalyzer {
       final allMoveAccuracies = <({bool isWhite, double accuracy})>[];
 
       EcoEntry? lastEcoMatch;
+      var stillInBook = true;
       EngineEval? cachedEvalBefore;
       double? prevWinPctDrop;
 
@@ -174,11 +175,14 @@ class GameAnalyzer {
         }
         onProgress?.call(progress);
 
-        final ecoEntry = ply.ply <= ClassificationThresholds.bookMaxPly
-            ? _ecoBook.lookup(ply.fenAfter)
-            : null;
+        final ecoEntry =
+            (stillInBook && ply.ply <= ClassificationThresholds.bookMaxPly)
+                ? _ecoBook.lookup(ply.fenAfter)
+                : null;
         if (ecoEntry != null) {
           lastEcoMatch = ecoEntry;
+        } else {
+          stillInBook = false;
         }
 
         if (ecoEntry != null &&

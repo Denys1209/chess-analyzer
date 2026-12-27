@@ -182,6 +182,8 @@ class StockfishIsolateEngine implements ChessEngine {
     this.hashMb = 32,
     this.multiPv = 2,
     this.isFallback = false,
+    this.initTimeout = const Duration(seconds: 10),
+    this.evalTimeout = const Duration(seconds: 15),
     String? engineLabel,
   })  : _transport = transport,
         _engineLabel = engineLabel;
@@ -194,6 +196,12 @@ class StockfishIsolateEngine implements ChessEngine {
   /// Whether this engine is backed by the lightweight 2-ply heuristic fallback
   /// rather than a full native Stockfish FFI binary.
   final bool isFallback;
+
+  /// Safety timeout for the UCI startup handshake (`uciok` / `readyok`).
+  final Duration initTimeout;
+
+  /// Safety timeout for a single evaluation or stop-barrier synchronization.
+  final Duration evalTimeout;
 
   final String? _engineLabel;
   String? _reportedIdName;
@@ -210,6 +218,7 @@ class StockfishIsolateEngine implements ChessEngine {
   bool _disposed = false;
   bool _needsStopBarrier = false;
   bool _waitingForStopBarrier = false;
+  int _pendingBarrierReadyOks = 0;
   int _evalGeneration = 0;
 
   Completer<void>? _uciOkCompleter;
@@ -230,26 +239,44 @@ class StockfishIsolateEngine implements ChessEngine {
 
   Future<void> _doInitialize() async {
     try {
+      await _lineSub?.cancel();
+      _lineSub = null;
+      if (_disposed) {
+        throw const EngineCancelledException('Disposed');
+      }
+
       _lineSub = _transport.lines.listen(
         _handleLine,
         onError: _handleTransportError,
       );
 
-      _uciOkCompleter = Completer<void>();
+      final uciOk = Completer<void>();
+      _uciOkCompleter = uciOk;
       _transport.send('uci');
-      await _uciOkCompleter!.future;
+      await uciOk.future.timeout(initTimeout);
+      if (_disposed) {
+        throw const EngineCancelledException('Disposed');
+      }
 
       _transport.send('setoption name Threads value $threads');
       _transport.send('setoption name Hash value $hashMb');
       _transport.send('setoption name MultiPV value $multiPv');
 
-      _readyOkCompleter = Completer<void>();
+      final readyOk = Completer<void>();
+      _readyOkCompleter = readyOk;
       _transport.send('isready');
-      await _readyOkCompleter!.future;
+      await readyOk.future.timeout(initTimeout);
+      if (_disposed) {
+        throw const EngineCancelledException('Disposed');
+      }
 
       _initialized = true;
     } catch (_) {
+      _uciOkCompleter = null;
+      _readyOkCompleter = null;
       _initFuture = null;
+      await _lineSub?.cancel();
+      _lineSub = null;
       rethrow;
     }
   }
@@ -265,6 +292,9 @@ class StockfishIsolateEngine implements ChessEngine {
     }
     if (!_initialized) {
       await initialize();
+      if (_disposed) {
+        throw const EngineCancelledException('Disposed');
+      }
     }
 
     if ((_evalCompleter != null && !_evalCompleter!.isCompleted) ||
@@ -280,13 +310,20 @@ class StockfishIsolateEngine implements ChessEngine {
     if (_needsStopBarrier) {
       _needsStopBarrier = false;
       _waitingForStopBarrier = true;
+      _pendingBarrierReadyOks++;
       final barrier = Completer<void>();
       _readyOkCompleter = barrier;
       _transport.send('isready');
       try {
-        await barrier.future;
+        await barrier.future.timeout(evalTimeout);
+      } on TimeoutException {
+        _needsStopBarrier = true;
+        rethrow;
       } finally {
-        _waitingForStopBarrier = false;
+        if (identical(_readyOkCompleter, barrier)) {
+          _readyOkCompleter = null;
+          _waitingForStopBarrier = false;
+        }
       }
       if (_disposed || generation != _evalGeneration) {
         throw const EngineCancelledException();
@@ -301,7 +338,17 @@ class StockfishIsolateEngine implements ChessEngine {
     _transport.send('position fen $fen');
     _transport.send('go depth $depth movetime $movetimeMs');
 
-    return completer.future;
+    try {
+      return await completer.future.timeout(evalTimeout);
+    } on TimeoutException {
+      if (identical(_evalCompleter, completer)) {
+        _evalCompleter = null;
+        _activeParser = null;
+        _needsStopBarrier = true;
+        _transport.send('stop');
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -318,9 +365,11 @@ class StockfishIsolateEngine implements ChessEngine {
     if (_waitingForStopBarrier &&
         _readyOkCompleter != null &&
         !_readyOkCompleter!.isCompleted) {
+      final barrier = _readyOkCompleter!;
+      _readyOkCompleter = null;
       _waitingForStopBarrier = false;
       _needsStopBarrier = true;
-      _readyOkCompleter!.completeError(const EngineCancelledException());
+      barrier.completeError(const EngineCancelledException());
     }
   }
 
@@ -332,10 +381,13 @@ class StockfishIsolateEngine implements ChessEngine {
     if (_uciOkCompleter != null && !_uciOkCompleter!.isCompleted) {
       _uciOkCompleter!.completeError(const EngineCancelledException('Disposed'));
     }
+    _uciOkCompleter = null;
     if (_readyOkCompleter != null && !_readyOkCompleter!.isCompleted) {
       _readyOkCompleter!
           .completeError(const EngineCancelledException('Disposed'));
     }
+    _readyOkCompleter = null;
+    _pendingBarrierReadyOks = 0;
     _transport.send('quit');
     await _lineSub?.cancel();
     _lineSub = null;
@@ -362,6 +414,14 @@ class StockfishIsolateEngine implements ChessEngine {
     }
 
     if (line == 'readyok') {
+      if (_initialized && _pendingBarrierReadyOks > 0) {
+        _pendingBarrierReadyOks--;
+        if (_pendingBarrierReadyOks > 0) {
+          // Stale `readyok` from a previously cancelled stop-barrier; keep
+          // waiting for the current barrier's `readyok`.
+          return;
+        }
+      }
       if (_readyOkCompleter != null && !_readyOkCompleter!.isCompleted) {
         _readyOkCompleter!.complete();
       }
@@ -383,12 +443,24 @@ class StockfishIsolateEngine implements ChessEngine {
   }
 
   void _handleTransportError(Object error, StackTrace stackTrace) {
-    if (_uciOkCompleter != null && !_uciOkCompleter!.isCompleted) {
-      _uciOkCompleter!.completeError(error, stackTrace);
+    _initialized = false;
+    _initFuture = null;
+    _needsStopBarrier = false;
+    _waitingForStopBarrier = false;
+    _pendingBarrierReadyOks = 0;
+
+    final uciOk = _uciOkCompleter;
+    _uciOkCompleter = null;
+    if (uciOk != null && !uciOk.isCompleted) {
+      uciOk.completeError(error, stackTrace);
     }
-    if (_readyOkCompleter != null && !_readyOkCompleter!.isCompleted) {
-      _readyOkCompleter!.completeError(error, stackTrace);
+
+    final readyOk = _readyOkCompleter;
+    _readyOkCompleter = null;
+    if (readyOk != null && !readyOk.isCompleted) {
+      readyOk.completeError(error, stackTrace);
     }
+
     final evalCompleter = _evalCompleter;
     _evalCompleter = null;
     _activeParser = null;
