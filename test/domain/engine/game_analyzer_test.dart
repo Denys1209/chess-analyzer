@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:chess_analyzer/data/db/app_database.dart';
 import 'package:chess_analyzer/domain/coach/eco_book.dart';
+import 'package:chess_analyzer/domain/engine/chess_rules.dart';
 import 'package:chess_analyzer/domain/engine/game_analyzer.dart';
 import 'package:chess_analyzer/domain/engine/stockfish_isolate.dart';
 import 'package:chess_analyzer/domain/models/engine_eval.dart';
@@ -9,15 +10,18 @@ import 'package:chess_analyzer/domain/models/motif_fact.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Deterministic mock engine that counts evaluations and optionally pauses
-/// to allow testing mid-game cancellation.
+/// Deterministic mock engine that emits legal moves for each FEN, counts
+/// evaluations, and optionally blocks on a deterministic [Completer] gate to
+/// test mid-game cancellation without wall-clock delays.
 class _MockChessEngine implements ChessEngine {
   _MockChessEngine({
-    this.delayPerEval = Duration.zero,
+    this.pauseOnCall,
+    this.onPaused,
     this.throwOnCall,
   });
 
-  final Duration delayPerEval;
+  final int? pauseOnCall;
+  final void Function()? onPaused;
   final int? throwOnCall;
 
   int evaluateCalls = 0;
@@ -40,12 +44,10 @@ class _MockChessEngine implements ChessEngine {
       throw StateError('Simulated engine failure');
     }
 
-    if (delayPerEval > Duration.zero) {
+    if (pauseOnCall != null && evaluateCalls == pauseOnCall) {
       final gate = Completer<void>();
       _inFlightGate = gate;
-      Future<void>.delayed(delayPerEval, () {
-        if (!gate.isCompleted) gate.complete();
-      });
+      onPaused?.call();
       await gate.future;
       _inFlightGate = null;
     }
@@ -54,23 +56,40 @@ class _MockChessEngine implements ChessEngine {
       throw const EngineCancelledException();
     }
 
+    final legalMoves = _legalMovesUci(fen);
+    final bestMove = legalMoves.isNotEmpty ? legalMoves.first : '';
+    final secondMove =
+        legalMoves.length >= 2 ? legalMoves[1] : bestMove;
+
     // Return a fast deterministic evaluation based on call index so we get
     // realistic varied Win% drops across a 40-move game.
     final cpPrimary = (evaluateCalls % 5 == 0) ? 180 : 25;
     final cpSecondary = cpPrimary - 40;
     return EngineEval(
-      bestMoveUci: 'e2e4',
+      bestMoveUci: bestMove,
       primary: EngineLine(
         rank: 1,
         cpWhite: cpPrimary,
-        pvUci: const ['e2e4', 'e7e5'],
+        pvUci: bestMove.isNotEmpty ? <String>[bestMove] : const <String>[],
       ),
       secondary: EngineLine(
         rank: 2,
         cpWhite: cpSecondary,
-        pvUci: const ['d2d4', 'd7d5'],
+        pvUci: secondMove.isNotEmpty ? <String>[secondMove] : const <String>[],
       ),
     );
+  }
+
+  static List<String> _legalMovesUci(String fen) {
+    final bySquare = legalMovesBySquareRules(fen);
+    final moves = <String>[];
+    for (final entry in bySquare.entries) {
+      for (final to in entry.value) {
+        moves.add('${entry.key}$to');
+      }
+    }
+    moves.sort();
+    return moves;
   }
 
   @override
@@ -119,8 +138,6 @@ void main() {
 
   Future<Game> insertSampleGame({
     String pgn = _fortyMovePgn,
-    String? openingName,
-    String? ecoCode,
   }) async {
     gameCounter++;
     final url = 'https://www.chess.com/game/live/$gameCounter';
@@ -203,6 +220,9 @@ void main() {
 
       expect(storedMoves.last.ply, 80);
       expect(storedMoves[20].cpEvalBefore, isNotNull);
+      expect(storedMoves[20].bestMoveUci, isNotEmpty);
+      expect(storedMoves[20].bestMoveSan, isNotNull);
+      expect(storedMoves[20].bestMoveSan, isNotEmpty);
       expect(storedMoves[20].bestPvUci, isNotEmpty);
       expect(storedMoves[20].refutationPvUci, isNotEmpty);
       expect(storedMoves[20].motifFactsJson, isNotNull);
@@ -221,31 +241,62 @@ void main() {
     test('supports immediate cancellation and resets status to pending',
         () async {
       final game = await insertSampleGame();
+      late final GameAnalyzer analyzer;
       final engine = _MockChessEngine(
-        delayPerEval: const Duration(milliseconds: 25),
+        pauseOnCall: 4,
+        onPaused: () => analyzer.cancel(),
       );
-      final analyzer = GameAnalyzer(
+      analyzer = GameAnalyzer(
         database: db,
         engine: engine,
         ecoBook: EcoBook.empty(),
       );
 
-      final future = analyzer.analyzeGame(
-        game,
-        onProgress: (p) {
-          if (p.currentPly == 3) {
-            analyzer.cancel();
-          }
-        },
-      );
-
-      final result = await future;
+      final result = await analyzer.analyzeGame(game);
       await analyzer.dispose();
 
       expect(result, isNull);
       final updated = (await db.getGamesForUser('hikaru')).single;
       expect(updated.analysisStatus, 'pending');
       expect(await db.getMovesForGame(game.id), isEmpty);
+    });
+
+    test(
+        'enforces stillInBook continuity so transposing back into an ECO FEN after leaving book is not re-tagged as Book',
+        () async {
+      // 1. e4 e5 2. Nf3 Nc6: put ply 1 (after 1. e4) and ply 4 (after 2... Nc6)
+      // in the book, but omit ply 2 (after 1... e5) and ply 3 (after 2. Nf3).
+      const pgn = '1. e4 e5 2. Nf3 Nc6 1-0';
+      final plies = GameAnalyzer.parsePgnMainline(pgn);
+      final ply1Key = EcoBook.normalizeFenKey(plies[0].fenAfter);
+      final ply4Key = EcoBook.normalizeFenKey(plies[3].fenAfter);
+
+      final customBook = EcoBook.fromJsonString(
+        '{"$ply1Key":{"eco":"B00","name":"King\'s Pawn"},'
+        '"$ply4Key":{"eco":"C44","name":"King\'s Knight Opening"}}',
+      );
+
+      final game = await insertSampleGame(pgn: pgn);
+      final engine = _MockChessEngine();
+      final analyzer = GameAnalyzer(
+        database: db,
+        engine: engine,
+        ecoBook: customBook,
+      );
+
+      final result = await analyzer.analyzeGame(game);
+      await analyzer.dispose();
+
+      expect(result, isNotNull);
+      expect(result!.ecoEntry?.eco, 'B00');
+
+      final moves = await db.getMovesForGame(game.id);
+      expect(moves, hasLength(4));
+      expect(moves[0].classification, 'book'); // ply 1: in book
+      expect(moves[1].classification, isNot('book')); // ply 2: left book
+      expect(moves[2].classification, isNot('book')); // ply 3: still out of book
+      // ply 4 matches an ECO FEN before ply 16, but must NOT be re-tagged as Book!
+      expect(moves[3].classification, isNot('book'));
     });
 
     test('handles empty PGN and marks failed on unexpected engine error',

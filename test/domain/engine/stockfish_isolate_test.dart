@@ -3,7 +3,56 @@ import 'dart:async';
 import 'package:chess_analyzer/domain/engine/stockfish_backend.dart';
 import 'package:chess_analyzer/domain/engine/stockfish_backend_native.dart';
 import 'package:chess_analyzer/domain/engine/stockfish_isolate.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:multistockfish/multistockfish.dart';
+
+class _FakeStockfishProcess implements StockfishProcess {
+  _FakeStockfishProcess({
+    StockfishState initialState = StockfishState.ready,
+  }) : _state = ValueNotifier<StockfishState>(initialState);
+
+  final ValueNotifier<StockfishState> _state;
+  final StreamController<String> _stdout = StreamController<String>.broadcast();
+  final List<String> writtenCommands = <String>[];
+  int disposeCount = 0;
+
+  @override
+  ValueListenable<StockfishState> get state => _state;
+
+  @override
+  Stream<String> get stdout => _stdout.stream;
+
+  void emitStdout(String line) {
+    if (!_stdout.isClosed) {
+      _stdout.add(line);
+    }
+  }
+
+  void setState(StockfishState next) {
+    _state.value = next;
+  }
+
+  Future<void> closeStdout() async {
+    if (!_stdout.isClosed) {
+      await _stdout.close();
+    }
+  }
+
+  @override
+  void writeStdin(String command) {
+    writtenCommands.add(command);
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposeCount++;
+    _state.value = StockfishState.disposed;
+    if (!_stdout.isClosed) {
+      await _stdout.close();
+    }
+  }
+}
 
 class _FakeUciTransport implements UciTransport {
   final StreamController<String> _controller =
@@ -248,6 +297,159 @@ void main() {
       await engine.dispose();
     });
 
+    test('rapid double-cancel stop-barrier ignores stale readyok from prior cancel',
+        () async {
+      final transport = _FakeUciTransport();
+      final engine = StockfishIsolateEngine(transport: transport);
+
+      final initFuture = engine.initialize();
+      await pumpEventQueue();
+      transport.emit('uciok');
+      await pumpEventQueue();
+      transport.emit('readyok');
+      await initFuture;
+
+      const fenA = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+      const fenB =
+          'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+      const fenC =
+          'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2';
+
+      // Start search A, then cancel it.
+      final evalA = engine.evaluate(fenA);
+      await pumpEventQueue();
+      engine.cancelCurrent();
+      await expectLater(evalA, throwsA(isA<EngineCancelledException>()));
+
+      // Start search B (enters stop-barrier #1 -> sends `isready` #1).
+      final evalB = engine.evaluate(fenB);
+      await pumpEventQueue();
+      expect(transport.sentCommands.last, 'isready');
+
+      // Cancel search B while it is still waiting on stop-barrier #1.
+      engine.cancelCurrent();
+      await expectLater(evalB, throwsA(isA<EngineCancelledException>()));
+
+      // Start search C (enters stop-barrier #2 -> sends `isready` #2).
+      final evalC = engine.evaluate(fenC);
+      await pumpEventQueue();
+      expect(
+        transport.sentCommands.where((c) => c == 'isready').length,
+        3, // 1 init + 2 stop barriers
+      );
+      expect(transport.sentCommands, isNot(contains('position fen $fenC')));
+
+      // Stale `readyok` from barrier #1 arrives: must NOT release barrier #2!
+      transport.emit('readyok');
+      await pumpEventQueue();
+      expect(transport.sentCommands, isNot(contains('position fen $fenC')));
+
+      // Stale `bestmove` from search A arrives: must be ignored!
+      transport.emit('bestmove a2a3');
+      await pumpEventQueue();
+
+      // Fresh `readyok` for barrier #2 arrives: now search C starts.
+      transport.emit('readyok');
+      await pumpEventQueue();
+      expect(transport.sentCommands, contains('position fen $fenC'));
+
+      transport.emit('info depth 15 multipv 1 score cp 35 pv g1f3');
+      transport.emit('bestmove g1f3');
+
+      final resultC = await evalC;
+      expect(resultC.bestMoveUci, 'g1f3');
+      expect(resultC.primary.cpWhite, 35);
+
+      await engine.dispose();
+    });
+
+    test('enforces initTimeout and allows subsequent retry to succeed',
+        () async {
+      final transport = _FakeUciTransport();
+      final engine = StockfishIsolateEngine(
+        transport: transport,
+        initTimeout: const Duration(milliseconds: 30),
+      );
+
+      // Transport never replies to `uci` -> times out.
+      await expectLater(
+        engine.initialize(),
+        throwsA(isA<TimeoutException>()),
+      );
+
+      // Retry succeeds when transport responds.
+      final retryFuture = engine.initialize();
+      await pumpEventQueue();
+      transport.emit('uciok');
+      await pumpEventQueue();
+      transport.emit('readyok');
+      await retryFuture;
+
+      await engine.dispose();
+    });
+
+    test('enforces evalTimeout, sends stop, and arms stop-barrier for next eval',
+        () async {
+      final transport = _FakeUciTransport();
+      final engine = StockfishIsolateEngine(
+        transport: transport,
+        evalTimeout: const Duration(milliseconds: 30),
+      );
+
+      final initFuture = engine.initialize();
+      await pumpEventQueue();
+      transport.emit('uciok');
+      await pumpEventQueue();
+      transport.emit('readyok');
+      await initFuture;
+
+      const fen1 = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+      const fen2 =
+          'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+
+      // Transport never emits `bestmove` -> eval times out and sends `stop`.
+      await expectLater(
+        engine.evaluate(fen1),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(transport.sentCommands.last, 'stop');
+
+      // Next eval must synchronize with `isready` / `readyok` before `go`.
+      final nextEval = engine.evaluate(fen2);
+      await pumpEventQueue();
+      expect(transport.sentCommands.last, 'isready');
+      transport.emit('readyok');
+      await pumpEventQueue();
+      transport.emit('info depth 12 multipv 1 score cp -15 pv e7e5');
+      transport.emit('bestmove e7e5');
+
+      final res = await nextEval;
+      expect(res.bestMoveUci, 'e7e5');
+      expect(res.primary.cpWhite, 15);
+
+      await engine.dispose();
+    });
+
+    test('dispose during initialize/evaluate handshake aborts cleanly',
+        () async {
+      final transport = _FakeUciTransport();
+      final engine = StockfishIsolateEngine(transport: transport);
+
+      const fen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+      final evalFuture = engine.evaluate(fen);
+      await pumpEventQueue();
+      expect(transport.sentCommands, contains('uci'));
+
+      // Complete `uciok`, then dispose before `readyok` arrives.
+      transport.emit('uciok');
+      await pumpEventQueue();
+      final disposeFuture = engine.dispose();
+
+      await expectLater(evalFuture, throwsA(isA<EngineCancelledException>()));
+      await disposeFuture;
+      expect(transport.sentCommands, isNot(contains('position fen $fen')));
+    });
+
     test('deduplicates concurrent initialize() calls and reads UCI id name',
         () async {
       final transport = _FakeUciTransport();
@@ -321,29 +523,192 @@ void main() {
   });
 
   group('MultiStockfishUciTransport', () {
-    test('starts lazily and propagates native creation failure cleanly', () async {
+    test(
+        'happy path: queues pre-start commands, forwards stdout, ignores quit until dispose',
+        () async {
+      final startCompleter = Completer<_FakeStockfishProcess>();
+      final fakeProcess = _FakeStockfishProcess();
       var createCalls = 0;
+
       final transport = MultiStockfishUciTransport(
-        createEngine: (_) async {
+        createProcess: (_) {
           createCalls++;
-          throw StateError('Simulated native Stockfish init failure');
+          return startCompleter.future;
         },
       );
 
-      // Merely constructing the transport does not spawn native threads.
-      expect(createCalls, 0);
+      final receivedLines = <String>[];
+      final sub = transport.lines.listen(receivedLines.add);
 
+      // Commands sent before process finishes starting are queued.
+      expect(createCalls, 0);
+      transport.send('uci');
+      transport.send('isready');
+      transport.send('quit'); // Ignored; dispose() owns shutdown.
+      expect(createCalls, 1);
+
+      startCompleter.complete(fakeProcess);
+      await pumpEventQueue();
+
+      expect(fakeProcess.writtenCommands, ['uci', 'isready']);
+      expect(fakeProcess.writtenCommands, isNot(contains('quit')));
+
+      // Forward stdout lines and handle subsequent direct sends.
+      fakeProcess.emitStdout('uciok');
+      fakeProcess.emitStdout('readyok');
+      transport.send('go depth 10');
+      await pumpEventQueue();
+
+      expect(receivedLines, ['uciok', 'readyok']);
+      expect(fakeProcess.writtenCommands, ['uci', 'isready', 'go depth 10']);
+
+      await transport.dispose();
+      expect(fakeProcess.disposeCount, 1);
+
+      // Idempotent second dispose does not double-dispose process.
+      await transport.dispose();
+      expect(fakeProcess.disposeCount, 1);
+      await sub.cancel();
+    });
+
+    test('transient startup failure resets state and allows successful retry',
+        () async {
+      var createCalls = 0;
+      final fakeProcess = _FakeStockfishProcess();
+
+      final transport = MultiStockfishUciTransport(
+        createProcess: (_) async {
+          createCalls++;
+          if (createCalls == 1) {
+            throw StateError('Simulated transient native init failure');
+          }
+          return fakeProcess;
+        },
+      );
+
+      expect(createCalls, 0);
       final engine = StockfishIsolateEngine(
         transport: transport,
         engineLabel: 'Stockfish 19 (NNUE)',
       );
 
+      // First attempt fails cleanly.
       await expectLater(engine.initialize(), throwsA(isA<StateError>()));
       expect(createCalls, 1);
 
-      // Sending quit or disposing after failure is safe and idempotent.
+      // Second attempt invokes createProcess again instead of hanging forever.
+      final retryFuture = engine.initialize();
+      await pumpEventQueue();
+      expect(createCalls, 2);
+      expect(fakeProcess.writtenCommands, contains('uci'));
+
+      fakeProcess.emitStdout('uciok');
+      await pumpEventQueue();
+      fakeProcess.emitStdout('readyok');
+      await retryFuture;
+
       await engine.dispose();
+      expect(fakeProcess.disposeCount, 1);
+    });
+
+    test(
+        'emits StateError on unexpected mid-search native exit and recovers on next attempt',
+        () async {
+      var createCalls = 0;
+      final firstProcess = _FakeStockfishProcess();
+      final secondProcess = _FakeStockfishProcess();
+
+      final transport = MultiStockfishUciTransport(
+        createProcess: (_) async {
+          createCalls++;
+          return createCalls == 1 ? firstProcess : secondProcess;
+        },
+      );
+
+      final engine = StockfishIsolateEngine(transport: transport);
+
+      final initFuture = engine.initialize();
+      await pumpEventQueue();
+      firstProcess.emitStdout('uciok');
+      await pumpEventQueue();
+      firstProcess.emitStdout('readyok');
+      await initFuture;
+
+      const fen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+      final evalFuture = engine.evaluate(fen);
+      await pumpEventQueue();
+
+      // Simulate native Stockfish crashing mid-search (error state + stdout EOF).
+      firstProcess.setState(StockfishState.error);
+      await firstProcess.closeStdout();
+
+      await expectLater(evalFuture, throwsA(isA<StateError>()));
+
+      // Next evaluate() re-initializes on a fresh native process cleanly.
+      final recoveredFuture = engine.evaluate(fen);
+      await pumpEventQueue();
+      expect(createCalls, 2);
+      secondProcess.emitStdout('uciok');
+      await pumpEventQueue();
+      secondProcess.emitStdout('readyok');
+      await pumpEventQueue();
+      secondProcess.emitStdout('info depth 12 multipv 1 score cp 20 pv e2e4');
+      secondProcess.emitStdout('bestmove e2e4');
+
+      final eval = await recoveredFuture;
+      expect(eval.bestMoveUci, 'e2e4');
+      expect(eval.primary.cpWhite, 20);
+
+      await engine.dispose();
+      expect(secondProcess.disposeCount, 1);
+    });
+
+    test('emits StateError when writing to a non-ready process', () async {
+      final notReadyProcess = _FakeStockfishProcess(
+        initialState: StockfishState.starting,
+      );
+      final transport = MultiStockfishUciTransport(
+        createProcess: (_) async => notReadyProcess,
+      );
+
+      final errors = <Object>[];
+      final sub = transport.lines.listen((_) {}, onError: errors.add);
+
+      transport.send('uci');
+      await pumpEventQueue();
+
+      expect(errors, hasLength(1));
+      expect(errors.single, isA<StateError>());
+      expect(notReadyProcess.writtenCommands, isEmpty);
+
+      await sub.cancel();
       await transport.dispose();
+    });
+
+    test('dispose-during-start race disposes newly created process cleanly',
+        () async {
+      final startCompleter = Completer<_FakeStockfishProcess>();
+      final lateProcess = _FakeStockfishProcess();
+
+      final transport = MultiStockfishUciTransport(
+        createProcess: (_) => startCompleter.future,
+      );
+
+      final errors = <Object>[];
+      final sub = transport.lines.listen((_) {}, onError: errors.add);
+
+      transport.send('uci');
+      final disposeFuture = transport.dispose();
+
+      // Process finishes starting after dispose() was already called.
+      startCompleter.complete(lateProcess);
+      await disposeFuture;
+
+      expect(lateProcess.disposeCount, 1);
+      expect(lateProcess.writtenCommands, isEmpty);
+      expect(errors, isEmpty);
+
+      await sub.cancel();
     });
 
     test('ignores quit command and disposes cleanly if never started', () async {

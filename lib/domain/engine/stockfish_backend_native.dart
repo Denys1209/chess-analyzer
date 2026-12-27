@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart';
 import 'package:multistockfish/multistockfish.dart';
 
 import '../../core/utils/win_probability.dart';
@@ -40,6 +41,42 @@ ChessEngine createBackendChessEngine() {
   );
 }
 
+/// Minimal abstraction over a native [Stockfish] instance so
+/// [MultiStockfishUciTransport] can be unit-tested without native FFI.
+abstract class StockfishProcess {
+  /// Lifecycle state of the native engine (`starting`, `ready`, `error`, `disposed`).
+  ValueListenable<StockfishState> get state;
+
+  /// Stream of stdout lines emitted by the native engine.
+  Stream<String> get stdout;
+
+  /// Writes a single UCI command line to the native engine's stdin.
+  void writeStdin(String command);
+
+  /// Cleanly shuts down the native engine and frees its resources.
+  Future<void> dispose();
+}
+
+class _NativeStockfishProcess implements StockfishProcess {
+  _NativeStockfishProcess(this._stockfish);
+
+  final Stockfish _stockfish;
+
+  @override
+  ValueListenable<StockfishState> get state => _stockfish.state;
+
+  @override
+  Stream<String> get stdout => _stockfish.stdout;
+
+  @override
+  void writeStdin(String command) {
+    _stockfish.stdin = command;
+  }
+
+  @override
+  Future<void> dispose() => _stockfish.dispose();
+}
+
 /// [UciTransport] backed by the native C++ Stockfish engine from
 /// `package:multistockfish` (Android & iOS).
 ///
@@ -50,22 +87,31 @@ class MultiStockfishUciTransport implements UciTransport {
   MultiStockfishUciTransport({
     this.flavor = StockfishFlavor.light,
     Future<Stockfish> Function(StockfishFlavor flavor)? createEngine,
-  }) : _createEngine = createEngine ?? _defaultCreateEngine;
+    Future<StockfishProcess> Function(StockfishFlavor flavor)? createProcess,
+  }) : _createProcess = createProcess ??
+            (createEngine != null
+                ? ((f) async => _NativeStockfishProcess(await createEngine(f)))
+                : _defaultCreateProcess);
 
   final StockfishFlavor flavor;
-  final Future<Stockfish> Function(StockfishFlavor flavor) _createEngine;
+  final Future<StockfishProcess> Function(StockfishFlavor flavor)
+      _createProcess;
 
   final StreamController<String> _linesController =
       StreamController<String>.broadcast();
   final List<String> _pendingCommands = <String>[];
 
   Future<void>? _startFuture;
-  Stockfish? _stockfish;
+  StockfishProcess? _process;
   StreamSubscription<String>? _stdoutSub;
+  VoidCallback? _stateListener;
   bool _disposed = false;
 
-  static Future<Stockfish> _defaultCreateEngine(StockfishFlavor flavor) {
-    return Stockfish.create(flavor: flavor);
+  static Future<StockfishProcess> _defaultCreateProcess(
+    StockfishFlavor flavor,
+  ) async {
+    final stockfish = await Stockfish.create(flavor: flavor);
+    return _NativeStockfishProcess(stockfish);
   }
 
   @override
@@ -78,13 +124,26 @@ class MultiStockfishUciTransport implements UciTransport {
 
   Future<void> _doStart() async {
     try {
-      final engine = await _createEngine(flavor);
+      final process = await _createProcess(flavor);
       if (_disposed) {
-        await engine.dispose();
+        _startFuture = null;
+        await process.dispose();
         return;
       }
-      _stockfish = engine;
-      _stdoutSub = engine.stdout.listen(
+      _process = process;
+
+      void onStateChanged() {
+        final current = process.state.value;
+        if (current == StockfishState.error ||
+            current == StockfishState.disposed) {
+          _handleUnexpectedExit(process);
+        }
+      }
+
+      _stateListener = onStateChanged;
+      process.state.addListener(onStateChanged);
+
+      _stdoutSub = process.stdout.listen(
         (line) {
           if (!_linesController.isClosed) {
             _linesController.add(line);
@@ -95,13 +154,23 @@ class MultiStockfishUciTransport implements UciTransport {
             _linesController.addError(error, stackTrace);
           }
         },
+        onDone: () => _handleUnexpectedExit(process),
       );
 
-      for (final cmd in _pendingCommands) {
-        _writeToEngine(engine, cmd);
+      if (process.state.value == StockfishState.error ||
+          process.state.value == StockfishState.disposed) {
+        _handleUnexpectedExit(process);
+        return;
       }
+
+      final queued = List<String>.from(_pendingCommands);
       _pendingCommands.clear();
+      for (final cmd in queued) {
+        if (_disposed || !identical(_process, process)) break;
+        _writeToEngine(process, cmd);
+      }
     } catch (error, stackTrace) {
+      _startFuture = null;
       _pendingCommands.clear();
       if (!_linesController.isClosed) {
         _linesController.addError(error, stackTrace);
@@ -109,10 +178,42 @@ class MultiStockfishUciTransport implements UciTransport {
     }
   }
 
-  void _writeToEngine(Stockfish engine, String command) {
+  void _handleUnexpectedExit(StockfishProcess process) {
+    if (_disposed || !identical(_process, process)) return;
+    final listener = _stateListener;
+    _stateListener = null;
+    if (listener != null) {
+      process.state.removeListener(listener);
+    }
+    final sub = _stdoutSub;
+    _stdoutSub = null;
+    if (sub != null) {
+      unawaited(sub.cancel());
+    }
+    _process = null;
+    _startFuture = null;
+    _pendingCommands.clear();
+    if (!_linesController.isClosed) {
+      _linesController.addError(
+        StateError('Native Stockfish engine exited unexpectedly'),
+      );
+    }
+  }
+
+  void _writeToEngine(StockfishProcess process, String command) {
     if (_disposed) return;
-    if (engine.state.value != StockfishState.ready) return;
-    engine.stdin = command;
+    if (process.state.value != StockfishState.ready) {
+      if (!_linesController.isClosed) {
+        _linesController.addError(
+          StateError(
+            'Native Stockfish engine is not ready '
+            '(state: ${process.state.value.name})',
+          ),
+        );
+      }
+      return;
+    }
+    process.writeStdin(command);
   }
 
   @override
@@ -122,9 +223,9 @@ class MultiStockfishUciTransport implements UciTransport {
     // `Stockfish.dispose()` so its reader thread drains the pipe properly.
     if (command.trim() == 'quit') return;
 
-    final engine = _stockfish;
-    if (engine != null) {
-      _writeToEngine(engine, command);
+    final process = _process;
+    if (process != null) {
+      _writeToEngine(process, command);
     } else {
       _pendingCommands.add(command);
       _ensureStarted();
@@ -137,6 +238,7 @@ class MultiStockfishUciTransport implements UciTransport {
     _disposed = true;
     _pendingCommands.clear();
     final startFuture = _startFuture;
+    _startFuture = null;
     if (startFuture != null) {
       try {
         await startFuture;
@@ -144,12 +246,17 @@ class MultiStockfishUciTransport implements UciTransport {
         // Ignore startup errors during teardown.
       }
     }
+    final process = _process;
+    _process = null;
+    final listener = _stateListener;
+    _stateListener = null;
+    if (process != null && listener != null) {
+      process.state.removeListener(listener);
+    }
     await _stdoutSub?.cancel();
     _stdoutSub = null;
-    final engine = _stockfish;
-    _stockfish = null;
-    if (engine != null) {
-      await engine.dispose();
+    if (process != null) {
+      await process.dispose();
     }
     if (!_linesController.isClosed) {
       await _linesController.close();
