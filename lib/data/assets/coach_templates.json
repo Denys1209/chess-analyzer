@@ -5,51 +5,6 @@
     "A solid theoretical move following {opening}.",
     "Right on track with established {opening} theory."
   ],
-  "brilliant:finds_fork": [
-    "Brilliant! Playing {played} sacrifices material to unleash a devastating {piece} fork on {square} against the {targetPiece} and {secondaryTargetPiece}.",
-    "What a find! {played} sets up a crushing fork on {square}, hitting both the {targetPiece} on {targetSquare} and the {secondaryTargetPiece} on {secondaryTargetSquare}.",
-    "Spectacular tactic! Your {piece} jumps into {square}, forking the {targetPiece} and {secondaryTargetPiece} in one stroke."
-  ],
-  "brilliant:creates_pin": [
-    "Brilliant! {played} locks the {targetPiece} on {targetSquare} in a deadly pin against the {secondaryTargetPiece} on {secondaryTargetSquare}.",
-    "A bold, brilliant idea: {played} pins the {targetPiece} to the {secondaryTargetPiece} along the line from {square}.",
-    "Inspired play! Putting your {piece} on {square} freezes the {targetPiece} in front of the {secondaryTargetPiece}."
-  ],
-  "brilliant:finds_discovered_attack": [
-    "Brilliant! {played} unleashes a lethal discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}.",
-    "Stunning sacrifice! Clearing the line with {played} exposes the {targetPiece} on {targetSquare} to your {piece}.",
-    "What a shot! {played} opens a devastating discovered attack on the {targetPiece} at {targetSquare}."
-  ],
-  "brilliant:discovered_attack": [
-    "Brilliant! {played} unleashes a lethal discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}.",
-    "Stunning sacrifice! Clearing the line with {played} exposes the {targetPiece} on {targetSquare} to your {piece}.",
-    "What a shot! {played} opens a devastating discovered attack on the {targetPiece} at {targetSquare}."
-  ],
-  "brilliant:trapped_piece": [
-    "Brilliant! {played} springs a trap that leaves the enemy {piece} on {square} with no safe escape.",
-    "Inspired tactic! After {played}, the opponent's {piece} on {square} is completely cornered.",
-    "A dazzling resource: {played} cuts off every retreat for the {piece} on {square}."
-  ],
-  "brilliant:material_swing_loss": [
-    "Brilliant sacrifice! {played} gives up {material} upfront to seize an overwhelming attack.",
-    "Fearless and accurate: {played} invests {material} for decisive initiative and tactical pressure.",
-    "A stunningly deep shot! {played} sacrifices {material} to blow the position wide open."
-  ],
-  "brilliant:material_swing_gain": [
-    "Brilliant! {played} uncovers a forcing tactical sequence that wins {material}.",
-    "Fearless and accurate: {played} turns a bold tactical strike into a clean gain of {material}.",
-    "A stunningly deep shot! {played} wins {material} after the forcing sequence settles."
-  ],
-  "brilliant:material_swing": [
-    "Brilliant sacrifice! {played} turns a bold tactical idea into a decisive advantage after the forcing sequence.",
-    "Fearless and accurate: {played} transforms the position in your favor.",
-    "A stunningly deep shot! {played} looks risky at first glance, yet it works out cleanly in your favor."
-  ],
-  "brilliant:positional_fallback": [
-    "Brilliant! {played} is a bold sacrifice that seizes the initiative while {positionalPhrase}.",
-    "An extraordinary move! {played} sacrifices material for overwhelming activity and long-term pressure.",
-    "What a creative resource! {played} completely transforms the position in your favor."
-  ],
   "great:finds_fork": [
     "Great move! {played} spots the only winning resource, forking the {targetPiece} on {targetSquare} and {secondaryTargetPiece} on {secondaryTargetSquare}.",
     "Sharp eye! Playing {played} lands a decisive {piece} fork on {square}.",
@@ -297,8 +252,8 @@
   ],
   "blunder:discovered_attack": [
     "Blunder! {played} walks into a crushing discovered attack from the {piece} on {square} against the {targetPiece} on {targetSquare}. {best} stopped it.",
-    "Hidden danger! {played} unleashes a lethal discovered attack on {targetSquare}. {best} was required.",
-    "This misses a devastating discovered attack from {square}; {best} kept the position safe."
+    "Hidden danger! After {played}, a lethal discovered attack hits the {targetPiece} on {targetSquare}. {best} was required.",
+    "Costly oversight: {played} runs into a devastating discovered attack from the {piece} on {square}; {best} kept the position safe."
   ],
   "blunder:trapped_piece": [
     "Blunder! {played} traps your {piece} on {square} with no way out. {best} saved it.",
@@ -349,11 +304,6 @@
     "Missed opportunity! {best} would have won {material}, while {played} lets the opponent off the hook.",
     "You had a concrete tactic: {best} gained {material} instead of settling for {played}.",
     "A big chance missed—{best} punished the previous mistake for {material}."
-  ],
-  "brilliant:default": [
-    "Brilliant move! {played} is a bold, creative resource that takes over the game.",
-    "What a stunner! {played} finds a deep tactical idea that few players would spot.",
-    "Inspired play—{played} turns the position sharply in your favor."
   ],
   "great:default": [
     "Great move! {played} finds the only strong continuation in a critical moment.",

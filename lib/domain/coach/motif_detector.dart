@@ -136,6 +136,8 @@ class MotifDetector {
       isWhiteMove: isWhiteMove,
       isBadMove: isBadMove,
       boardAfter: boardAfter,
+      uciMove: uciMove,
+      bestMoveUci: bestMoveUci,
       mateEvalBefore: mateEvalBefore,
       mateEvalAfter: mateEvalAfter,
       refutationSteps: refutationSteps,
@@ -280,6 +282,8 @@ class MotifDetector {
     required bool isWhiteMove,
     required bool isBadMove,
     required MotifBoard boardAfter,
+    required String uciMove,
+    required String? bestMoveUci,
     required int? mateEvalBefore,
     required int? mateEvalAfter,
     required List<_TimelineStep> refutationSteps,
@@ -292,30 +296,56 @@ class MotifDetector {
       return null;
     }
 
+    final playedBestMove = bestMoveUci != null &&
+        bestMoveUci.isNotEmpty &&
+        uciMove == bestMoveUci;
+
+    // A non-bad move or the engine's best move never triggers allows_mate or
+    // missed_mate (prevents false positives when already getting mated or when
+    // search horizon noise drops a mate score on the best move).
+    if (!isBadMove || playedBestMove) {
+      return null;
+    }
+
     final moverMateBefore =
         mateEvalBefore == null ? null : (isWhiteMove ? mateEvalBefore : -mateEvalBefore);
     final moverMateAfter =
         mateEvalAfter == null ? null : (isWhiteMove ? mateEvalAfter : -mateEvalAfter);
 
-    // Opponent now has forced mate after the played move.
+    // Opponent now has forced mate after the played move. Only emit allows_mate
+    // if the move created a forced mate or made an existing mate substantially
+    // faster (>= 2 moves faster).
     if (moverMateAfter != null && moverMateAfter < 0) {
-      return MotifFact(
-        motif: MotifType.allowsMate,
-        mateIn: moverMateAfter.abs(),
-        playedSan: sanMove,
-        bestSan: bestMoveSan,
-      );
+      final mateIn = moverMateAfter.abs();
+      final createdOrWorsened = moverMateBefore == null ||
+          moverMateBefore >= 0 ||
+          (moverMateBefore.abs() - mateIn) >= 2;
+      if (createdOrWorsened) {
+        return MotifFact(
+          motif: MotifType.allowsMate,
+          mateIn: mateIn,
+          playedSan: sanMove,
+          bestSan: bestMoveSan,
+        );
+      }
     }
 
     // Check if refutation timeline delivers checkmate directly.
     for (var i = 0; i < refutationSteps.length; i += 2) {
       if (refutationSteps[i].boardAfter.isCheckmate) {
-        return MotifFact(
-          motif: MotifType.allowsMate,
-          mateIn: (i ~/ 2) + 1,
-          playedSan: sanMove,
-          bestSan: bestMoveSan,
-        );
+        final mateIn = (i ~/ 2) + 1;
+        final createdOrWorsened = moverMateBefore == null ||
+            moverMateBefore >= 0 ||
+            (moverMateBefore.abs() - mateIn) >= 2;
+        if (createdOrWorsened) {
+          return MotifFact(
+            motif: MotifType.allowsMate,
+            mateIn: mateIn,
+            playedSan: sanMove,
+            bestSan: bestMoveSan,
+          );
+        }
+        break;
       }
     }
 
@@ -333,7 +363,7 @@ class MotifDetector {
     }
 
     // Best-move timeline delivers checkmate while played move did not.
-    if (isBadMove && !boardAfter.isCheckmate) {
+    if (!boardAfter.isCheckmate) {
       for (var i = 0; i < bestSteps.length; i += 2) {
         if (bestSteps[i].boardAfter.isCheckmate) {
           return MotifFact(
@@ -835,14 +865,18 @@ class MotifDetector {
       }
       if (!blockedByVacated) continue;
 
-      // Continue along the ray in boardAfter to find the newly exposed target.
-      r = vacatedR + stepR;
-      f = vacatedF + stepF;
+      // Scan the full ray from the slider in boardAfter to ensure the moving
+      // piece did not simply retreat/advance along the same ray and keep
+      // blocking the slider.
+      r = sr + stepR;
+      f = sf + stepF;
       while (r >= 0 && r <= 7 && f >= 0 && f <= 7) {
         final sq = r * 8 + f;
         final target = boardAfter.pieceAt(sq);
         if (target != null) {
-          if (target.isWhite != moverIsWhite) {
+          if (target.isWhite != moverIsWhite &&
+              boardAfter.attackedSquaresBy(sliderSq).contains(sq) &&
+              !boardBefore.attackedSquaresBy(sliderSq).contains(sq)) {
             final sliderVal = PieceValues.ofSymbol(slider.role);
             final targetVal = target.role == 'k'
                 ? 100

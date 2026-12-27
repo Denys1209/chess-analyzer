@@ -613,5 +613,101 @@ void main() {
       expect(fact.square, 'd3');
       expect(fact.materialDelta, -3);
     });
+
+    test('already-mated best defensive move does not emit allows_mate', () {
+      // White is already getting mated in 2 and plays the best defense (Re1).
+      const fenBefore = '3rr1k1/5ppp/8/8/8/7P/4RPP1/6K1 w - - 0 1';
+      const fenAfter = '3rr1k1/5ppp/8/8/8/7P/5PP1/4R1K1 b - - 1 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'e2e1',
+        sanMove: 'Re1',
+        isWhiteMove: true,
+        classification: MoveClassification.best,
+        bestMoveUci: 'e2e1',
+        bestMoveSan: 'Re1',
+        mateEvalBefore: -2,
+        mateEvalAfter: -1,
+        bestPvUci: const ['e2e1', 'e8e1'],
+        refutationPvUci: const ['e8e1'],
+      );
+
+      expect(fact.motif, isNot(MotifType.allowsMate));
+    });
+
+    test('best move on a mate line with horizon noise does not emit missed_mate',
+        () {
+      // White has forced mate in 3 and plays the engine best move (Rd8+), but
+      // horizon noise drops mateEvalAfter to a high centipawn score.
+      const fenBefore = '6k1/5ppp/8/8/8/8/4rPPP/3RR1K1 w - - 0 1';
+      const fenAfter = '3R2k1/5ppp/8/8/8/8/4rPPP/4R1K1 b - - 1 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'd1d8',
+        sanMove: 'Rd8+',
+        isWhiteMove: true,
+        classification: MoveClassification.best,
+        bestMoveUci: 'd1d8',
+        bestMoveSan: 'Rd8+',
+        mateEvalBefore: 3,
+        mateEvalAfter: null,
+        cpEvalAfter: 1200,
+        bestPvUci: const ['d1d8', 'e2e8', 'e1e8'],
+        refutationPvUci: const ['e2e8', 'e1e8'],
+      );
+
+      expect(fact.motif, isNot(MotifType.missedMate));
+    });
+
+    test('blunder accelerating an existing forced mate still emits allows_mate',
+        () {
+      // White was getting mated in 5, but blunders into mate in 1.
+      const fenBefore = '3rr1k1/5ppp/8/8/8/8/4RPPP/6K1 w - - 0 1';
+      const fenAfter = '3rr1k1/5ppp/8/8/8/7P/4RPP1/6K1 b - - 0 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'h2h3',
+        sanMove: 'h3',
+        isWhiteMove: true,
+        classification: MoveClassification.blunder,
+        bestMoveUci: 'e2e8',
+        bestMoveSan: 'Rxe8+',
+        mateEvalBefore: -5,
+        mateEvalAfter: -1,
+        bestPvUci: const ['e2e8', 'd8e8'],
+        refutationPvUci: const ['d8d1', 'e2e1', 'e8e1'],
+      );
+
+      expect(fact.motif, MotifType.allowsMate);
+      expect(fact.mateIn, 1);
+    });
+
+    test(
+        'same-ray retreat between slider and enemy piece does not emit finds_discovered_attack',
+        () {
+      // White Rook on e1, White Queen on e4, Black King on e8.
+      // Retreating Qe4-e2 stays on the e-file, so Re1 is still blocked from Ke8.
+      const fenBefore = '4k3/8/8/8/4Q3/8/8/4R1K1 w - - 0 1';
+      const fenAfter = '4k3/8/8/8/8/8/4Q3/4R1K1 b - - 1 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'e4e2',
+        sanMove: 'Qe2+',
+        isWhiteMove: true,
+        classification: MoveClassification.best,
+        bestMoveUci: 'e4e2',
+        bestMoveSan: 'Qe2+',
+      );
+
+      expect(fact.motif, isNot(MotifType.findsDiscoveredAttack));
+    });
   });
 }
