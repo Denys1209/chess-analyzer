@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/db/app_database.dart';
@@ -5,6 +7,7 @@ import '../../data/remote/chesscom_api_client.dart';
 import '../../domain/coach/eco_book.dart';
 import '../../domain/coach/motif_detector.dart';
 import '../../domain/coach/template_realizer.dart';
+import '../../domain/engine/background_analysis_service.dart';
 import '../../domain/engine/game_analyzer.dart';
 import '../../domain/engine/stockfish_backend.dart';
 import '../../domain/engine/stockfish_isolate.dart';
@@ -362,16 +365,34 @@ class AnalysisState {
   }
 }
 
-/// Manages foreground game analysis execution, sequential batch review queues,
-/// progress reporting, and immediate cancellation.
+/// Provides the platform background keep-alive service (Android Foreground
+/// Service) so Stockfish analysis continues when switching to another app.
+final backgroundAnalysisServiceProvider =
+    Provider<BackgroundAnalysisService>((ref) {
+  return MethodChannelBackgroundAnalysisService();
+});
+
+/// Manages foreground/background game analysis execution, sequential batch
+/// review queues, progress reporting, and immediate cancellation.
 class AnalysisController extends StateNotifier<AnalysisState> {
-  AnalysisController(this._ref) : super(const AnalysisState());
+  AnalysisController(this._ref)
+      : _bgService = _ref.read(backgroundAnalysisServiceProvider),
+        super(const AnalysisState()) {
+    _bgService.setCancelHandler(cancelAnalysis);
+  }
 
   final Ref _ref;
+  final BackgroundAnalysisService _bgService;
   GameAnalyzer? _activeAnalyzer;
   bool _isStarting = false;
   bool _cancelRequested = false;
   bool _batchCancelled = false;
+
+  static bool _shouldPushNotificationUpdate(AnalysisProgress progress) {
+    return progress.currentPly <= 1 ||
+        progress.currentPly == progress.totalPlies ||
+        progress.currentPly % 4 == 0;
+  }
 
   /// Starts analyzing [game] in the foreground, updating state with live
   /// [AnalysisProgress] events.
@@ -399,8 +420,15 @@ class AnalysisController extends StateNotifier<AnalysisState> {
       );
     }
 
+    final bgService = _ref.read(backgroundAnalysisServiceProvider);
+    final gameTitle = '${game.whitePlayer} vs ${game.blackPlayer}';
     GameAnalyzer? analyzer;
     try {
+      await bgService.start(
+        title: 'Analyzing $gameTitle',
+        body: 'Preparing Stockfish (${speed.label})...',
+      );
+
       final db = _ref.read(appDatabaseProvider);
       final engine = _ref.read(chessEngineProvider);
       final ecoBook = await _ref.read(ecoBookProvider.future);
@@ -425,6 +453,17 @@ class AnalysisController extends StateNotifier<AnalysisState> {
         onProgress: (progress) {
           if (mounted && !_cancelRequested) {
             state = state.copyWith(progress: progress);
+            if (_shouldPushNotificationUpdate(progress)) {
+              unawaited(
+                bgService.updateProgress(
+                  title: 'Analyzing $gameTitle',
+                  body:
+                      'Ply ${progress.currentPly} / ${progress.totalPlies} (${speed.label})',
+                  current: progress.currentPly,
+                  max: progress.totalPlies,
+                ),
+              );
+            }
           }
         },
       );
@@ -446,6 +485,7 @@ class AnalysisController extends StateNotifier<AnalysisState> {
           _activeAnalyzer = null;
         }
       }
+      await bgService.stop();
       _isStarting = false;
       _cancelRequested = false;
       _batchCancelled = false;
@@ -566,88 +606,123 @@ class AnalysisController extends StateNotifier<AnalysisState> {
       );
     }
 
-    final db = _ref.read(appDatabaseProvider);
-    final engine = _ref.read(chessEngineProvider);
-    final ecoBook = await _ref.read(ecoBookProvider.future);
+    final bgService = _ref.read(backgroundAnalysisServiceProvider);
+    try {
+      await bgService.start(
+        title: 'Batch Review · Game 1 of ${queue.length}',
+        body: 'Starting (${speed.label})...',
+      );
 
-    if (!mounted || _cancelRequested || _batchCancelled) {
-      return;
-    }
+      final db = _ref.read(appDatabaseProvider);
+      final engine = _ref.read(chessEngineProvider);
+      final ecoBook = await _ref.read(ecoBookProvider.future);
 
-    var failedCount = 0;
-    String? lastError;
-
-    for (var i = 0; i < queue.length; i++) {
       if (!mounted || _cancelRequested || _batchCancelled) {
-        break;
+        return;
       }
 
-      final game = queue[i];
-      final queueIndex = i + 1;
+      var failedCount = 0;
+      String? lastError;
 
-      if (mounted) {
-        state = state.copyWith(
-          progress: AnalysisProgress(
-            gameId: game.id,
-            currentPly: 0,
-            totalPlies: 1,
+      for (var i = 0; i < queue.length; i++) {
+        if (!mounted || _cancelRequested || _batchCancelled) {
+          break;
+        }
+
+        final game = queue[i];
+        final queueIndex = i + 1;
+        final batchTitle = 'Batch Review · Game $queueIndex of ${queue.length}';
+
+        if (mounted) {
+          state = state.copyWith(
+            progress: AnalysisProgress(
+              gameId: game.id,
+              currentPly: 0,
+              totalPlies: 1,
+            ),
+            queueIndex: queueIndex,
+            queueTotal: queue.length,
+            speed: speed,
+          );
+        }
+
+        unawaited(
+          bgService.updateProgress(
+            title: batchTitle,
+            body:
+                '${game.whitePlayer} vs ${game.blackPlayer} (${speed.label})',
+            current: 0,
+            max: 0,
           ),
-          queueIndex: queueIndex,
-          queueTotal: queue.length,
-          speed: speed,
         );
-      }
 
-      GameAnalyzer? analyzer;
-      try {
-        analyzer = GameAnalyzer(
-          database: db,
-          engine: engine,
-          ecoBook: ecoBook,
-          motifDetector: _ref.read(motifDetectorProvider),
-          pgnParseRunner: _ref.read(pgnParseRunnerProvider),
-        );
-        _activeAnalyzer = analyzer;
+        GameAnalyzer? analyzer;
+        try {
+          analyzer = GameAnalyzer(
+            database: db,
+            engine: engine,
+            ecoBook: ecoBook,
+            motifDetector: _ref.read(motifDetectorProvider),
+            pgnParseRunner: _ref.read(pgnParseRunnerProvider),
+          );
+          _activeAnalyzer = analyzer;
 
-        await analyzer.analyzeGame(
-          game,
-          depth: speed.depth,
-          movetimeMs: speed.movetimeMs,
-          onProgress: (progress) {
-            if (mounted && !_cancelRequested && !_batchCancelled) {
-              state = state.copyWith(
-                progress: progress,
-                queueIndex: queueIndex,
-                queueTotal: queue.length,
-                speed: speed,
-              );
+          await analyzer.analyzeGame(
+            game,
+            depth: speed.depth,
+            movetimeMs: speed.movetimeMs,
+            onProgress: (progress) {
+              if (mounted && !_cancelRequested && !_batchCancelled) {
+                state = state.copyWith(
+                  progress: progress,
+                  queueIndex: queueIndex,
+                  queueTotal: queue.length,
+                  speed: speed,
+                );
+                if (_shouldPushNotificationUpdate(progress)) {
+                  unawaited(
+                    bgService.updateProgress(
+                      title: batchTitle,
+                      body:
+                          '${game.whitePlayer} vs ${game.blackPlayer} · Ply ${progress.currentPly}/${progress.totalPlies} (${speed.label})',
+                      current: progress.currentPly,
+                      max: progress.totalPlies,
+                    ),
+                  );
+                }
+              }
+            },
+          );
+
+          if (mounted && !_cancelRequested && !_batchCancelled) {
+            _ref.invalidate(gameMovesProvider(game.id));
+          }
+        } catch (e) {
+          if (!_cancelRequested && !_batchCancelled) {
+            failedCount++;
+            lastError = '$e';
+          }
+        } finally {
+          if (analyzer != null) {
+            await analyzer.dispose();
+            if (identical(_activeAnalyzer, analyzer)) {
+              _activeAnalyzer = null;
             }
-          },
-        );
-
-        if (mounted && !_cancelRequested && !_batchCancelled) {
-          _ref.invalidate(gameMovesProvider(game.id));
-        }
-      } catch (e) {
-        if (!_cancelRequested && !_batchCancelled) {
-          failedCount++;
-          lastError = '$e';
-        }
-      } finally {
-        if (analyzer != null) {
-          await analyzer.dispose();
-          if (identical(_activeAnalyzer, analyzer)) {
-            _activeAnalyzer = null;
           }
         }
       }
-    }
 
-    if (mounted && !_cancelRequested && !_batchCancelled && failedCount > 0) {
-      final summary = failedCount == 1
-          ? '1 game failed during batch review: $lastError'
-          : '$failedCount of ${queue.length} games failed during batch review. Last error: $lastError';
-      state = state.copyWith(errorMessage: summary);
+      if (mounted &&
+          !_cancelRequested &&
+          !_batchCancelled &&
+          failedCount > 0) {
+        final summary = failedCount == 1
+            ? '1 game failed during batch review: $lastError'
+            : '$failedCount of ${queue.length} games failed during batch review. Last error: $lastError';
+        state = state.copyWith(errorMessage: summary);
+      }
+    } finally {
+      await bgService.stop();
     }
   }
 
@@ -681,6 +756,8 @@ class AnalysisController extends StateNotifier<AnalysisState> {
     _cancelRequested = true;
     _batchCancelled = true;
     _activeAnalyzer?.cancel();
+    _bgService.setCancelHandler(null);
+    unawaited(_bgService.stop());
     super.dispose();
   }
 }
