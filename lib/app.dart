@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'presentation/screens/home_screen.dart';
 import 'presentation/screens/insights_screen.dart';
+import 'presentation/screens/learning_screen.dart';
 import 'presentation/theme/app_palette.dart';
 
 /// Root application widget with dark Material 3 styling.
@@ -131,7 +132,7 @@ class ChessAnalyzerApp extends StatelessWidget {
   }
 }
 
-/// Top-level 2-tab navigation shell switching between Games and Insights.
+/// Top-level 3-tab navigation shell switching between Games, Learning, and Insights.
 class MainNavigationShell extends StatefulWidget {
   const MainNavigationShell({super.key, this.initialIndex = 0});
 
@@ -158,6 +159,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
         index: _selectedIndex,
         children: const [
           HomeScreen(),
+          LearningScreen(),
           InsightsScreen(),
         ],
       ),
@@ -182,6 +184,12 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                 icon: Icon(Icons.sports_esports_outlined),
                 selectedIcon: Icon(Icons.sports_esports_rounded),
                 label: 'Games',
+              ),
+              NavigationDestination(
+                key: Key('nav_learning'),
+                icon: Icon(Icons.school_outlined),
+                selectedIcon: Icon(Icons.school_rounded),
+                label: 'Learning',
               ),
               NavigationDestination(
                 key: Key('nav_insights'),
