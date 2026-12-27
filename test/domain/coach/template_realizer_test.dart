@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:chess_analyzer/domain/coach/template_realizer.dart';
 import 'package:chess_analyzer/domain/models/motif_fact.dart';
 import 'package:chess_analyzer/domain/models/move_classification.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -13,12 +16,108 @@ void main() {
       realizer = await TemplateRealizer.fromAsset();
     });
 
-    test('loads bundled coach_templates.json with >= 3 variations per key', () {
-      expect(realizer.keys, isNotEmpty);
+    test(
+        'bundled coach_templates.json has valid prefixes, >= 3 variations per key, and zero leaked placeholders',
+        () async {
+      final rawJson =
+          await rootBundle.loadString(TemplateRealizer.defaultAssetPath);
+      final decoded = jsonDecode(rawJson) as Map<String, dynamic>;
+
+      expect(decoded, isNotEmpty);
       expect(realizer.keys, contains('book:book'));
       expect(realizer.keys, contains('blunder:hangs_piece'));
       expect(realizer.keys, contains('best:finds_fork'));
       expect(realizer.keys, contains('default:default'));
+
+      final validPrefixes = <String>{
+        'default',
+        ...MoveClassification.values.map((c) => c.dbValue),
+      };
+      final placeholderPattern = RegExp(r'\{[a-zA-Z0-9_]+\}');
+
+      for (final entry in decoded.entries) {
+        final key = entry.key;
+        final parts = key.split(':');
+        expect(
+          parts.length,
+          2,
+          reason: 'Template key "$key" must follow "<prefix>:<motif>" format',
+        );
+        expect(
+          validPrefixes.contains(parts.first),
+          isTrue,
+          reason:
+              'Template key "$key" has invalid/orphaned prefix "${parts.first}"',
+        );
+
+        final variants = entry.value;
+        expect(
+          variants,
+          isA<List<dynamic>>(),
+          reason: 'Template key "$key" must map to a list of strings',
+        );
+        final list = (variants as List<dynamic>)
+            .whereType<String>()
+            .map((v) => v.trim())
+            .where((v) => v.isNotEmpty)
+            .toList();
+        expect(
+          list.length,
+          greaterThanOrEqualTo(3),
+          reason: 'Template key "$key" must have >= 3 non-empty variations',
+        );
+
+        // Verify realizing every variation of this key leaks zero {placeholder}
+        // tokens.
+        final singleKeyRealizer = TemplateRealizer(<String, List<String>>{
+          'default:default': list,
+        });
+        for (var i = 0; i < list.length; i++) {
+          final rendered = singleKeyRealizer.realize(
+            classification: MoveClassification.best,
+            fact: const MotifFact(
+              motif: MotifType.positionalFallback,
+              piece: 'N',
+              square: 'e5',
+              targetPiece: 'Q',
+              targetSquare: 'd7',
+              secondaryTargetPiece: 'R',
+              secondaryTargetSquare: 'f7',
+              mateIn: 2,
+              materialDelta: 3,
+              playedSan: 'Ne5',
+              bestSan: 'Nd5',
+              positionalTag: PositionalTags.castled,
+              openingName: 'Sicilian Defense',
+              ecoCode: 'B20',
+            ),
+            gameId: 0,
+            ply: i,
+          );
+          expect(rendered, isNotEmpty, reason: 'Empty render for $key[$i]');
+          expect(
+            placeholderPattern.hasMatch(rendered),
+            isFalse,
+            reason: 'Leaked placeholder in $key[$i]: $rendered',
+          );
+          expect(
+            rendered.contains('{') || rendered.contains('}'),
+            isFalse,
+            reason: 'Stray brace in $key[$i]: $rendered',
+          );
+        }
+      }
+
+      // Verify blunder:discovered_attack copy never praises a blunder.
+      final blunderDiscovered =
+          (decoded['blunder:discovered_attack'] as List<dynamic>).cast<String>();
+      for (final variant in blunderDiscovered) {
+        expect(
+          variant.toLowerCase(),
+          isNot(contains('unleashes')),
+          reason: 'Contradictory blunder copy: $variant',
+        );
+      }
     });
 
     test('selects variants deterministically via (gameId * 31 + ply) % len', () {
