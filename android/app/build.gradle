@@ -65,12 +65,20 @@ android {
         versionName flutterVersionName
     }
 
+    packagingOptions {
+        jniLibs {
+            excludes += ['**/libmultistockfish_chess.so', '**/libmultistockfish_variant.so']
+        }
+    }
+
     signingConfigs {
         release {
             if (keystorePropertiesFile.exists()) {
                 keyAlias keystoreProperties.getProperty('keyAlias')
                 keyPassword keystoreProperties.getProperty('keyPassword')
-                storeFile file(keystoreProperties.getProperty('storeFile'))
+                if (keystoreProperties['storeFile'] != null) {
+                    storeFile file(keystoreProperties['storeFile'])
+                }
                 storePassword keystoreProperties.getProperty('storePassword')
             }
         }
@@ -80,7 +88,9 @@ android {
         release {
             // Uses release keystore from `android/key.properties` when present;
             // gracefully falls back to debug signing for local development builds.
-            signingConfig keystorePropertiesFile.exists()
+            def hasReleaseKeystore = keystorePropertiesFile.exists() &&
+                    keystoreProperties['storeFile'] != null
+            signingConfig hasReleaseKeystore
                     ? signingConfigs.release
                     : signingConfigs.debug
             minifyEnabled true

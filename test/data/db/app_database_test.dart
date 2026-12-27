@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:chess_analyzer/data/db/app_database.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 GamesCompanion _sampleGame({
   required String url,
@@ -297,6 +301,124 @@ void main() {
 
       await db.setSetting('custom_key', 'custom_val');
       expect(await db.getSetting('custom_key'), 'custom_val');
+    });
+
+    test(
+        'migrates schema v1 -> v2 creating app_settings, secondary indexes, and resetting stale running games',
+        () async {
+      final tempDir =
+          Directory.systemTemp.createTempSync('chess_analyzer_v1_v2_test_');
+      addTearDown(() {
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      });
+
+      final dbFile = File(p.join(tempDir.path, 'legacy_v1.sqlite'));
+      final rawDb = sqlite3.sqlite3.open(dbFile.path);
+      try {
+        // Seed a schema v1 database (games + moves only, no app_settings, no secondary indexes).
+        rawDb.execute('PRAGMA user_version = 1;');
+        rawDb.execute('''
+          CREATE TABLE games (
+            id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+            chesscom_url TEXT NOT NULL UNIQUE,
+            username TEXT NOT NULL,
+            user_color TEXT NOT NULL,
+            white_player TEXT NOT NULL,
+            black_player TEXT NOT NULL,
+            white_rating INTEGER NOT NULL,
+            black_rating INTEGER NOT NULL,
+            result TEXT NOT NULL,
+            time_control TEXT NOT NULL,
+            time_class TEXT NOT NULL,
+            opening_name TEXT NULL,
+            eco_code TEXT NULL,
+            played_at INTEGER NOT NULL,
+            pgn TEXT NOT NULL,
+            analysis_status TEXT NOT NULL DEFAULT 'pending',
+            white_accuracy REAL NULL,
+            black_accuracy REAL NULL
+          );
+        ''');
+        rawDb.execute('''
+          CREATE TABLE moves (
+            id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+            game_id INTEGER NOT NULL REFERENCES games (id) ON DELETE CASCADE,
+            ply INTEGER NOT NULL,
+            fen_before TEXT NOT NULL,
+            fen_after TEXT NOT NULL,
+            uci_move TEXT NOT NULL,
+            san_move TEXT NOT NULL,
+            best_move_uci TEXT NULL,
+            best_move_san TEXT NULL,
+            cp_eval_before INTEGER NULL,
+            mate_eval_before INTEGER NULL,
+            cp_eval_after INTEGER NULL,
+            mate_eval_after INTEGER NULL,
+            second_best_cp INTEGER NULL,
+            second_best_mate INTEGER NULL,
+            best_pv_uci TEXT NULL,
+            refutation_pv_uci TEXT NULL,
+            win_pct_drop REAL NOT NULL,
+            move_accuracy REAL NOT NULL,
+            classification TEXT NOT NULL,
+            motif_facts_json TEXT NULL
+          );
+        ''');
+        rawDb.execute('''
+          INSERT INTO games (
+            chesscom_url, username, user_color, white_player, black_player,
+            white_rating, black_rating, result, time_control, time_class,
+            played_at, pgn, analysis_status
+          ) VALUES
+            ('https://www.chess.com/game/live/v1-running', 'hikaru', 'white',
+             'Hikaru', 'Carlsen', 3300, 3320, '1-0', '180', 'blitz',
+             1700000100, '1. e4 e5 1-0', 'running'),
+            ('https://www.chess.com/game/live/v1-done', 'hikaru', 'white',
+             'Hikaru', 'Nepo', 3300, 3260, '1-0', '180', 'blitz',
+             1700000200, '1. d4 d5 1-0', 'done');
+        ''');
+      } finally {
+        rawDb.dispose();
+      }
+
+      // Open AppDatabase over the v1 SQLite file to trigger onUpgrade + beforeOpen.
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final migratedDb = AppDatabase(NativeDatabase(dbFile));
+      addTearDown(migratedDb.close);
+
+      // Schema version upgraded to 2.
+      final versionRow =
+          await migratedDb.customSelect('PRAGMA user_version').getSingle();
+      expect(versionRow.read<int>('user_version'), 2);
+
+      // app_settings table created and usable.
+      await migratedDb.setLastUsername('Hikaru');
+      expect(await migratedDb.getLastUsername(), 'hikaru');
+
+      // Secondary indexes created by onUpgrade.
+      final indexRows = await migratedDb.customSelect(
+        "SELECT name FROM sqlite_master WHERE type = 'index' "
+        "AND name IN ('idx_moves_game_ply', 'idx_games_user_played')",
+      ).get();
+      expect(
+        indexRows.map((r) => r.read<String>('name')).toSet(),
+        containsAll(['idx_moves_game_ply', 'idx_games_user_played']),
+      );
+
+      // Stale 'running' row reset to 'pending' by beforeOpen; 'done' preserved.
+      final games = await migratedDb.getGamesForUser('hikaru');
+      expect(games, hasLength(2));
+      final byUrl = {for (final g in games) g.chesscomUrl: g};
+      expect(
+        byUrl['https://www.chess.com/game/live/v1-running']!.analysisStatus,
+        'pending',
+      );
+      expect(
+        byUrl['https://www.chess.com/game/live/v1-done']!.analysisStatus,
+        'done',
+      );
     });
   });
 }

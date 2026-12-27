@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:chess_analyzer/data/db/app_database.dart';
@@ -343,15 +344,13 @@ void main() {
     });
 
     test('throws ChessComApiException when request exceeds timeout', () async {
-      final mockClient = MockClient((_) async {
-        await Future<void>.delayed(const Duration(milliseconds: 200));
-        return http.Response('{}', 200);
-      });
+      final neverCompletes = Completer<http.Response>();
+      final mockClient = MockClient((_) => neverCompletes.future);
 
       final api = ChessComApiClient(
         httpClient: mockClient,
         sendUserAgentHeader: true,
-        requestTimeout: const Duration(milliseconds: 20),
+        requestTimeout: const Duration(milliseconds: 1),
       );
 
       await expectLater(
@@ -364,6 +363,43 @@ void main() {
           ),
         ),
       );
+    });
+
+    test('validates archiveOffset and monthsToFetch arguments', () async {
+      final api = ChessComApiClient(
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+        sendUserAgentHeader: true,
+      );
+
+      await expectLater(
+        () => api.fetchGames('hikaru', archiveOffset: -1),
+        throwsArgumentError,
+      );
+      await expectLater(
+        () => api.fetchGames('hikaru', monthsToFetch: 0),
+        throwsArgumentError,
+      );
+      await expectLater(
+        () => api.fetchGames('hikaru', monthsToFetch: -2),
+        throwsArgumentError,
+      );
+    });
+
+    test('returns empty ChessComFetchResult when player has no archives',
+        () async {
+      final api = ChessComApiClient(
+        httpClient: MockClient(
+          (_) async => http.Response(jsonEncode({'archives': []}), 200),
+        ),
+        sendUserAgentHeader: true,
+      );
+
+      final result = await api.fetchGames('brandnewplayer');
+      expect(result.games, isEmpty);
+      expect(result.fetchedArchiveCount, 0);
+      expect(result.totalArchiveCount, 0);
+      expect(result.nextArchiveOffset, 0);
+      expect(result.hasMoreArchives, isFalse);
     });
 
     test('rejects archive URLs that are not HTTPS on api.chess.com', () async {
