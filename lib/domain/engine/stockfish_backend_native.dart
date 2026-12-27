@@ -1,25 +1,35 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:isolate';
+
+import 'package:multistockfish/multistockfish.dart';
 
 import '../../core/utils/win_probability.dart';
 import 'stockfish_isolate.dart';
 
 /// Native (Android/iOS/Desktop) engine factory.
 ///
-/// Spawns a dedicated background [Isolate] speaking full UCI protocol
-/// (`uci`, `setoption name Threads value 2`, `setoption name Hash value 32`,
-/// `setoption name MultiPV value 2`, `isready`, `position fen ...`,
-/// `go depth 15 movetime 250`, `stop`, `quit`).
+/// On **Android and iOS**, uses real on-device **Stockfish 19 (NNUE)** via
+/// `multistockfish` (`StockfishFlavor.light`, bundled ~1 MB NNUE, 100% offline)
+/// running on its own native C++ threads and speaking full UCI protocol
+/// (`Threads 2`, `Hash 32`, `MultiPV 2`, `go depth 15 movetime 250`).
 ///
-/// Native Stockfish FFI integration hook:
-/// `pub.dev/packages/stockfish` currently pins `sdk: <3.0.0` and
-/// `multistockfish` requires `sdk: ^3.7.0`, neither of which resolves on
-/// Dart 3.2.1. To bind a compiled Stockfish C++ shared library (`libstockfish.so`
-/// on Android / `stockfish.framework` on iOS), replace `_isolateEntryPoint`
-/// with a `dart:ffi` DynamicLibrary binding that forwards UCI commands to
-/// `stockfish_stdin` and streams `stockfish_stdout` lines back through
-/// `replyPort.send(line)`.
+/// On **Desktop (Windows/Linux/macOS)** — where `multistockfish` does not ship
+/// desktop binaries — falls back to [IsolateUciTransport] running the 2-ply
+/// heuristic responder in a dedicated Dart [Isolate] so desktop runs and unit
+/// tests continue working out of the box.
 ChessEngine createBackendChessEngine() {
+  if (Platform.isAndroid || Platform.isIOS) {
+    return StockfishIsolateEngine(
+      transport: MultiStockfishUciTransport(flavor: StockfishFlavor.light),
+      threads: 2,
+      hashMb: 32,
+      multiPv: 2,
+      isFallback: false,
+      engineLabel: 'Stockfish 19 (NNUE)',
+    );
+  }
+
   return StockfishIsolateEngine(
     transport: IsolateUciTransport(),
     threads: 2,
@@ -28,6 +38,123 @@ ChessEngine createBackendChessEngine() {
     isFallback: true,
     engineLabel: 'Heuristic Fallback (2-ply)',
   );
+}
+
+/// [UciTransport] backed by the native C++ Stockfish engine from
+/// `package:multistockfish` (Android & iOS).
+///
+/// Lazily starts [Stockfish.create] on the first [send] call so merely
+/// constructing the provider does not spawn native threads until analysis
+/// actually starts.
+class MultiStockfishUciTransport implements UciTransport {
+  MultiStockfishUciTransport({
+    this.flavor = StockfishFlavor.light,
+    Future<Stockfish> Function(StockfishFlavor flavor)? createEngine,
+  }) : _createEngine = createEngine ?? _defaultCreateEngine;
+
+  final StockfishFlavor flavor;
+  final Future<Stockfish> Function(StockfishFlavor flavor) _createEngine;
+
+  final StreamController<String> _linesController =
+      StreamController<String>.broadcast();
+  final List<String> _pendingCommands = <String>[];
+
+  Future<void>? _startFuture;
+  Stockfish? _stockfish;
+  StreamSubscription<String>? _stdoutSub;
+  bool _disposed = false;
+
+  static Future<Stockfish> _defaultCreateEngine(StockfishFlavor flavor) {
+    return Stockfish.create(flavor: flavor);
+  }
+
+  @override
+  Stream<String> get lines => _linesController.stream;
+
+  void _ensureStarted() {
+    if (_startFuture != null || _disposed) return;
+    _startFuture = _doStart();
+  }
+
+  Future<void> _doStart() async {
+    try {
+      final engine = await _createEngine(flavor);
+      if (_disposed) {
+        await engine.dispose();
+        return;
+      }
+      _stockfish = engine;
+      _stdoutSub = engine.stdout.listen(
+        (line) {
+          if (!_linesController.isClosed) {
+            _linesController.add(line);
+          }
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (!_linesController.isClosed) {
+            _linesController.addError(error, stackTrace);
+          }
+        },
+      );
+
+      for (final cmd in _pendingCommands) {
+        _writeToEngine(engine, cmd);
+      }
+      _pendingCommands.clear();
+    } catch (error, stackTrace) {
+      _pendingCommands.clear();
+      if (!_linesController.isClosed) {
+        _linesController.addError(error, stackTrace);
+      }
+    }
+  }
+
+  void _writeToEngine(Stockfish engine, String command) {
+    if (_disposed) return;
+    if (engine.state.value != StockfishState.ready) return;
+    engine.stdin = command;
+  }
+
+  @override
+  void send(String command) {
+    if (_disposed) return;
+    // Let [dispose] handle native Stockfish shutdown cleanly via
+    // `Stockfish.dispose()` so its reader thread drains the pipe properly.
+    if (command.trim() == 'quit') return;
+
+    final engine = _stockfish;
+    if (engine != null) {
+      _writeToEngine(engine, command);
+    } else {
+      _pendingCommands.add(command);
+      _ensureStarted();
+    }
+  }
+
+  @override
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _pendingCommands.clear();
+    final startFuture = _startFuture;
+    if (startFuture != null) {
+      try {
+        await startFuture;
+      } catch (_) {
+        // Ignore startup errors during teardown.
+      }
+    }
+    await _stdoutSub?.cancel();
+    _stdoutSub = null;
+    final engine = _stockfish;
+    _stockfish = null;
+    if (engine != null) {
+      await engine.dispose();
+    }
+    if (!_linesController.isClosed) {
+      await _linesController.close();
+    }
+  }
 }
 
 /// [UciTransport] running a UCI responder inside a dedicated Dart [Isolate].

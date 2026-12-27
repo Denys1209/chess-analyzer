@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:chess_analyzer/data/db/app_database.dart';

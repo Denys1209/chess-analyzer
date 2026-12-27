@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:chess_analyzer/domain/engine/stockfish_backend.dart';
+import 'package:chess_analyzer/domain/engine/stockfish_backend_native.dart';
 import 'package:chess_analyzer/domain/engine/stockfish_isolate.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -316,6 +317,47 @@ void main() {
       await expectLater(future, throwsA(isA<EngineCancelledException>()));
 
       await engine.dispose();
+    });
+  });
+
+  group('MultiStockfishUciTransport', () {
+    test('starts lazily and propagates native creation failure cleanly', () async {
+      var createCalls = 0;
+      final transport = MultiStockfishUciTransport(
+        createEngine: (_) async {
+          createCalls++;
+          throw StateError('Simulated native Stockfish init failure');
+        },
+      );
+
+      // Merely constructing the transport does not spawn native threads.
+      expect(createCalls, 0);
+
+      final engine = StockfishIsolateEngine(
+        transport: transport,
+        engineLabel: 'Stockfish 19 (NNUE)',
+      );
+
+      await expectLater(engine.initialize(), throwsA(isA<StateError>()));
+      expect(createCalls, 1);
+
+      // Sending quit or disposing after failure is safe and idempotent.
+      await engine.dispose();
+      await transport.dispose();
+    });
+
+    test('ignores quit command and disposes cleanly if never started', () async {
+      var createCalls = 0;
+      final transport = MultiStockfishUciTransport(
+        createEngine: (_) async {
+          createCalls++;
+          throw StateError('Should not be called');
+        },
+      );
+
+      transport.send('quit');
+      expect(createCalls, 0);
+      await transport.dispose();
     });
   });
 }

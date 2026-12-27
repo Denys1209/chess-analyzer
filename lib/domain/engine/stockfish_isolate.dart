@@ -230,7 +230,10 @@ class StockfishIsolateEngine implements ChessEngine {
 
   Future<void> _doInitialize() async {
     try {
-      _lineSub = _transport.lines.listen(_handleLine);
+      _lineSub = _transport.lines.listen(
+        _handleLine,
+        onError: _handleTransportError,
+      );
 
       _uciOkCompleter = Completer<void>();
       _transport.send('uci');
@@ -376,6 +379,21 @@ class StockfishIsolateEngine implements ChessEngine {
       _activeParser = null;
       _evalCompleter = null;
       completer.complete(parser.buildResult());
+    }
+  }
+
+  void _handleTransportError(Object error, StackTrace stackTrace) {
+    if (_uciOkCompleter != null && !_uciOkCompleter!.isCompleted) {
+      _uciOkCompleter!.completeError(error, stackTrace);
+    }
+    if (_readyOkCompleter != null && !_readyOkCompleter!.isCompleted) {
+      _readyOkCompleter!.completeError(error, stackTrace);
+    }
+    final evalCompleter = _evalCompleter;
+    _evalCompleter = null;
+    _activeParser = null;
+    if (evalCompleter != null && !evalCompleter.isCompleted) {
+      evalCompleter.completeError(error, stackTrace);
     }
   }
 
