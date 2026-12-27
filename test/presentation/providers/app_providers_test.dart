@@ -689,6 +689,96 @@ void main() {
       expect(finalState.errorMessage, contains('1 game failed'));
       expect(finalState.errorMessage, contains('Simulated game 2 crash'));
     });
+
+    test(
+        'AnalysisController.analyzeLatestUnreviewed passes Fast and Deep depth/movetime budgets and exposes speed state',
+        () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/speed1',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Opp1',
+          whiteRating: 3300,
+          blackRating: 3200,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 100,
+          pgn: '1. e4 e5 1-0',
+        ),
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/speed2',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Opp2',
+          whiteRating: 3300,
+          blackRating: 3200,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 200,
+          pgn: '1. d4 d5 1-0',
+        ),
+      ]);
+
+      final engine = _CountingTestEngine();
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          ecoBookProvider.overrideWith((ref) async => EcoBook.empty()),
+          pgnParseRunnerProvider.overrideWithValue(
+            (pgn) async => GameAnalyzer.parsePgnMainline(pgn),
+          ),
+          chessEngineProvider.overrideWithValue(engine),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final observedSpeeds = <AnalysisSpeed?>[];
+      final sub = container.listen(
+        analysisControllerProvider,
+        (_, next) => observedSpeeds.add(next.speed),
+      );
+      addTearDown(sub.close);
+
+      final controller = container.read(analysisControllerProvider.notifier);
+
+      // Run 1 game with AnalysisSpeed.fast (depth 12, movetime 100ms).
+      await controller.analyzeLatestUnreviewed(
+        username: 'hikaru',
+        count: 1,
+        speed: AnalysisSpeed.fast,
+      );
+      expect(engine.recordedBudgets, isNotEmpty);
+      expect(
+        engine.recordedBudgets.every((b) => b.depth == 12 && b.movetimeMs == 100),
+        isTrue,
+      );
+      expect(observedSpeeds, contains(AnalysisSpeed.fast));
+      expect(container.read(analysisControllerProvider).speed, isNull);
+
+      // Run next game with AnalysisSpeed.deep (depth 18, movetime 500ms).
+      engine.recordedBudgets.clear();
+      observedSpeeds.clear();
+      await controller.analyzeLatestUnreviewed(
+        username: 'hikaru',
+        count: 1,
+        speed: AnalysisSpeed.deep,
+      );
+      expect(engine.recordedBudgets, isNotEmpty);
+      expect(
+        engine.recordedBudgets.every((b) => b.depth == 18 && b.movetimeMs == 500),
+        isTrue,
+      );
+      expect(observedSpeeds, contains(AnalysisSpeed.deep));
+      expect(container.read(analysisControllerProvider).speed, isNull);
+    });
   });
 }
 
@@ -770,6 +860,8 @@ class _FailOnSecondInitEngine implements ChessEngine {
 
 class _CountingTestEngine implements ChessEngine {
   int initializeCalls = 0;
+  final List<({int depth, int movetimeMs})> recordedBudgets =
+      <({int depth, int movetimeMs})>[];
 
   @override
   Future<void> initialize() async {
@@ -782,6 +874,7 @@ class _CountingTestEngine implements ChessEngine {
     int depth = 15,
     int movetimeMs = 250,
   }) async {
+    recordedBudgets.add((depth: depth, movetimeMs: movetimeMs));
     return const EngineEval(
       bestMoveUci: 'e2e4',
       primary: EngineLine(rank: 1, cpWhite: 25, pvUci: ['e2e4', 'e7e5']),

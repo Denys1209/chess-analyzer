@@ -725,4 +725,15 @@ void main() {
       await transport.dispose();
     });
   });
+
+  group('recommendedMobileThreads', () {
+    test('scales half of logical cores clamped to [2, 6]', () {
+      expect(recommendedMobileThreads(1), 2);
+      expect(recommendedMobileThreads(2), 2);
+      expect(recommendedMobileThreads(4), 2);
+      expect(recommendedMobileThreads(8), 4);
+      expect(recommendedMobileThreads(12), 6);
+      expect(recommendedMobileThreads(16), 6);
+    });
+  });
 }

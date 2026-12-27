@@ -53,7 +53,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _showBatchReviewSheet(int unreviewedCount) async {
     if (unreviewedCount <= 0) return;
     final palette = AppPalette.of(context);
-    final selectedCount = await showModalBottomSheet<int>(
+    final selection =
+        await showModalBottomSheet<({int count, AnalysisSpeed speed})>(
       context: context,
       isScrollControlled: true,
       backgroundColor: palette.surface,
@@ -62,7 +63,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
       builder: (_) => _BatchReviewSheet(unreviewedCount: unreviewedCount),
     );
-    if (selectedCount != null && selectedCount > 0 && mounted) {
+    if (selection != null && selection.count > 0 && mounted) {
       final active = ref.read(activeUsernameProvider);
       final username = active.isNotEmpty
           ? active
@@ -71,7 +72,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       unawaited(
         ref.read(analysisControllerProvider.notifier).analyzeLatestUnreviewed(
               username: username,
-              count: selectedCount,
+              count: selection.count,
+              speed: selection.speed,
             ),
       );
     }
@@ -549,6 +551,7 @@ class _AnalysisProgressSection extends ConsumerWidget {
             progress: progress,
             queueIndex: analysisState.queueIndex,
             queueTotal: analysisState.queueTotal,
+            speed: analysisState.speed,
             onCancel: () =>
                 ref.read(analysisControllerProvider.notifier).cancelAnalysis(),
           ),
@@ -699,6 +702,7 @@ class _BatchReviewSheetState extends State<_BatchReviewSheet> {
 
   late final TextEditingController _countController;
   int? _parsedCount;
+  AnalysisSpeed _selectedSpeed = AnalysisSpeed.balanced;
 
   @override
   void initState() {
@@ -836,6 +840,33 @@ class _BatchReviewSheetState extends State<_BatchReviewSheet> {
                   isDense: true,
                 ),
               ),
+              const SizedBox(height: 16),
+              Text(
+                'Analysis Speed',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: palette.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  for (var i = 0; i < AnalysisSpeed.values.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 8),
+                    Expanded(
+                      child: _SpeedOptionCard(
+                        key: Key('batch_speed_${AnalysisSpeed.values[i].name}'),
+                        speed: AnalysisSpeed.values[i],
+                        isSelected: _selectedSpeed == AnalysisSpeed.values[i],
+                        onTap: () => setState(
+                          () => _selectedSpeed = AnalysisSpeed.values[i],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
@@ -843,7 +874,9 @@ class _BatchReviewSheetState extends State<_BatchReviewSheet> {
                 child: FilledButton.icon(
                   key: const Key('start_batch_review_button'),
                   onPressed: isValid
-                      ? () => Navigator.of(context).pop(effectiveCount)
+                      ? () => Navigator.of(context).pop(
+                            (count: effectiveCount, speed: _selectedSpeed),
+                          )
                       : null,
                   style: FilledButton.styleFrom(
                     backgroundColor: palette.emerald,
@@ -870,6 +903,75 @@ class _BatchReviewSheetState extends State<_BatchReviewSheet> {
   }
 }
 
+/// Selectable speed preset card inside [_BatchReviewSheet].
+class _SpeedOptionCard extends StatelessWidget {
+  const _SpeedOptionCard({
+    super.key,
+    required this.speed,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final AnalysisSpeed speed;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return Material(
+      color: isSelected
+          ? palette.emerald.withValues(alpha: 0.18)
+          : palette.background,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(
+          color: isSelected ? palette.emerald : palette.border,
+          width: isSelected ? 1.5 : 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 54),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  speed.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color:
+                        isSelected ? palette.emeraldLight : palette.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  speed.subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w500,
+                    color: isSelected ? palette.emeraldText : palette.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Foreground progress banner displayed while a game or batch queue is being
 /// analyzed.
 class _AnalysisProgressBanner extends StatelessWidget {
@@ -878,12 +980,14 @@ class _AnalysisProgressBanner extends StatelessWidget {
     required this.onCancel,
     this.queueIndex,
     this.queueTotal,
+    this.speed,
   });
 
   final AnalysisProgress progress;
   final VoidCallback onCancel;
   final int? queueIndex;
   final int? queueTotal;
+  final AnalysisSpeed? speed;
 
   @override
   Widget build(BuildContext context) {
@@ -928,29 +1032,92 @@ class _AnalysisProgressBanner extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (isBatch) ...[
-                      Text(
-                        'Batch Review · Game $currentGameIdx of $queueTotal',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: palette.sky,
-                        ),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              'Batch Review · Game $currentGameIdx of $queueTotal',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: palette.sky,
+                              ),
+                            ),
+                          ),
+                          if (speed != null) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              key: const Key('analysis_speed_badge'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: palette.sky.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: palette.sky.withValues(alpha: 0.45),
+                                ),
+                              ),
+                              child: Text(
+                                speed!.label,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: palette.sky,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 2),
                     ],
-                    Text(
-                      'Analyzing ply ${progress.currentPly} / ${progress.totalPlies} ($pct%)',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: isBatch ? 12 : 13,
-                        fontWeight: isBatch ? FontWeight.w500 : FontWeight.w600,
-                        color: isBatch
-                            ? palette.textSecondary
-                            : palette.textPrimary,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'Analyzing ply ${progress.currentPly} / ${progress.totalPlies} ($pct%)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: isBatch ? 12 : 13,
+                              fontWeight:
+                                  isBatch ? FontWeight.w500 : FontWeight.w600,
+                              color: isBatch
+                                  ? palette.textSecondary
+                                  : palette.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (!isBatch && speed != null) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            key: const Key('analysis_speed_badge'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: palette.sky.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: palette.sky.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Text(
+                              speed!.label,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: palette.sky,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ],
                 ),
