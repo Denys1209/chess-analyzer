@@ -28,12 +28,6 @@ class ClassificationStyle {
   /// for [classification].
   static ClassificationStyle of(MoveClassification classification) {
     return switch (classification) {
-      MoveClassification.brilliant => const ClassificationStyle(
-          color: Color(0xFF06B6D4),
-          foregroundColor: Color(0xFF082F49),
-          symbol: '!!',
-          label: 'Brilliant',
-        ),
       MoveClassification.great => const ClassificationStyle(
           color: Color(0xFF3B82F6),
           foregroundColor: Colors.white,

@@ -150,8 +150,8 @@ class GameAnalyzer {
       await _engine.initialize();
 
       final moveEntries = <MovesCompanion>[];
-      final whiteAccuracies = <double>[];
-      final blackAccuracies = <double>[];
+      final whiteWinPcts = <double>[50.0];
+      final allMoveAccuracies = <({bool isWhite, double accuracy})>[];
 
       EcoEntry? lastEcoMatch;
       EngineEval? cachedEvalBefore;
@@ -186,11 +186,8 @@ class GameAnalyzer {
           // Opening book shortcut: skip engine evaluation for known book plies.
           cachedEvalBefore = null;
           const acc = 100.0;
-          if (ply.isWhiteMove) {
-            whiteAccuracies.add(acc);
-          } else {
-            blackAccuracies.add(acc);
-          }
+          whiteWinPcts.add(50.0);
+          allMoveAccuracies.add((isWhite: ply.isWhiteMove, accuracy: acc));
 
           final bookMotif = _motifDetector.detect(
             fenBefore: ply.fenBefore,
@@ -296,11 +293,8 @@ class GameAnalyzer {
           opponentPrevWinPctDrop: prevWinPctDrop,
         );
 
-        if (ply.isWhiteMove) {
-          whiteAccuracies.add(acc);
-        } else {
-          blackAccuracies.add(acc);
-        }
+        whiteWinPcts.add(cpToWinPct(cpAfterWhite));
+        allMoveAccuracies.add((isWhite: ply.isWhiteMove, accuracy: acc));
 
         final bestMoveUci =
             evalBefore.bestMoveUci.isNotEmpty ? evalBefore.bestMoveUci : null;
@@ -364,8 +358,16 @@ class GameAnalyzer {
         return null;
       }
 
-      final whiteAvg = _averageAccuracy(whiteAccuracies);
-      final blackAvg = _averageAccuracy(blackAccuracies);
+      final whiteAvg = lichessGameAccuracy(
+        whiteWinPcts: whiteWinPcts,
+        moveAccuracies: allMoveAccuracies,
+        forWhite: true,
+      );
+      final blackAvg = lichessGameAccuracy(
+        whiteWinPcts: whiteWinPcts,
+        moveAccuracies: allMoveAccuracies,
+        forWhite: false,
+      );
 
       final missingOpeningName =
           game.openingName == null || game.openingName!.trim().isEmpty;
@@ -419,11 +421,5 @@ class GameAnalyzer {
   /// if the move cannot be parsed legally.
   static String? uciToSan(String fenBefore, String uciMove) {
     return uciToSanRules(fenBefore, uciMove);
-  }
-
-  static double _averageAccuracy(List<double> values) {
-    if (values.isEmpty) return 100.0;
-    final sum = values.fold<double>(0.0, (acc, v) => acc + v);
-    return (sum / values.length).clamp(0.0, 100.0).toDouble();
   }
 }

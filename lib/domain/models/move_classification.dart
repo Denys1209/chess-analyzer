@@ -1,7 +1,6 @@
 /// Deterministic classification assigned to each analyzed ply.
 enum MoveClassification {
   book(dbValue: 'book', symbol: '📖', label: 'Book'),
-  brilliant(dbValue: 'brilliant', symbol: '!!', label: 'Brilliant'),
   great(dbValue: 'great', symbol: '!', label: 'Great'),
   best(dbValue: 'best', symbol: '★', label: 'Best'),
   excellent(dbValue: 'excellent', symbol: '✓', label: 'Excellent'),
@@ -31,6 +30,11 @@ enum MoveClassification {
   /// Defaults to [MoveClassification.good] if [value] is unrecognized.
   static MoveClassification fromDbValue(String value) {
     final normalized = value.trim().toLowerCase();
+    // Backward compatibility for any legacy rows persisted before `brilliant`
+    // was removed.
+    if (normalized == 'brilliant') {
+      return MoveClassification.best;
+    }
     for (final item in MoveClassification.values) {
       if (item.dbValue == normalized) {
         return item;

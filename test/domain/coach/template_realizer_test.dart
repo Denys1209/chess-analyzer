@@ -285,10 +285,10 @@ void main() {
         );
       }
 
-      // Negative delta on brilliant sacrifice -> sacrifice phrasing, never "ahead by" or "wins".
+      // Negative delta on great move -> defensive/damage-limiting phrasing, never "ahead by" or "wins".
       for (var ply = 0; ply < 3; ply++) {
         final sacText = realizer.realize(
-          classification: MoveClassification.brilliant,
+          classification: MoveClassification.great,
           fact: const MotifFact(
             motif: MotifType.materialSwing,
             materialDelta: -2,
@@ -304,8 +304,8 @@ void main() {
           sacText.toLowerCase(),
           anyOf(
             contains('gives up'),
-            contains('invests'),
-            contains('sacrifices'),
+            contains('concedes'),
+            contains('limits the damage'),
           ),
         );
       }
@@ -386,8 +386,8 @@ void main() {
           ),
         ),
         (
-          '5. Brilliant sacrifice',
-          MoveClassification.brilliant,
+          '5. Great sacrifice',
+          MoveClassification.great,
           const MotifFact(
             motif: MotifType.materialSwing,
             materialDelta: 2,

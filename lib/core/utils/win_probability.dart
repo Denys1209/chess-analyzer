@@ -56,3 +56,74 @@ double moveAccuracy(double winPctDrop) {
   final raw = 103.1668 * math.exp(-0.04354 * clampedDrop) - 3.1669;
   return raw.clamp(0.0, 100.0).toDouble();
 }
+
+/// Computes game-level accuracy in `[0.0, 100.0]` using Lichess's open-source
+/// aggregation method: the average of the **volatility-weighted mean** and the
+/// **harmonic mean** of a player's per-move accuracies.
+///
+/// [whiteWinPcts] contains White's Win% starting from the initial position
+/// (`50.0`) followed by White's Win% after each ply (`length == plies + 1`).
+/// [moveAccuracies] contains each ply's `(isWhite, accuracy)` in ply order.
+double lichessGameAccuracy({
+  required List<double> whiteWinPcts,
+  required List<({bool isWhite, double accuracy})> moveAccuracies,
+  required bool forWhite,
+}) {
+  final totalPlies = moveAccuracies.length;
+  if (totalPlies == 0) return 100.0;
+
+  // Lichess sliding-window size: clamp(round(plies / 10), 2, 8).
+  final windowSize = (totalPlies / 10).round().clamp(2, 8);
+  final winSeries = whiteWinPcts.length >= totalPlies + 1
+      ? whiteWinPcts
+      : <double>[
+          ...whiteWinPcts,
+          ...List<double>.filled(
+            (totalPlies + 1) - whiteWinPcts.length,
+            whiteWinPcts.isEmpty ? 50.0 : whiteWinPcts.last,
+          ),
+        ];
+
+  double weightedSum = 0.0;
+  double totalWeight = 0.0;
+  double inverseSum = 0.0;
+  int playerMoveCount = 0;
+
+  for (var i = 0; i < totalPlies; i++) {
+    final entry = moveAccuracies[i];
+    if (entry.isWhite != forWhite) continue;
+
+    final end = math.max(windowSize, i + 2).clamp(1, winSeries.length);
+    final start = math.max(0, end - windowSize);
+    final sigma = _stdDev(winSeries, start, end);
+    final weight = sigma.clamp(0.5, 12.0);
+
+    final clampedAcc = entry.accuracy.clamp(0.0, 100.0);
+    weightedSum += weight * clampedAcc;
+    totalWeight += weight;
+    inverseSum += 1.0 / math.max(clampedAcc, 0.01);
+    playerMoveCount++;
+  }
+
+  if (playerMoveCount == 0 || totalWeight <= 0.0) return 100.0;
+
+  final weightedMean = weightedSum / totalWeight;
+  final harmonicMean = playerMoveCount / inverseSum;
+  return ((weightedMean + harmonicMean) / 2.0).clamp(0.0, 100.0).toDouble();
+}
+
+double _stdDev(List<double> values, int start, int end) {
+  final count = end - start;
+  if (count <= 1) return 0.0;
+  double sum = 0.0;
+  for (var i = start; i < end; i++) {
+    sum += values[i];
+  }
+  final mean = sum / count;
+  double varianceSum = 0.0;
+  for (var i = start; i < end; i++) {
+    final diff = values[i] - mean;
+    varianceSum += diff * diff;
+  }
+  return math.sqrt(varianceSum / count);
+}

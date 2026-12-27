@@ -14,11 +14,15 @@ void main() {
         expect(value.symbol, isNotEmpty);
         expect(value.label, isNotEmpty);
       }
-      expect(MoveClassification.brilliant.symbol, '!!');
       expect(MoveClassification.great.symbol, '!');
       expect(MoveClassification.inaccuracy.symbol, '?!');
       expect(MoveClassification.mistake.symbol, '?');
       expect(MoveClassification.blunder.symbol, '??');
+      // Legacy persisted 'brilliant' rows map cleanly to MoveClassification.best.
+      expect(
+        MoveClassification.fromDbValue('brilliant'),
+        MoveClassification.best,
+      );
       expect(
         MoveClassification.fromDbValue('unknown_value'),
         MoveClassification.good,
@@ -119,7 +123,7 @@ void main() {
       expect(pastBook, MoveClassification.best);
     });
 
-    test('priority 2: Brilliant (!!) for sound material sacrifice under 85% Win%',
+    test('sound material sacrifice classifies as Great or Best (no Brilliant)',
         () {
       // Classic Greek Gift sacrifice: White bishop on d3 captures h7 pawn (Bxh7+),
       // Black king on g8 can capture the bishop (Kxh7), losing 3 - 1 = 2 net material.
@@ -134,7 +138,8 @@ void main() {
         isTrue,
       );
 
-      final brilliant = MoveClassifier.classify(
+      // Sound only-move sacrifice with MultiPV gap >= 15% classifies as Great (!).
+      final onlyMoveSac = MoveClassifier.classify(
         ply: 17,
         fenBefore: greekGiftFen,
         uciMove: 'd3h7',
@@ -144,23 +149,22 @@ void main() {
         bestMoveUci: 'd3h7',
         multiPvWinPctGap: 20.0,
       );
-      expect(brilliant, MoveClassification.brilliant);
+      expect(onlyMoveSac, MoveClassification.great);
 
-      // Not Brilliant if already completely winning (>= 85% Win% before move);
-      // falls through to Great because MultiPV gap >= 15%.
-      final alreadyWinning = MoveClassifier.classify(
+      // Sound sacrifice without a >= 15% MultiPV gap classifies as Best.
+      final normalSac = MoveClassifier.classify(
         ply: 17,
         fenBefore: greekGiftFen,
         uciMove: 'd3h7',
         isWhiteMove: true,
         winPctDrop: 0.5,
-        preMoveWinPct: 88.0,
+        preMoveWinPct: 68.0,
         bestMoveUci: 'd3h7',
-        multiPvWinPctGap: 20.0,
+        multiPvWinPctGap: 5.0,
       );
-      expect(alreadyWinning, MoveClassification.great);
+      expect(normalSac, MoveClassification.best);
 
-      // Not Brilliant if winPctDrop >= 2.0 (unsound sacrifice).
+      // Unsound sacrifice classifies as Blunder.
       final unsound = MoveClassifier.classify(
         ply: 17,
         fenBefore: greekGiftFen,

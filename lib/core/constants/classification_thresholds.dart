@@ -3,13 +3,6 @@ abstract final class ClassificationThresholds {
   /// Maximum ply (inclusive) eligible for ECO opening book classification.
   static const int bookMaxPly = 16;
 
-  /// Maximum Win% drop (exclusive) for a sacrifice to qualify as Brilliant.
-  static const double brilliantMaxWinPctDrop = 2.0;
-
-  /// Maximum pre-move Win% (exclusive) for a Brilliant move (must not already
-  /// be completely winning before the sacrifice).
-  static const double brilliantMaxPreMoveWinPct = 85.0;
-
   /// Minimum MultiPV #1 vs #2 Win% gap (inclusive) for a Great (only) move.
   static const double greatMinMultiPvGap = 15.0;
 

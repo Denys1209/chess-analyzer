@@ -54,6 +54,114 @@ void main() {
       expect(moveAccuracy(20.0), closeTo(40.0, 0.3));
       expect(moveAccuracy(100.0), closeTo(0.0, 0.01));
     });
+
+    test('lichessGameAccuracy returns 100.0 for empty or perfect games', () {
+      expect(
+        lichessGameAccuracy(
+          whiteWinPcts: const [50.0],
+          moveAccuracies: const [],
+          forWhite: true,
+        ),
+        100.0,
+      );
+
+      expect(
+        lichessGameAccuracy(
+          whiteWinPcts: const [50.0, 50.0, 50.0, 50.0, 50.0],
+          moveAccuracies: const [
+            (isWhite: true, accuracy: 100.0),
+            (isWhite: false, accuracy: 100.0),
+            (isWhite: true, accuracy: 100.0),
+            (isWhite: false, accuracy: 100.0),
+          ],
+          forWhite: true,
+        ),
+        closeTo(100.0, 1e-6),
+      );
+    });
+
+    test('lichessGameAccuracy penalizes isolated blunders via harmonic mean',
+        () {
+      // 9 perfect White moves + 1 severe blunder (10% accuracy).
+      // Simple arithmetic mean would be 91.0%; Lichess harmonic+weighted mean
+      // pulls it down sharply (~71.8%).
+      final winPcts = <double>[50.0];
+      final moves = <({bool isWhite, double accuracy})>[];
+      for (var i = 0; i < 10; i++) {
+        final whiteAcc = i == 5 ? 10.0 : 100.0;
+        moves.add((isWhite: true, accuracy: whiteAcc));
+        winPcts.add(i == 5 ? 15.0 : 50.0);
+        moves.add((isWhite: false, accuracy: 100.0));
+        winPcts.add(i == 5 ? 15.0 : 50.0);
+      }
+
+      final whiteAcc = lichessGameAccuracy(
+        whiteWinPcts: winPcts,
+        moveAccuracies: moves,
+        forWhite: true,
+      );
+      final blackAcc = lichessGameAccuracy(
+        whiteWinPcts: winPcts,
+        moveAccuracies: moves,
+        forWhite: false,
+      );
+
+      expect(whiteAcc, lessThan(75.0));
+      expect(whiteAcc, greaterThan(45.0));
+      expect(blackAcc, closeTo(100.0, 1e-6));
+    });
+
+    test('lichessGameAccuracy weights volatile phases higher than quiet phases',
+        () {
+      // Game A: White plays 100% during a wild tactical swing and 60% in a flat phase.
+      // Game B: White plays 60% during the wild tactical swing and 100% in the flat phase.
+      // Lichess volatility weighting must score Game A higher than Game B.
+      final winPcts = <double>[
+        50.0,
+        50.0, 50.0, 50.0, 50.0, 50.0, 50.0, // quiet phase
+        85.0, 20.0, 80.0, 25.0, 75.0, 30.0, // volatile phase
+      ];
+
+      final movesA = <({bool isWhite, double accuracy})>[
+        for (var i = 0; i < 6; i++)
+          (isWhite: i.isEven, accuracy: i.isEven ? 60.0 : 100.0),
+        for (var i = 0; i < 6; i++)
+          (isWhite: i.isEven, accuracy: i.isEven ? 100.0 : 100.0),
+      ];
+      final movesB = <({bool isWhite, double accuracy})>[
+        for (var i = 0; i < 6; i++)
+          (isWhite: i.isEven, accuracy: i.isEven ? 100.0 : 100.0),
+        for (var i = 0; i < 6; i++)
+          (isWhite: i.isEven, accuracy: i.isEven ? 60.0 : 100.0),
+      ];
+
+      final accA = lichessGameAccuracy(
+        whiteWinPcts: winPcts,
+        moveAccuracies: movesA,
+        forWhite: true,
+      );
+      final accB = lichessGameAccuracy(
+        whiteWinPcts: winPcts,
+        moveAccuracies: movesB,
+        forWhite: true,
+      );
+
+      expect(accA, greaterThan(accB));
+    });
+
+    test('lichessGameAccuracy handles 0% move accuracy without NaN or Infinity',
+        () {
+      final acc = lichessGameAccuracy(
+        whiteWinPcts: const [50.0, 5.0, 5.0],
+        moveAccuracies: const [
+          (isWhite: true, accuracy: 0.0),
+          (isWhite: false, accuracy: 100.0),
+        ],
+        forWhite: true,
+      );
+      expect(acc.isFinite, isTrue);
+      expect(acc, closeTo(0.0, 0.1));
+    });
   });
 
   group('PieceValues', () {

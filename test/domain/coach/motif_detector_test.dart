@@ -186,9 +186,8 @@ void main() {
       expect(fact.bestSan, 'Rd8+');
     });
 
-    test('Fixture 5: brilliant sacrifice is never misclassified as hangs_piece',
-        () {
-      // White sacrifices bishop on f7 with Bxf7+ (brilliant).
+    test('Fixture 5: great sacrifice is never misclassified as hangs_piece', () {
+      // White sacrifices bishop on f7 with Bxf7+ (great move).
       const fenBefore =
           'r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 0 7';
       const fenAfter =
@@ -200,7 +199,7 @@ void main() {
         uciMove: 'c4f7',
         sanMove: 'Bxf7+',
         isWhiteMove: true,
-        classification: MoveClassification.brilliant,
+        classification: MoveClassification.great,
         bestMoveUci: 'c4f7',
         bestMoveSan: 'Bxf7+',
         cpEvalBefore: 120,
