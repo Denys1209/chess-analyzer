@@ -91,9 +91,12 @@ class InsightsSummary {
     required this.phaseStats,
     required this.puzzles,
     this.solvedPuzzles = const <MistakePuzzle>[],
+    int? totalUnsolvedPuzzlesCount,
+    int? totalSolvedPuzzlesCount,
     required this.analyzedGamesCount,
     required this.averageAccuracy,
-  });
+  })  : _totalUnsolvedPuzzlesCount = totalUnsolvedPuzzlesCount,
+        _totalSolvedPuzzlesCount = totalSolvedPuzzlesCount;
 
   static const InsightsSummary empty = InsightsSummary(
     accuracyTrend: <AccuracyTrendPoint>[],
@@ -136,6 +139,8 @@ class InsightsSummary {
 
   /// Personal mistake puzzles the user has already solved (persisted in SQLite).
   final List<MistakePuzzle> solvedPuzzles;
+  final int? _totalUnsolvedPuzzlesCount;
+  final int? _totalSolvedPuzzlesCount;
   final int analyzedGamesCount;
   final double averageAccuracy;
 
@@ -144,9 +149,12 @@ class InsightsSummary {
         (sum, stat) => sum + stat.blunders + stat.misses,
       );
 
-  int get puzzlesCount => puzzles.length;
+  /// Exact count of all unsolved puzzles in SQLite (not capped by `puzzleLimit`).
+  int get puzzlesCount => _totalUnsolvedPuzzlesCount ?? puzzles.length;
 
-  int get solvedPuzzlesCount => solvedPuzzles.length;
+  /// Exact count of all solved puzzles in SQLite (not capped by `puzzleLimit`).
+  int get solvedPuzzlesCount =>
+      _totalSolvedPuzzlesCount ?? solvedPuzzles.length;
 
   bool get isEmpty => analyzedGamesCount == 0;
 }

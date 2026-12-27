@@ -551,12 +551,53 @@ class AppDatabase extends _$AppDatabase {
       final solvedRows = await solvedQuery.get();
       final solvedList = solvedRows.map(toPuzzle).toList(growable: false);
 
+      // Exact uncapped counts so "Unsolved" / "Solved" always reflect the true
+      // totals even when the user has more than `puzzleLimit` puzzles.
+      final unsolvedCountRow = await customSelect(
+        '''
+        SELECT COUNT(*) AS c
+        FROM moves m
+        INNER JOIN games g ON g.id = m.game_id
+        LEFT JOIN solved_puzzles sp ON sp.move_id = m.id
+        WHERE g.username = ?
+          AND g.analysis_status = 'done'
+          AND m.classification IN ('blunder', 'miss')
+          AND m.best_move_uci IS NOT NULL
+          AND TRIM(m.best_move_uci) != ''
+          AND sp.move_id IS NULL
+          AND (
+            (LOWER(g.user_color) = 'white' AND (m.ply % 2) = 1)
+            OR
+            (LOWER(g.user_color) = 'black' AND (m.ply % 2) = 0)
+          )
+        ''',
+        variables: [Variable.withString(normalized)],
+        readsFrom: {games, moves, solvedPuzzles},
+      ).getSingle();
+      final totalUnsolvedCount = unsolvedCountRow.read<int>('c');
+
+      final solvedCountRow = await customSelect(
+        '''
+        SELECT COUNT(*) AS c
+        FROM solved_puzzles sp
+        INNER JOIN moves m ON m.id = sp.move_id
+        INNER JOIN games g ON g.id = m.game_id
+        WHERE g.username = ?
+          AND g.analysis_status = 'done'
+        ''',
+        variables: [Variable.withString(normalized)],
+        readsFrom: {games, moves, solvedPuzzles},
+      ).getSingle();
+      final totalSolvedCount = solvedCountRow.read<int>('c');
+
       return InsightsSummary(
         accuracyTrend: accuracyTrend,
         openingStats: openingStats,
         phaseStats: phaseStats,
         puzzles: puzzles,
         solvedPuzzles: solvedList,
+        totalUnsolvedPuzzlesCount: totalUnsolvedCount,
+        totalSolvedPuzzlesCount: totalSolvedCount,
         analyzedGamesCount: analyzedGamesCount,
         averageAccuracy: averageAccuracy,
       );

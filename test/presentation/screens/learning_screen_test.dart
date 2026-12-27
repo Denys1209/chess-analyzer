@@ -153,7 +153,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('mistake_puzzle_section')), findsOneWidget);
-      expect(find.text('Puzzle 1 / 2'), findsOneWidget);
+      expect(find.text('Unsolved: 2'), findsOneWidget);
       expect(find.text('Solved: 0'), findsOneWidget);
       expect(find.text('?? Blunder'), findsOneWidget);
 
@@ -207,7 +207,7 @@ void main() {
 
       expect(find.text('To Solve (1)'), findsOneWidget);
       expect(find.text('Solved (1)'), findsOneWidget);
-      expect(find.text('Puzzle 1 / 1'), findsOneWidget);
+      expect(find.text('Unsolved: 1'), findsOneWidget);
       expect(find.text('✕ Miss'), findsOneWidget);
 
       // 5. Show Solution -> reveals best move arrow + explanation without incrementing solved count.

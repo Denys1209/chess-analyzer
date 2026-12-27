@@ -331,8 +331,8 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                     children: [
                       _LearningTabToggle(
                         activeTab: _activeTab,
-                        unsolvedCount: unsolvedPuzzles.length,
-                        solvedCount: solvedPuzzles.length,
+                        unsolvedCount: summary.puzzlesCount,
+                        solvedCount: summary.solvedPuzzlesCount,
                         onSelect: (tab) {
                           if (tab == _activeTab) return;
                           HapticFeedback.selectionClick();
@@ -353,7 +353,8 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                           showHint: effectiveShowHint,
                           boardFen: effectiveBoardFen,
                           lastMoveUci: effectiveLastMoveUci,
-                          solvedCount: solvedPuzzles.length,
+                          unsolvedCount: summary.puzzlesCount,
+                          solvedCount: summary.solvedPuzzlesCount,
                           isWide: isWide,
                           realizer: realizer,
                           onBoardPointerDown: () {
@@ -777,6 +778,7 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
     required this.showHint,
     required this.boardFen,
     required this.lastMoveUci,
+    required this.unsolvedCount,
     required this.solvedCount,
     required this.isWide,
     required this.realizer,
@@ -797,6 +799,7 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
   final bool showHint;
   final String? boardFen;
   final String? lastMoveUci;
+  final int unsolvedCount;
   final int solvedCount;
   final bool isWide;
   final TemplateRealizer? realizer;
@@ -811,7 +814,7 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final totalVisible = isJustSolved ? puzzles.length + 1 : puzzles.length;
+    final hasAnyPuzzles = unsolvedCount > 0 || solvedCount > 0;
 
     return Container(
       key: const Key('mistake_puzzle_section'),
@@ -852,7 +855,7 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
                   ),
                 ],
               ),
-              if (totalVisible > 0)
+              if (hasAnyPuzzles)
                 Wrap(
                   spacing: 8,
                   runSpacing: 6,
@@ -869,7 +872,7 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
                         border: Border.all(color: palette.border),
                       ),
                       child: Text(
-                        'Puzzle ${math.min(currentIndex + 1, totalVisible)} / $totalVisible',
+                        'Unsolved: $unsolvedCount',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -979,7 +982,7 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
                       validMoves: validMoves,
                       onMovePlayed: onMovePlayed,
                       semanticsLabel:
-                          'Personal mistake puzzle board, Puzzle ${math.min(currentIndex + 1, totalVisible)} of $totalVisible',
+                          'Personal mistake puzzle board, $unsolvedCount unsolved, $solvedCount solved',
                     ),
                   ),
                 );
