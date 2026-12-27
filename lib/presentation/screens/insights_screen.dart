@@ -107,7 +107,7 @@ class _InsightsScreenState extends ConsumerState<InsightsScreen> {
     HapticFeedback.selectionClick();
     setState(() {
       _activePuzzleMoveId = puzzle.move.id;
-      _puzzleStatus = currentStatus;
+      _puzzleStatus = _PuzzleStatus.waiting;
       _puzzleBoardFen = isSame
           ? (_puzzleBoardFen ?? puzzle.move.fenBefore)
           : puzzle.move.fenBefore;
@@ -1590,7 +1590,7 @@ class _PuzzleDetailsPanel extends StatelessWidget {
                     horizontal: 14,
                     vertical: 10,
                   ),
-                  minimumSize: const Size(44, 44),
+                  minimumSize: const Size(48, 48),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 icon: const Icon(Icons.lightbulb_outline_rounded, size: 16),
@@ -1611,7 +1611,7 @@ class _PuzzleDetailsPanel extends StatelessWidget {
                     horizontal: 14,
                     vertical: 10,
                   ),
-                  minimumSize: const Size(44, 44),
+                  minimumSize: const Size(48, 48),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 icon: const Icon(Icons.visibility_outlined, size: 16),
@@ -1630,7 +1630,7 @@ class _PuzzleDetailsPanel extends StatelessWidget {
                     horizontal: 14,
                     vertical: 10,
                   ),
-                  minimumSize: const Size(44, 44),
+                  minimumSize: const Size(48, 48),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 icon: const Icon(Icons.arrow_forward_rounded, size: 16),
@@ -1649,7 +1649,7 @@ class _PuzzleDetailsPanel extends StatelessWidget {
                     horizontal: 14,
                     vertical: 10,
                   ),
-                  minimumSize: const Size(44, 44),
+                  minimumSize: const Size(48, 48),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 icon: const Icon(Icons.skip_next_rounded, size: 16),

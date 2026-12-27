@@ -8,6 +8,7 @@ import 'package:chess_analyzer/presentation/widgets/eval_bar.dart';
 import 'package:chess_analyzer/presentation/widgets/eval_graph.dart';
 import 'package:chess_analyzer/presentation/widgets/review_board.dart';
 import 'package:chessground/chessground.dart' as cg;
+import 'package:drift/backends.dart' show DelegatedDatabase;
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fl_chart/fl_chart.dart';
@@ -15,8 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Future<(AppDatabase, Game)> _seedAnalyzedGame() async {
-  final db = AppDatabase(NativeDatabase.memory());
+Future<Game> _seedAnalyzedGame(AppDatabase db) async {
   await db.insertGamesIgnoreDuplicates([
     GamesCompanion.insert(
       chesscomUrl: 'https://www.chess.com/game/live/4001',
@@ -142,7 +142,7 @@ Future<(AppDatabase, Game)> _seedAnalyzedGame() async {
   );
 
   final updatedGame = (await db.getGamesForUser('hikaru')).first;
-  return (db, updatedGame);
+  return updatedGame;
 }
 
 final _testRealizer = TemplateRealizer(const {
@@ -154,10 +154,30 @@ final _testRealizer = TemplateRealizer(const {
 });
 
 void main() {
+  late AppDatabase db;
+  var dbClosed = false;
+
+  setUp(() {
+    dbClosed = false;
+    db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() async {
+      if (!dbClosed) {
+        await (db.executor as DelegatedDatabase).delegate.close();
+      }
+    });
+  });
+
+  Future<void> disposeAndCloseDb(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 10));
+    await db.close();
+    dbClosed = true;
+  }
+
   testWidgets(
       'ReviewScreen steps moves, suppresses phantom arrows & good badges, syncs EvalBar in Retry/PV, and runs Retry Mistake',
       (tester) async {
-    final (db, game) = await _seedAnalyzedGame();
+    final game = await _seedAnalyzedGame(db);
 
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -242,6 +262,10 @@ void main() {
     expect(find.text('Best Line 1/3 · Nf3'), findsOneWidget);
     final evalBarInPv = tester.widget<EvalBar>(find.byType(EvalBar));
     expect(evalBarInPv.cpWhite, 25);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('coach_eval_chip'))).data,
+      '+0.3',
+    );
 
     // Step to step 2/3 -> arrow points to step 3 (f1c4)
     await tester.tap(find.byKey(const Key('pv_next_button')));
@@ -269,11 +293,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('pv_stepper_bar')), findsNothing);
 
-    // Enter Retry Mistake mode -> EvalBar syncs to cpEvalBefore (25)
+    // Enter Retry Mistake mode -> EvalBar & CoachCard eval chip sync to cpEvalBefore (25 -> +0.3)
     await tester.tap(find.byKey(const Key('retry_mistake_button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('retry_feedback_banner')), findsOneWidget);
     expect(tester.widget<EvalBar>(find.byType(EvalBar)).cpWhite, 25);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('coach_eval_chip'))).data,
+      '+0.3',
+    );
 
     // Board should be reset to fenBefore with no best-move arrow
     final retryBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
@@ -323,15 +351,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Ply 0 / 4'), findsNothing);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 10));
-    await db.close();
+    await disposeAndCloseDb(tester);
   });
 
   testWidgets(
       'ReviewScreen enforces exact 5-char UCI for underpromotions and highlights king in check',
       (tester) async {
-    final db = AppDatabase(NativeDatabase.memory());
     await db.insertGamesIgnoreDuplicates([
       GamesCompanion.insert(
         chesscomUrl: 'https://www.chess.com/game/live/4099',
@@ -432,15 +457,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Correct! You found the best move.'), findsOneWidget);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 10));
-    await db.close();
+    await disposeAndCloseDb(tester);
   });
 
   testWidgets(
       'ReviewScreen pins nav bar on portrait mobile and renders cleanly in landscape without overflow',
       (tester) async {
-    final (db, game) = await _seedAnalyzedGame();
+    final game = await _seedAnalyzedGame(db);
 
     // Portrait mobile (390x844)
     tester.view.physicalSize = const Size(390, 844);
@@ -478,14 +501,92 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(ReviewBoard), findsOneWidget);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 10));
-    await db.close();
+    await disposeAndCloseDb(tester);
+  });
+
+  testWidgets('ReviewScreen starts with Black at bottom when userColor is black',
+      (tester) async {
+    final baseGame = await _seedAnalyzedGame(db);
+
+    final blackGame = baseGame.copyWith(userColor: 'black');
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          templateRealizerProvider.overrideWith((ref) async => _testRealizer),
+        ],
+        child: MaterialApp(
+          theme: ChessAnalyzerApp.buildDarkTheme(),
+          home: ReviewScreen(game: blackGame),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final cgBoard = tester.widget<cg.Board>(
+      find.byKey(const Key('review_chessground_board')),
+    );
+    expect(cgBoard.data.orientation, cg.Side.black);
+    expect(tester.widget<EvalBar>(find.byType(EvalBar)).whiteAtBottom, isFalse);
+
+    await disposeAndCloseDb(tester);
+  });
+
+  testWidgets('ReviewScreen shows empty state when game has no analyzed moves',
+      (tester) async {
+    await db.insertGamesIgnoreDuplicates([
+      GamesCompanion.insert(
+        chesscomUrl: 'https://www.chess.com/game/live/empty-moves',
+        username: 'hikaru',
+        userColor: 'white',
+        whitePlayer: 'Hikaru',
+        blackPlayer: 'OpponentGM',
+        whiteRating: 3250,
+        blackRating: 3190,
+        result: '1/2-1/2',
+        timeControl: '180',
+        timeClass: 'blitz',
+        playedAt: 1732500000,
+        pgn: '',
+        analysisStatus: const Value('done'),
+      ),
+    ]);
+    final game = (await db.getGamesForUser('hikaru')).single;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          templateRealizerProvider.overrideWith((ref) async => _testRealizer),
+        ],
+        child: MaterialApp(
+          theme: ChessAnalyzerApp.buildDarkTheme(),
+          home: ReviewScreen(game: game),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('No analyzed moves found for this game.'),
+      findsOneWidget,
+    );
+    final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(scaffold.bottomNavigationBar, isNull);
+
+    await disposeAndCloseDb(tester);
   });
 
   testWidgets('HomeScreen opens ReviewScreen when tapping Review on analyzed game',
       (tester) async {
-    final (db, game) = await _seedAnalyzedGame();
+    final game = await _seedAnalyzedGame(db);
 
     await tester.pumpWidget(
       ProviderScope(
@@ -508,8 +609,6 @@ void main() {
     expect(find.byType(ReviewScreen), findsOneWidget);
     expect(find.text('Game Review'), findsOneWidget);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 10));
-    await db.close();
+    await disposeAndCloseDb(tester);
   });
 }

@@ -5,6 +5,7 @@ import 'package:chess_analyzer/domain/models/motif_fact.dart';
 import 'package:chess_analyzer/presentation/providers/app_providers.dart';
 import 'package:chess_analyzer/presentation/screens/insights_screen.dart';
 import 'package:chess_analyzer/presentation/widgets/review_board.dart';
+import 'package:drift/backends.dart' show DelegatedDatabase;
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -32,10 +33,24 @@ TemplateRealizer _testRealizer() {
 
 void main() {
   late AppDatabase db;
+  var dbClosed = false;
 
   setUp(() {
+    dbClosed = false;
     db = AppDatabase(NativeDatabase.memory());
+    addTearDown(() async {
+      if (!dbClosed) {
+        await (db.executor as DelegatedDatabase).delegate.close();
+      }
+    });
   });
+
+  Future<void> disposeAndCloseDb(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 10));
+    await db.close();
+    dbClosed = true;
+  }
 
   Widget buildInsightsApp({String username = 'hikaru'}) {
     return ProviderScope(
@@ -60,9 +75,7 @@ void main() {
       expect(find.byKey(const Key('insights_empty_state')), findsOneWidget);
       expect(find.text('No Analyzed Games Yet'), findsOneWidget);
 
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(milliseconds: 10));
-      await db.close();
+      await disposeAndCloseDb(tester);
     });
 
     testWidgets(
@@ -167,9 +180,7 @@ void main() {
       expect(find.text('French Defense'), findsOneWidget);
       expect(find.text('C00'), findsOneWidget);
 
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(milliseconds: 10));
-      await db.close();
+      await disposeAndCloseDb(tester);
     });
 
     testWidgets(
@@ -265,7 +276,7 @@ void main() {
       expect(find.text('Not quite — try again!'), findsOneWidget);
       expect(find.text('Solved: 0'), findsOneWidget);
 
-      // 2. Tap Hint -> highlights origin square 'e2'.
+      // 2. Tap Hint -> highlights origin square 'e2' and updates banner text from red error to hint.
       await tester.ensureVisible(find.byKey(const Key('puzzle_hint_button')));
       await tester.tap(find.byKey(const Key('puzzle_hint_button')));
       await tester.pumpAndSettle();
@@ -274,6 +285,8 @@ void main() {
         find.byKey(const Key('puzzle_board')),
       );
       expect(board.hintSquare, 'e2');
+      expect(find.text('Hint: Move the piece on E2.'), findsOneWidget);
+      expect(find.text('Not quite — try again!'), findsNothing);
 
       // 3. Correct move -> green success banner, best-move arrow, Coach explanation, Solved: 1.
       board.onMovePlayed?.call('e2e4');
@@ -317,9 +330,7 @@ void main() {
         findsOneWidget,
       );
 
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(milliseconds: 10));
-      await db.close();
+      await disposeAndCloseDb(tester);
     });
 
     testWidgets(
@@ -450,9 +461,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Solved: 1'), findsOneWidget);
 
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(milliseconds: 10));
-      await db.close();
+      await disposeAndCloseDb(tester);
     });
 
     testWidgets(
@@ -521,9 +530,7 @@ void main() {
         findsOneWidget,
       );
 
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(milliseconds: 10));
-      await db.close();
+      await disposeAndCloseDb(tester);
     });
 
     testWidgets('navigates between Games and Insights tabs in ChessAnalyzerApp',
@@ -563,9 +570,7 @@ void main() {
 
       expect(find.text('Offline-First Chess Review'), findsOneWidget);
 
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(milliseconds: 10));
-      await db.close();
+      await disposeAndCloseDb(tester);
     });
   });
 }

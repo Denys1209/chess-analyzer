@@ -25,6 +25,9 @@ class CoachCard extends StatelessWidget {
     required this.gameId,
     required this.userColor,
     this.templateRealizer,
+    this.displayCpWhite,
+    this.displayMateWhite,
+    this.displayIsWhiteToMove,
     this.isShowingBestLine = false,
     this.pvStepIndex = 0,
     this.pvTotalSteps = 0,
@@ -50,6 +53,16 @@ class CoachCard extends StatelessWidget {
 
   /// Realizer for generating plain-English explanations from `motifFactsJson`.
   final TemplateRealizer? templateRealizer;
+
+  /// Optional override centipawn evaluation displayed in the eval chip
+  /// (e.g. `cpEvalBefore` during Retry Mistake or Show Best Line mode).
+  final int? displayCpWhite;
+
+  /// Optional override mate evaluation displayed in the eval chip.
+  final int? displayMateWhite;
+
+  /// Optional side-to-move flag for the displayed evaluation position.
+  final bool? displayIsWhiteToMove;
 
   /// Whether PV preview ("Show Best Line") is currently active.
   final bool isShowingBestLine;
@@ -212,9 +225,16 @@ class CoachCard extends StatelessWidget {
     final classification =
         MoveClassification.fromDbValue(currentMove.classification);
     final style = ClassificationStyle.of(classification);
+    final hasDisplayEvalOverride =
+        displayCpWhite != null || displayMateWhite != null;
     final evalLabel = EvalBar.formatEvalLabel(
-      cpWhite: currentMove.cpEvalAfter,
-      mateWhite: currentMove.mateEvalAfter,
+      cpWhite: hasDisplayEvalOverride
+          ? displayCpWhite
+          : currentMove.cpEvalAfter,
+      mateWhite: hasDisplayEvalOverride
+          ? displayMateWhite
+          : currentMove.mateEvalAfter,
+      isWhiteToMove: displayIsWhiteToMove,
     );
     final moveNumber = (currentMove.ply + 1) ~/ 2;
     final movePrefix = currentMove.ply.isOdd ? '$moveNumber.' : '$moveNumber...';
@@ -283,7 +303,7 @@ class CoachCard extends StatelessWidget {
                             horizontal: 14,
                             vertical: 10,
                           ),
-                          minimumSize: const Size(44, 44),
+                          minimumSize: const Size(48, 48),
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
                         icon: const Icon(Icons.route_rounded, size: 16),
@@ -306,7 +326,7 @@ class CoachCard extends StatelessWidget {
                             horizontal: 14,
                             vertical: 10,
                           ),
-                          minimumSize: const Size(44, 44),
+                          minimumSize: const Size(48, 48),
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
                         icon: const Icon(Icons.replay_rounded, size: 16),
@@ -493,7 +513,7 @@ class _PvStepperBar extends StatelessWidget {
             tooltip: 'Previous best-line move',
             color: palette.emeraldText,
             disabledColor: palette.disabled,
-            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             padding: EdgeInsets.zero,
           ),
           Expanded(
@@ -517,7 +537,7 @@ class _PvStepperBar extends StatelessWidget {
             tooltip: 'Next best-line move',
             color: palette.emeraldText,
             disabledColor: palette.disabled,
-            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             padding: EdgeInsets.zero,
           ),
           const SizedBox(width: 4),
@@ -527,7 +547,7 @@ class _PvStepperBar extends StatelessWidget {
             style: TextButton.styleFrom(
               foregroundColor: palette.textPrimary,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              minimumSize: const Size(44, 44),
+              minimumSize: const Size(48, 48),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             child: const Text(
@@ -642,7 +662,7 @@ class _RetryFeedbackPanel extends StatelessWidget {
                     horizontal: 14,
                     vertical: 10,
                   ),
-                  minimumSize: const Size(44, 44),
+                  minimumSize: const Size(48, 48),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 icon: const Icon(Icons.lightbulb_outline_rounded, size: 16),
@@ -660,7 +680,7 @@ class _RetryFeedbackPanel extends StatelessWidget {
                   horizontal: 14,
                   vertical: 10,
                 ),
-                minimumSize: const Size(44, 44),
+                minimumSize: const Size(48, 48),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               icon: const Icon(Icons.close_rounded, size: 16),
