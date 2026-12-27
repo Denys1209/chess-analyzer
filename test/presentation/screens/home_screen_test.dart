@@ -826,14 +826,164 @@ void main() {
         expect(find.text('All 2 games reviewed'), findsOneWidget);
       });
     });
+
+    testWidgets(
+        'Batch Review speed picker passes Fast and Deep presets to engine and displays active speed badge in progress banner',
+        (tester) async {
+      await runWithCleanup(tester, () async {
+        await db.insertGamesIgnoreDuplicates([
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/sp1',
+            username: 'hikaru',
+            userColor: 'white',
+            whitePlayer: 'Hikaru',
+            blackPlayer: 'Opp1',
+            whiteRating: 3300,
+            blackRating: 3200,
+            result: '1-0',
+            timeControl: '180',
+            timeClass: 'blitz',
+            playedAt: 1732500100,
+            pgn: '1. e4 e5 1-0',
+          ),
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/sp2',
+            username: 'hikaru',
+            userColor: 'white',
+            whitePlayer: 'Hikaru',
+            blackPlayer: 'Opp2',
+            whiteRating: 3300,
+            blackRating: 3200,
+            result: '1-0',
+            timeControl: '180',
+            timeClass: 'blitz',
+            playedAt: 1732500200,
+            pgn: '1. d4 d5 1-0',
+          ),
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/sp3',
+            username: 'hikaru',
+            userColor: 'white',
+            whitePlayer: 'Hikaru',
+            blackPlayer: 'Opp3',
+            whiteRating: 3300,
+            blackRating: 3200,
+            result: '1-0',
+            timeControl: '180',
+            timeClass: 'blitz',
+            playedAt: 1732500300,
+            pgn: '1. c4 e5 1-0',
+          ),
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/sp4',
+            username: 'hikaru',
+            userColor: 'white',
+            whitePlayer: 'Hikaru',
+            blackPlayer: 'Opp4',
+            whiteRating: 3300,
+            blackRating: 3200,
+            result: '1-0',
+            timeControl: '180',
+            timeClass: 'blitz',
+            playedAt: 1732500400,
+            pgn: '1. Nf3 d5 1-0',
+          ),
+        ]);
+
+        final engine = _GatedTestEngine();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(db),
+              activeUsernameProvider.overrideWith((ref) => 'hikaru'),
+              ecoBookProvider.overrideWith((ref) async => EcoBook.empty()),
+              pgnParseRunnerProvider.overrideWithValue(
+                (pgn) async => GameAnalyzer.parsePgnMainline(pgn),
+              ),
+              chessEngineProvider.overrideWithValue(engine),
+            ],
+            child: const ChessAnalyzerApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1) Open sheet, verify all 3 speed presets & subtitles, select Fast for 2 games.
+        await tester.tap(find.byKey(const Key('batch_review_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('batch_speed_fast')), findsOneWidget);
+        expect(find.byKey(const Key('batch_speed_balanced')), findsOneWidget);
+        expect(find.byKey(const Key('batch_speed_deep')), findsOneWidget);
+        expect(find.text('Depth 12 · 100ms'), findsOneWidget);
+        expect(find.text('Depth 15 · 250ms'), findsOneWidget);
+        expect(find.text('Depth 18 · 500ms'), findsOneWidget);
+
+        await tester.enterText(find.byKey(const Key('batch_count_input')), '2');
+        await tester.tap(find.byKey(const Key('batch_speed_fast')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('start_batch_review_button')));
+        await tester.pump();
+        await engine.firstEvalStarted.future;
+        await tester.pump();
+
+        expect(find.byKey(const Key('analysis_speed_badge')), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('analysis_speed_badge')),
+            matching: find.text('Fast'),
+          ),
+          findsOneWidget,
+        );
+        expect(engine.recordedBudgets.first, (depth: 12, movetimeMs: 100));
+
+        engine.release();
+        await tester.pumpAndSettle();
+
+        // 2) Open sheet again for remaining 2 games, select Deep.
+        engine.resetGate();
+        await tester.tap(find.byKey(const Key('batch_review_button')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('batch_speed_deep')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('start_batch_review_button')));
+        await tester.pump();
+        await engine.firstEvalStarted.future;
+        await tester.pump();
+
+        expect(find.byKey(const Key('analysis_speed_badge')), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('analysis_speed_badge')),
+            matching: find.text('Deep'),
+          ),
+          findsOneWidget,
+        );
+        expect(engine.recordedBudgets.last, (depth: 18, movetimeMs: 500));
+
+        engine.release();
+        await tester.pumpAndSettle();
+      });
+    });
   });
 }
 
 class _GatedTestEngine implements ChessEngine {
-  final Completer<void> firstEvalStarted = Completer<void>();
+  Completer<void> firstEvalStarted = Completer<void>();
   Completer<void>? _activeWaiter;
   bool _released = false;
   bool _cancelled = false;
+  final List<({int depth, int movetimeMs})> recordedBudgets =
+      <({int depth, int movetimeMs})>[];
+
+  void resetGate() {
+    firstEvalStarted = Completer<void>();
+    _released = false;
+    _cancelled = false;
+  }
 
   void release() {
     _released = true;
@@ -853,6 +1003,7 @@ class _GatedTestEngine implements ChessEngine {
     int depth = 15,
     int movetimeMs = 250,
   }) async {
+    recordedBudgets.add((depth: depth, movetimeMs: movetimeMs));
     _cancelled = false;
     if (!firstEvalStarted.isCompleted) {
       firstEvalStarted.complete();

@@ -8,12 +8,17 @@ import 'package:multistockfish/multistockfish.dart';
 import '../../core/utils/win_probability.dart';
 import 'stockfish_isolate.dart';
 
+/// Computes the recommended number of Stockfish search threads for mobile
+/// devices, using half of available logical cores clamped to `[2, 6]`.
+int recommendedMobileThreads(int processorCount) =>
+    (processorCount ~/ 2).clamp(2, 6);
+
 /// Native (Android/iOS/Desktop) engine factory.
 ///
 /// On **Android and iOS**, uses real on-device **Stockfish 19 (NNUE)** via
 /// `multistockfish` (`StockfishFlavor.light`, bundled ~1 MB NNUE, 100% offline)
-/// running on its own native C++ threads and speaking full UCI protocol
-/// (`Threads 2`, `Hash 32`, `MultiPV 2`, `go depth 15 movetime 250`).
+/// running on auto-scaled native C++ threads (`recommendedMobileThreads`, 2–6)
+/// with `Hash 64`, `MultiPV 2`, and configurable depth/movetime budgets.
 ///
 /// On **Desktop (Windows/Linux/macOS)** — where `multistockfish` does not ship
 /// desktop binaries — falls back to [IsolateUciTransport] running the 2-ply
@@ -23,8 +28,8 @@ ChessEngine createBackendChessEngine() {
   if (Platform.isAndroid || Platform.isIOS) {
     return StockfishIsolateEngine(
       transport: MultiStockfishUciTransport(flavor: StockfishFlavor.light),
-      threads: 2,
-      hashMb: 32,
+      threads: recommendedMobileThreads(Platform.numberOfProcessors),
+      hashMb: 64,
       multiPv: 2,
       isFallback: false,
       engineLabel: 'Stockfish 19 (NNUE)',

@@ -8,7 +8,10 @@ import '../../domain/coach/template_realizer.dart';
 import '../../domain/engine/game_analyzer.dart';
 import '../../domain/engine/stockfish_backend.dart';
 import '../../domain/engine/stockfish_isolate.dart';
+import '../../domain/models/analysis_speed.dart';
 import '../../domain/models/insights_models.dart';
+
+export '../../domain/models/analysis_speed.dart';
 
 /// Provides the local Drift SQLite database instance.
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
@@ -312,6 +315,7 @@ class AnalysisState {
     this.errorMessage,
     this.queueIndex,
     this.queueTotal,
+    this.speed,
   });
 
   final AnalysisProgress? progress;
@@ -325,6 +329,9 @@ class AnalysisState {
   /// Total number of games in the active batch queue (`null` for single-game
   /// analysis).
   final int? queueTotal;
+
+  /// Active analysis speed preset while an analysis or batch queue is running.
+  final AnalysisSpeed? speed;
 
   /// Whether an analysis is currently running or tearing down after cancel.
   bool get isBusy => progress != null || isCancelling;
@@ -341,6 +348,8 @@ class AnalysisState {
     int? queueIndex,
     int? queueTotal,
     bool clearQueue = false,
+    AnalysisSpeed? speed,
+    bool clearSpeed = false,
   }) {
     return AnalysisState(
       progress: clearProgress ? null : (progress ?? this.progress),
@@ -348,6 +357,7 @@ class AnalysisState {
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       queueIndex: clearQueue ? null : (queueIndex ?? this.queueIndex),
       queueTotal: clearQueue ? null : (queueTotal ?? this.queueTotal),
+      speed: clearSpeed ? null : (speed ?? this.speed),
     );
   }
 }
@@ -365,7 +375,10 @@ class AnalysisController extends StateNotifier<AnalysisState> {
 
   /// Starts analyzing [game] in the foreground, updating state with live
   /// [AnalysisProgress] events.
-  Future<void> analyzeGame(Game game) async {
+  Future<void> analyzeGame(
+    Game game, {
+    AnalysisSpeed speed = AnalysisSpeed.balanced,
+  }) async {
     if (_isStarting || _activeAnalyzer != null || state.isBusy) return;
 
     // Set synchronous lock BEFORE any await to prevent double-start races.
@@ -382,6 +395,7 @@ class AnalysisController extends StateNotifier<AnalysisState> {
         ),
         isCancelling: false,
         errorMessage: null,
+        speed: speed,
       );
     }
 
@@ -406,6 +420,8 @@ class AnalysisController extends StateNotifier<AnalysisState> {
 
       await analyzer.analyzeGame(
         game,
+        depth: speed.depth,
+        movetimeMs: speed.movetimeMs,
         onProgress: (progress) {
           if (mounted && !_cancelRequested) {
             state = state.copyWith(progress: progress);
@@ -437,6 +453,7 @@ class AnalysisController extends StateNotifier<AnalysisState> {
         state = state.copyWith(
           clearProgress: true,
           clearQueue: true,
+          clearSpeed: true,
           isCancelling: false,
         );
       }
@@ -448,6 +465,7 @@ class AnalysisController extends StateNotifier<AnalysisState> {
   Future<void> analyzeLatestUnreviewed({
     required String username,
     required int count,
+    AnalysisSpeed speed = AnalysisSpeed.balanced,
   }) async {
     if (_isStarting || _activeAnalyzer != null || state.isBusy) return;
 
@@ -468,7 +486,7 @@ class AnalysisController extends StateNotifier<AnalysisState> {
       if (!mounted || _cancelRequested || _batchCancelled || unreviewed.isEmpty) {
         return;
       }
-      await _runBatchLocked(unreviewed);
+      await _runBatchLocked(unreviewed, speed: speed);
     } catch (e) {
       if (mounted && !_cancelRequested && !_batchCancelled) {
         state = state.copyWith(
@@ -483,6 +501,7 @@ class AnalysisController extends StateNotifier<AnalysisState> {
         state = state.copyWith(
           clearProgress: true,
           clearQueue: true,
+          clearSpeed: true,
           isCancelling: false,
         );
       }
@@ -491,7 +510,10 @@ class AnalysisController extends StateNotifier<AnalysisState> {
 
   /// Analyzes [games] sequentially in the foreground, defensively skipping any
   /// game whose `analysisStatus == 'done'`.
-  Future<void> analyzeBatch(List<Game> games) async {
+  Future<void> analyzeBatch(
+    List<Game> games, {
+    AnalysisSpeed speed = AnalysisSpeed.balanced,
+  }) async {
     if (_isStarting || _activeAnalyzer != null || state.isBusy) return;
 
     final queue =
@@ -504,7 +526,7 @@ class AnalysisController extends StateNotifier<AnalysisState> {
     _batchCancelled = false;
 
     try {
-      await _runBatchLocked(queue);
+      await _runBatchLocked(queue, speed: speed);
     } finally {
       _isStarting = false;
       _cancelRequested = false;
@@ -513,13 +535,17 @@ class AnalysisController extends StateNotifier<AnalysisState> {
         state = state.copyWith(
           clearProgress: true,
           clearQueue: true,
+          clearSpeed: true,
           isCancelling: false,
         );
       }
     }
   }
 
-  Future<void> _runBatchLocked(List<Game> rawGames) async {
+  Future<void> _runBatchLocked(
+    List<Game> rawGames, {
+    AnalysisSpeed speed = AnalysisSpeed.balanced,
+  }) async {
     final queue = rawGames
         .where((g) => g.analysisStatus != 'done')
         .toList(growable: false);
@@ -536,6 +562,7 @@ class AnalysisController extends StateNotifier<AnalysisState> {
         errorMessage: null,
         queueIndex: 1,
         queueTotal: queue.length,
+        speed: speed,
       );
     }
 
@@ -567,6 +594,7 @@ class AnalysisController extends StateNotifier<AnalysisState> {
           ),
           queueIndex: queueIndex,
           queueTotal: queue.length,
+          speed: speed,
         );
       }
 
@@ -583,12 +611,15 @@ class AnalysisController extends StateNotifier<AnalysisState> {
 
         await analyzer.analyzeGame(
           game,
+          depth: speed.depth,
+          movetimeMs: speed.movetimeMs,
           onProgress: (progress) {
             if (mounted && !_cancelRequested && !_batchCancelled) {
               state = state.copyWith(
                 progress: progress,
                 queueIndex: queueIndex,
                 queueTotal: queue.length,
+                speed: speed,
               );
             }
           },
@@ -633,6 +664,7 @@ class AnalysisController extends StateNotifier<AnalysisState> {
       state = state.copyWith(
         clearProgress: true,
         clearQueue: true,
+        clearSpeed: true,
         isCancelling: true,
       );
     }
