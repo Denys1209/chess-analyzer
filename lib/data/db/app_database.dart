@@ -178,6 +178,33 @@ class AppDatabase extends _$AppDatabase {
         .get();
   }
 
+  /// Fetches up to [limit] most recent unreviewed games (`analysisStatus != 'done'`)
+  /// for [username] (case-insensitive), ordered newest first (`playedAt DESC`).
+  ///
+  /// Strictly skips already-reviewed (`'done'`) games while including `'pending'`
+  /// and `'failed'` games.
+  Future<List<Game>> getLatestUnreviewedGames(
+    String username, {
+    required int limit,
+  }) async {
+    final normalized = username.trim().toLowerCase();
+    if (normalized.isEmpty || limit <= 0) {
+      return const <Game>[];
+    }
+    return (select(games)
+          ..where(
+            (tbl) =>
+                tbl.username.equals(normalized) &
+                tbl.analysisStatus.equals('done').not(),
+          )
+          ..orderBy([
+            (tbl) => OrderingTerm.desc(tbl.playedAt),
+            (tbl) => OrderingTerm.desc(tbl.id),
+          ])
+          ..limit(limit))
+        .get();
+  }
+
   /// Updates the `analysisStatus` (`pending`, `running`, `done`, `failed`) for [gameId].
   Future<int> updateAnalysisStatus(int gameId, String status) {
     return (update(games)..where((tbl) => tbl.id.equals(gameId))).write(

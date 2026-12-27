@@ -420,5 +420,79 @@ void main() {
         'done',
       );
     });
+
+    test(
+        'getLatestUnreviewedGames skips done games, includes pending and failed, orders by playedAt DESC, and respects limit',
+        () async {
+      await db.insertGamesIgnoreDuplicates([
+        _sampleGame(
+          url: 'https://www.chess.com/game/live/u1',
+          username: 'hikaru',
+          playedAt: 100,
+        ),
+        _sampleGame(
+          url: 'https://www.chess.com/game/live/u2',
+          username: 'hikaru',
+          playedAt: 200,
+        ),
+        _sampleGame(
+          url: 'https://www.chess.com/game/live/u3',
+          username: 'hikaru',
+          playedAt: 300,
+        ),
+        _sampleGame(
+          url: 'https://www.chess.com/game/live/u4',
+          username: 'hikaru',
+          playedAt: 400,
+        ),
+        _sampleGame(
+          url: 'https://www.chess.com/game/live/u5',
+          username: 'hikaru',
+          playedAt: 500,
+        ),
+        _sampleGame(
+          url: 'https://www.chess.com/game/live/other',
+          username: 'carlsen',
+          playedAt: 999,
+        ),
+      ]);
+
+      final all = await db.getGamesForUser('hikaru');
+      final byUrl = {for (final g in all) g.chesscomUrl: g};
+      // Mark newest (500) and middle (300) as 'done'; mark 400 as 'failed'; leave 200 & 100 'pending'.
+      await db.updateAnalysisStatus(
+        byUrl['https://www.chess.com/game/live/u5']!.id,
+        'done',
+      );
+      await db.updateAnalysisStatus(
+        byUrl['https://www.chess.com/game/live/u3']!.id,
+        'done',
+      );
+      await db.updateAnalysisStatus(
+        byUrl['https://www.chess.com/game/live/u4']!.id,
+        'failed',
+      );
+
+      // Edge cases: empty username or non-positive limit -> empty list.
+      expect(await db.getLatestUnreviewedGames('   ', limit: 5), isEmpty);
+      expect(await db.getLatestUnreviewedGames('hikaru', limit: 0), isEmpty);
+      expect(await db.getLatestUnreviewedGames('hikaru', limit: -3), isEmpty);
+
+      // Case-insensitive username, strictly skips 'done', includes 'failed' & 'pending', newest first.
+      final allUnreviewed =
+          await db.getLatestUnreviewedGames('  HiKaRu ', limit: 10);
+      expect(
+        allUnreviewed.map((g) => g.playedAt).toList(),
+        [400, 200, 100],
+      );
+      expect(
+        allUnreviewed.map((g) => g.analysisStatus).toList(),
+        ['failed', 'pending', 'pending'],
+      );
+
+      // Respects limit.
+      final limited = await db.getLatestUnreviewedGames('hikaru', limit: 2);
+      expect(limited.map((g) => g.playedAt).toList(), [400, 200]);
+    });
   });
 }

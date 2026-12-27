@@ -304,20 +304,33 @@ final insightsSummaryProvider = StreamProvider<InsightsSummary>((ref) {
 });
 
 /// Immutable UI state for foreground game analysis execution, cancellation,
-/// and error reporting.
+/// batch queue progress, and error reporting.
 class AnalysisState {
   const AnalysisState({
     this.progress,
     this.isCancelling = false,
     this.errorMessage,
+    this.queueIndex,
+    this.queueTotal,
   });
 
   final AnalysisProgress? progress;
   final bool isCancelling;
   final String? errorMessage;
 
+  /// 1-based index of the game currently being analyzed in a batch queue
+  /// (`null` for single-game analysis).
+  final int? queueIndex;
+
+  /// Total number of games in the active batch queue (`null` for single-game
+  /// analysis).
+  final int? queueTotal;
+
   /// Whether an analysis is currently running or tearing down after cancel.
   bool get isBusy => progress != null || isCancelling;
+
+  /// Whether a multi-game batch review queue is currently running.
+  bool get isBatchRunning => queueTotal != null && queueTotal! > 1;
 
   AnalysisState copyWith({
     AnalysisProgress? progress,
@@ -325,17 +338,22 @@ class AnalysisState {
     bool? isCancelling,
     String? errorMessage,
     bool clearError = false,
+    int? queueIndex,
+    int? queueTotal,
+    bool clearQueue = false,
   }) {
     return AnalysisState(
       progress: clearProgress ? null : (progress ?? this.progress),
       isCancelling: isCancelling ?? this.isCancelling,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      queueIndex: clearQueue ? null : (queueIndex ?? this.queueIndex),
+      queueTotal: clearQueue ? null : (queueTotal ?? this.queueTotal),
     );
   }
 }
 
-/// Manages foreground game analysis execution, progress reporting, and
-/// immediate cancellation.
+/// Manages foreground game analysis execution, sequential batch review queues,
+/// progress reporting, and immediate cancellation.
 class AnalysisController extends StateNotifier<AnalysisState> {
   AnalysisController(this._ref) : super(const AnalysisState());
 
@@ -343,6 +361,7 @@ class AnalysisController extends StateNotifier<AnalysisState> {
   GameAnalyzer? _activeAnalyzer;
   bool _isStarting = false;
   bool _cancelRequested = false;
+  bool _batchCancelled = false;
 
   /// Starts analyzing [game] in the foreground, updating state with live
   /// [AnalysisProgress] events.
@@ -352,6 +371,7 @@ class AnalysisController extends StateNotifier<AnalysisState> {
     // Set synchronous lock BEFORE any await to prevent double-start races.
     _isStarting = true;
     _cancelRequested = false;
+    _batchCancelled = false;
 
     if (mounted) {
       state = AnalysisState(
@@ -412,26 +432,207 @@ class AnalysisController extends StateNotifier<AnalysisState> {
       }
       _isStarting = false;
       _cancelRequested = false;
+      _batchCancelled = false;
       if (mounted) {
         state = state.copyWith(
           clearProgress: true,
+          clearQueue: true,
           isCancelling: false,
         );
       }
     }
   }
 
-  /// Immediately cancels the active game analysis if one is running.
+  /// Queries up to [count] most recent unreviewed games for [username] and
+  /// analyzes them sequentially in the foreground.
+  Future<void> analyzeLatestUnreviewed({
+    required String username,
+    required int count,
+  }) async {
+    if (_isStarting || _activeAnalyzer != null || state.isBusy) return;
+
+    final normalized = username.trim().toLowerCase();
+    if (normalized.isEmpty || count <= 0) return;
+
+    // Set synchronous lock BEFORE any await to prevent double-start races.
+    _isStarting = true;
+    _cancelRequested = false;
+    _batchCancelled = false;
+
+    try {
+      final db = _ref.read(appDatabaseProvider);
+      final unreviewed = await db.getLatestUnreviewedGames(
+        normalized,
+        limit: count,
+      );
+      if (!mounted || _cancelRequested || _batchCancelled || unreviewed.isEmpty) {
+        return;
+      }
+      await _runBatchLocked(unreviewed);
+    } catch (e) {
+      if (mounted && !_cancelRequested && !_batchCancelled) {
+        state = state.copyWith(
+          errorMessage: 'Batch review failed: $e',
+        );
+      }
+    } finally {
+      _isStarting = false;
+      _cancelRequested = false;
+      _batchCancelled = false;
+      if (mounted) {
+        state = state.copyWith(
+          clearProgress: true,
+          clearQueue: true,
+          isCancelling: false,
+        );
+      }
+    }
+  }
+
+  /// Analyzes [games] sequentially in the foreground, defensively skipping any
+  /// game whose `analysisStatus == 'done'`.
+  Future<void> analyzeBatch(List<Game> games) async {
+    if (_isStarting || _activeAnalyzer != null || state.isBusy) return;
+
+    final queue =
+        games.where((g) => g.analysisStatus != 'done').toList(growable: false);
+    if (queue.isEmpty) return;
+
+    // Set synchronous lock BEFORE any await to prevent double-start races.
+    _isStarting = true;
+    _cancelRequested = false;
+    _batchCancelled = false;
+
+    try {
+      await _runBatchLocked(queue);
+    } finally {
+      _isStarting = false;
+      _cancelRequested = false;
+      _batchCancelled = false;
+      if (mounted) {
+        state = state.copyWith(
+          clearProgress: true,
+          clearQueue: true,
+          isCancelling: false,
+        );
+      }
+    }
+  }
+
+  Future<void> _runBatchLocked(List<Game> rawGames) async {
+    final queue = rawGames
+        .where((g) => g.analysisStatus != 'done')
+        .toList(growable: false);
+    if (queue.isEmpty) return;
+
+    if (mounted) {
+      state = AnalysisState(
+        progress: AnalysisProgress(
+          gameId: queue.first.id,
+          currentPly: 0,
+          totalPlies: 1,
+        ),
+        isCancelling: false,
+        errorMessage: null,
+        queueIndex: 1,
+        queueTotal: queue.length,
+      );
+    }
+
+    final db = _ref.read(appDatabaseProvider);
+    final engine = _ref.read(chessEngineProvider);
+    final ecoBook = await _ref.read(ecoBookProvider.future);
+
+    if (!mounted || _cancelRequested || _batchCancelled) {
+      return;
+    }
+
+    var failedCount = 0;
+    String? lastError;
+
+    for (var i = 0; i < queue.length; i++) {
+      if (!mounted || _cancelRequested || _batchCancelled) {
+        break;
+      }
+
+      final game = queue[i];
+      final queueIndex = i + 1;
+
+      if (mounted) {
+        state = state.copyWith(
+          progress: AnalysisProgress(
+            gameId: game.id,
+            currentPly: 0,
+            totalPlies: 1,
+          ),
+          queueIndex: queueIndex,
+          queueTotal: queue.length,
+        );
+      }
+
+      GameAnalyzer? analyzer;
+      try {
+        analyzer = GameAnalyzer(
+          database: db,
+          engine: engine,
+          ecoBook: ecoBook,
+          motifDetector: _ref.read(motifDetectorProvider),
+          pgnParseRunner: _ref.read(pgnParseRunnerProvider),
+        );
+        _activeAnalyzer = analyzer;
+
+        await analyzer.analyzeGame(
+          game,
+          onProgress: (progress) {
+            if (mounted && !_cancelRequested && !_batchCancelled) {
+              state = state.copyWith(
+                progress: progress,
+                queueIndex: queueIndex,
+                queueTotal: queue.length,
+              );
+            }
+          },
+        );
+
+        if (mounted && !_cancelRequested && !_batchCancelled) {
+          _ref.invalidate(gameMovesProvider(game.id));
+        }
+      } catch (e) {
+        if (!_cancelRequested && !_batchCancelled) {
+          failedCount++;
+          lastError = '$e';
+        }
+      } finally {
+        if (analyzer != null) {
+          await analyzer.dispose();
+          if (identical(_activeAnalyzer, analyzer)) {
+            _activeAnalyzer = null;
+          }
+        }
+      }
+    }
+
+    if (mounted && !_cancelRequested && !_batchCancelled && failedCount > 0) {
+      final summary = failedCount == 1
+          ? '1 game failed during batch review: $lastError'
+          : '$failedCount of ${queue.length} games failed during batch review. Last error: $lastError';
+      state = state.copyWith(errorMessage: summary);
+    }
+  }
+
+  /// Immediately cancels the active game or batch analysis if one is running.
   ///
   /// Keeps [AnalysisState.isBusy] true via [AnalysisState.isCancelling] until
-  /// [analyzeGame]'s teardown finishes in its `finally` block.
+  /// teardown finishes in the `finally` block.
   void cancelAnalysis() {
     if (!_isStarting && _activeAnalyzer == null) return;
     _cancelRequested = true;
+    _batchCancelled = true;
     _activeAnalyzer?.cancel();
     if (mounted) {
       state = state.copyWith(
         clearProgress: true,
+        clearQueue: true,
         isCancelling: true,
       );
     }
@@ -446,6 +647,7 @@ class AnalysisController extends StateNotifier<AnalysisState> {
   @override
   void dispose() {
     _cancelRequested = true;
+    _batchCancelled = true;
     _activeAnalyzer?.cancel();
     super.dispose();
   }

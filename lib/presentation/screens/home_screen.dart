@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/db/app_database.dart';
@@ -44,6 +48,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final query = active.isNotEmpty ? active : _usernameController.text;
     if (query.trim().isEmpty) return;
     await ref.read(syncControllerProvider.notifier).syncLatest(query);
+  }
+
+  Future<void> _showBatchReviewSheet(int unreviewedCount) async {
+    if (unreviewedCount <= 0) return;
+    final palette = AppPalette.of(context);
+    final selectedCount = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: palette.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => _BatchReviewSheet(unreviewedCount: unreviewedCount),
+    );
+    if (selectedCount != null && selectedCount > 0 && mounted) {
+      final active = ref.read(activeUsernameProvider);
+      final username = active.isNotEmpty
+          ? active
+          : _usernameController.text.trim().toLowerCase();
+      if (username.isEmpty) return;
+      unawaited(
+        ref.read(analysisControllerProvider.notifier).analyzeLatestUnreviewed(
+              username: username,
+              count: selectedCount,
+            ),
+      );
+    }
   }
 
   Future<void> _confirmDeleteGame(Game game) async {
@@ -184,6 +215,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   isError: false,
                 ),
               const _AnalysisProgressSection(),
+              gamesAsync.maybeWhen(
+                data: (games) {
+                  if (games.isEmpty) return const SizedBox.shrink();
+                  final unreviewedCount = games
+                      .where((g) => g.analysisStatus != 'done')
+                      .length;
+                  return _BatchReviewBar(
+                    totalGames: games.length,
+                    unreviewedCount: unreviewedCount,
+                    onPressed: () => _showBatchReviewSheet(unreviewedCount),
+                  );
+                },
+                orElse: () => const SizedBox.shrink(),
+              ),
               Expanded(
                 child: gamesAsync.when(
                   loading: () => const Center(
@@ -502,6 +547,8 @@ class _AnalysisProgressSection extends ConsumerWidget {
         if (progress != null)
           _AnalysisProgressBanner(
             progress: progress,
+            queueIndex: analysisState.queueIndex,
+            queueTotal: analysisState.queueTotal,
             onCancel: () =>
                 ref.read(analysisControllerProvider.notifier).cancelAnalysis(),
           ),
@@ -553,20 +600,303 @@ class _GameCardItem extends ConsumerWidget {
   }
 }
 
-/// Foreground progress banner displayed while a game is being analyzed.
+/// Action bar on HomeScreen for launching a sequential Batch Review queue.
+class _BatchReviewBar extends ConsumerWidget {
+  const _BatchReviewBar({
+    required this.totalGames,
+    required this.unreviewedCount,
+    required this.onPressed,
+  });
+
+  final int totalGames;
+  final int unreviewedCount;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final palette = AppPalette.of(context);
+    final isAnalysisBusy = ref.watch(
+      analysisControllerProvider.select((s) => s.isBusy),
+    );
+    final isEnabled = !isAnalysisBusy && unreviewedCount > 0;
+    final tooltipMessage = isAnalysisBusy
+        ? 'Analysis in progress'
+        : unreviewedCount == 0
+            ? 'All synced games are already reviewed'
+            : 'Review latest unreviewed games sequentially';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              unreviewedCount > 0
+                  ? '$unreviewedCount of $totalGames unreviewed'
+                  : 'All $totalGames games reviewed',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: palette.textMuted,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Tooltip(
+            message: tooltipMessage,
+            child: FilledButton.tonalIcon(
+              key: const Key('batch_review_button'),
+              onPressed: isEnabled ? onPressed : null,
+              style: FilledButton.styleFrom(
+                backgroundColor: palette.emerald.withValues(alpha: 0.16),
+                foregroundColor: palette.emeraldLight,
+                disabledBackgroundColor: palette.surface,
+                disabledForegroundColor: palette.disabled,
+                side: BorderSide(
+                  color: isEnabled
+                      ? palette.emerald.withValues(alpha: 0.45)
+                      : palette.border,
+                ),
+                minimumSize: const Size(48, 48),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+              ),
+              icon: const Icon(Icons.playlist_play_rounded, size: 20),
+              label: Text(
+                unreviewedCount > 0
+                    ? 'Batch Review ($unreviewedCount)'
+                    : 'Batch Review',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Modal bottom sheet allowing the user to pick how many unreviewed games to
+/// queue for sequential Stockfish review.
+class _BatchReviewSheet extends StatefulWidget {
+  const _BatchReviewSheet({required this.unreviewedCount});
+
+  final int unreviewedCount;
+
+  @override
+  State<_BatchReviewSheet> createState() => _BatchReviewSheetState();
+}
+
+class _BatchReviewSheetState extends State<_BatchReviewSheet> {
+  static const List<int> _presets = [3, 5, 10, 20];
+
+  late final TextEditingController _countController;
+  int? _parsedCount;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = math.min(10, widget.unreviewedCount);
+    _parsedCount = initial;
+    _countController = TextEditingController(text: '$initial');
+  }
+
+  @override
+  void dispose() {
+    _countController.dispose();
+    super.dispose();
+  }
+
+  void _selectPreset(int preset) {
+    final clamped = preset.clamp(1, widget.unreviewedCount);
+    setState(() {
+      _parsedCount = clamped;
+      _countController.text = '$clamped';
+      _countController.selection = TextSelection.fromPosition(
+        TextPosition(offset: _countController.text.length),
+      );
+    });
+  }
+
+  void _onInputChanged(String value) {
+    setState(() {
+      _parsedCount = int.tryParse(value.trim());
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final parsed = _parsedCount;
+    final isValid = parsed != null && parsed >= 1;
+    final effectiveCount =
+        isValid ? parsed.clamp(1, widget.unreviewedCount) : 0;
+    final isOverLimit = parsed != null && parsed > widget.unreviewedCount;
+
+    final String? errorText = !isValid
+        ? 'Enter a number between 1 and ${widget.unreviewedCount}'
+        : null;
+    final String? helperText = isOverLimit
+        ? 'Clamped to ${widget.unreviewedCount} available unreviewed ${widget.unreviewedCount == 1 ? 'game' : 'games'}'
+        : null;
+
+    final ctaLabel = !isValid
+        ? 'Review Games'
+        : effectiveCount == 1
+            ? 'Review Last 1 Game'
+            : 'Review Last $effectiveCount Games';
+
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + bottomInset),
+        child: SingleChildScrollView(
+          child: Column(
+            key: const Key('batch_review_sheet'),
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: palette.border,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Review Unreviewed Games',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: palette.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${widget.unreviewedCount} unreviewed ${widget.unreviewedCount == 1 ? 'game' : 'games'} available (already reviewed games are skipped)',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: palette.textMuted,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: _presets.map((preset) {
+                  final clampedPreset = preset.clamp(1, widget.unreviewedCount);
+                  final isSelected =
+                      isValid && effectiveCount == clampedPreset &&
+                          (preset <= widget.unreviewedCount ||
+                              parsed == preset);
+                  return ChoiceChip(
+                    key: Key('batch_preset_$preset'),
+                    label: Text('$preset'),
+                    selected: isSelected,
+                    onSelected: (_) => _selectPreset(preset),
+                    selectedColor: palette.emerald.withValues(alpha: 0.22),
+                    backgroundColor: palette.background,
+                    side: BorderSide(
+                      color: isSelected ? palette.emerald : palette.border,
+                    ),
+                    labelStyle: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: isSelected
+                          ? palette.emeraldLight
+                          : palette.textSecondary,
+                    ),
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                  );
+                }).toList(growable: false),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                key: const Key('batch_count_input'),
+                controller: _countController,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                onChanged: _onInputChanged,
+                decoration: InputDecoration(
+                  labelText: 'Number of games (1–${widget.unreviewedCount})',
+                  errorText: errorText,
+                  helperText: helperText,
+                  helperStyle: TextStyle(color: palette.amberLight),
+                  prefixIcon: const Icon(Icons.tag_rounded, size: 18),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: FilledButton.icon(
+                  key: const Key('start_batch_review_button'),
+                  onPressed: isValid
+                      ? () => Navigator.of(context).pop(effectiveCount)
+                      : null,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: palette.emerald,
+                    foregroundColor: palette.background,
+                    disabledBackgroundColor: palette.border,
+                    disabledForegroundColor: palette.disabled,
+                    minimumSize: const Size(double.infinity, 48),
+                  ),
+                  icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                  label: Text(
+                    ctaLabel,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Foreground progress banner displayed while a game or batch queue is being
+/// analyzed.
 class _AnalysisProgressBanner extends StatelessWidget {
   const _AnalysisProgressBanner({
     required this.progress,
     required this.onCancel,
+    this.queueIndex,
+    this.queueTotal,
   });
 
   final AnalysisProgress progress;
   final VoidCallback onCancel;
+  final int? queueIndex;
+  final int? queueTotal;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final pct = (progress.fraction * 100).round();
+    final isBatch = queueTotal != null && queueTotal! > 1;
+    final currentGameIdx = (queueIndex ?? 1).clamp(1, queueTotal ?? 1);
+    final overallFraction = isBatch
+        ? (((currentGameIdx - 1) + progress.fraction) / queueTotal!)
+            .clamp(0.0, 1.0)
+            .toDouble()
+        : (progress.totalPlies > 0 ? progress.fraction : null);
+
     return Container(
       key: const Key('analysis_progress_banner'),
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -593,15 +923,36 @@ class _AnalysisProgressBanner extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(
-                  'Analyzing ply ${progress.currentPly} / ${progress.totalPlies} ($pct%)',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: palette.textPrimary,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isBatch) ...[
+                      Text(
+                        'Batch Review · Game $currentGameIdx of $queueTotal',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: palette.sky,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                    ],
+                    Text(
+                      'Analyzing ply ${progress.currentPly} / ${progress.totalPlies} ($pct%)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: isBatch ? 12 : 13,
+                        fontWeight: isBatch ? FontWeight.w500 : FontWeight.w600,
+                        color: isBatch
+                            ? palette.textSecondary
+                            : palette.textPrimary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(width: 8),
@@ -628,7 +979,7 @@ class _AnalysisProgressBanner extends StatelessWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(999),
             child: LinearProgressIndicator(
-              value: progress.totalPlies > 0 ? progress.fraction : null,
+              value: overallFraction,
               minHeight: 5,
               backgroundColor: palette.surface,
               valueColor: AlwaysStoppedAnimation<Color>(palette.sky),

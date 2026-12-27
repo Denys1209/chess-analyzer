@@ -369,7 +369,403 @@ void main() {
       expect(finalState.errorMessage, isNull);
       expect(engine.initializeCalls, 0);
     });
+
+    test(
+        'AnalysisController.analyzeLatestUnreviewed analyzes latest N unreviewed games sequentially, skips done games, and reports queue progress',
+        () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/b1',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Opp1',
+          whiteRating: 3300,
+          blackRating: 3200,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 100,
+          pgn: '1. e4 e5 1-0',
+        ),
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/b2',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Opp2',
+          whiteRating: 3300,
+          blackRating: 3200,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 200,
+          pgn: '1. d4 d5 1-0',
+        ),
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/b3',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Opp3',
+          whiteRating: 3300,
+          blackRating: 3200,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 300,
+          pgn: '1. c4 e5 1-0',
+        ),
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/b4',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Opp4',
+          whiteRating: 3300,
+          blackRating: 3200,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 400,
+          pgn: '1. Nf3 d5 1-0',
+        ),
+      ]);
+
+      final games = await db.getGamesForUser('hikaru');
+      final byPlayedAt = {for (final g in games) g.playedAt: g};
+      // Mark newest game (400) as already 'done'; mark 300 as 'failed'.
+      await db.updateAnalysisStatus(byPlayedAt[400]!.id, 'done');
+      await db.updateAnalysisStatus(byPlayedAt[300]!.id, 'failed');
+
+      final engine = _CountingTestEngine();
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          ecoBookProvider.overrideWith((ref) async => EcoBook.empty()),
+          pgnParseRunnerProvider.overrideWithValue(
+            (pgn) async => GameAnalyzer.parsePgnMainline(pgn),
+          ),
+          chessEngineProvider.overrideWithValue(engine),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final observedStates = <AnalysisState>[];
+      final sub = container.listen(
+        analysisControllerProvider,
+        (_, next) => observedStates.add(next),
+      );
+      addTearDown(sub.close);
+
+      final controller = container.read(analysisControllerProvider.notifier);
+      await controller.analyzeLatestUnreviewed(username: 'Hikaru', count: 2);
+
+      // Should have analyzed playedAt=300 (failed) and playedAt=200 (pending),
+      // skipped playedAt=400 (already done), and left playedAt=100 untouched.
+      final after = await db.getGamesForUser('hikaru');
+      final afterByPlayedAt = {for (final g in after) g.playedAt: g};
+      expect(afterByPlayedAt[400]!.analysisStatus, 'done');
+      expect(afterByPlayedAt[300]!.analysisStatus, 'done');
+      expect(afterByPlayedAt[200]!.analysisStatus, 'done');
+      expect(afterByPlayedAt[100]!.analysisStatus, 'pending');
+
+      // Verify queueIndex/queueTotal/isBatchRunning transitions were reported.
+      final batchStates =
+          observedStates.where((s) => s.isBatchRunning).toList();
+      expect(batchStates, isNotEmpty);
+      expect(
+        batchStates.any(
+          (s) =>
+              s.queueIndex == 1 &&
+              s.queueTotal == 2 &&
+              s.progress?.gameId == byPlayedAt[300]!.id,
+        ),
+        isTrue,
+      );
+      expect(
+        batchStates.any(
+          (s) =>
+              s.queueIndex == 2 &&
+              s.queueTotal == 2 &&
+              s.progress?.gameId == byPlayedAt[200]!.id,
+        ),
+        isTrue,
+      );
+
+      // Final state must be clean.
+      final finalState = container.read(analysisControllerProvider);
+      expect(finalState.isBusy, isFalse);
+      expect(finalState.isBatchRunning, isFalse);
+      expect(finalState.queueIndex, isNull);
+      expect(finalState.queueTotal, isNull);
+      expect(finalState.errorMessage, isNull);
+
+      // Verify gameMovesProvider returns freshly persisted moves for analyzed games.
+      expect(
+        await container.read(gameMovesProvider(byPlayedAt[300]!.id).future),
+        isNotEmpty,
+      );
+      expect(
+        await container.read(gameMovesProvider(byPlayedAt[200]!.id).future),
+        isNotEmpty,
+      );
+      // Already-done game (400) was never touched by the engine.
+      expect(
+        await container.read(gameMovesProvider(byPlayedAt[400]!.id).future),
+        isEmpty,
+      );
+    });
+
+    test(
+        'AnalysisController.cancelAnalysis mid-batch aborts active game and leaves remaining queued games pending',
+        () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/c1',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Opp1',
+          whiteRating: 3300,
+          blackRating: 3200,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 100,
+          pgn: '1. e4 e5 1-0',
+        ),
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/c2',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Opp2',
+          whiteRating: 3300,
+          blackRating: 3200,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 200,
+          pgn: '1. d4 d5 1-0',
+        ),
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/c3',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Opp3',
+          whiteRating: 3300,
+          blackRating: 3200,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 300,
+          pgn: '1. c4 e5 1-0',
+        ),
+      ]);
+
+      final engine = _GatedBatchEngine();
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          ecoBookProvider.overrideWith((ref) async => EcoBook.empty()),
+          pgnParseRunnerProvider.overrideWithValue(
+            (pgn) async => GameAnalyzer.parsePgnMainline(pgn),
+          ),
+          chessEngineProvider.overrideWithValue(engine),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final controller = container.read(analysisControllerProvider.notifier);
+      final batchFuture =
+          controller.analyzeLatestUnreviewed(username: 'hikaru', count: 3);
+
+      // Wait until the engine begins evaluating game #1, then cancel immediately.
+      await engine.firstEvalStarted.future;
+      expect(container.read(analysisControllerProvider).queueIndex, 1);
+      expect(container.read(analysisControllerProvider).queueTotal, 3);
+
+      controller.cancelAnalysis();
+      await batchFuture;
+
+      final after = await db.getGamesForUser('hikaru');
+      expect(after.every((g) => g.analysisStatus == 'pending'), isTrue);
+
+      final finalState = container.read(analysisControllerProvider);
+      expect(finalState.isBusy, isFalse);
+      expect(finalState.queueIndex, isNull);
+      expect(finalState.queueTotal, isNull);
+      expect(finalState.errorMessage, isNull);
+    });
+
+    test(
+        'AnalysisController.analyzeBatch continues after a single game failure and surfaces error summary',
+        () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/f1',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Opp1',
+          whiteRating: 3300,
+          blackRating: 3200,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 100,
+          pgn: '1. e4 e5 1-0',
+        ),
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/f2',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Opp2',
+          whiteRating: 3300,
+          blackRating: 3200,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 200,
+          pgn: '1. d4 d5 1-0',
+        ),
+        GamesCompanion.insert(
+          chesscomUrl: 'https://www.chess.com/game/live/f3',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Opp3',
+          whiteRating: 3300,
+          blackRating: 3200,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 300,
+          pgn: '1. c4 e5 1-0',
+        ),
+      ]);
+
+      final games = await db.getGamesForUser('hikaru');
+      // games[0] is playedAt=300, games[1] is 200, games[2] is 100.
+      // Fail on the 2nd game's initialization (initialize call #2).
+      final engine = _FailOnSecondInitEngine();
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          ecoBookProvider.overrideWith((ref) async => EcoBook.empty()),
+          pgnParseRunnerProvider.overrideWithValue(
+            (pgn) async => GameAnalyzer.parsePgnMainline(pgn),
+          ),
+          chessEngineProvider.overrideWithValue(engine),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final controller = container.read(analysisControllerProvider.notifier);
+      await controller.analyzeBatch(games);
+
+      final after = await db.getGamesForUser('hikaru');
+      final byPlayedAt = {for (final g in after) g.playedAt: g};
+      expect(byPlayedAt[300]!.analysisStatus, 'done');
+      expect(byPlayedAt[200]!.analysisStatus, 'failed');
+      expect(byPlayedAt[100]!.analysisStatus, 'done');
+
+      final finalState = container.read(analysisControllerProvider);
+      expect(finalState.isBusy, isFalse);
+      expect(finalState.queueIndex, isNull);
+      expect(finalState.queueTotal, isNull);
+      expect(finalState.errorMessage, contains('1 game failed'));
+      expect(finalState.errorMessage, contains('Simulated game 2 crash'));
+    });
   });
+}
+
+class _GatedBatchEngine implements ChessEngine {
+  final Completer<void> firstEvalStarted = Completer<void>();
+  Completer<void>? _activeWaiter;
+  bool _cancelled = false;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<EngineEval> evaluate(
+    String fen, {
+    int depth = 15,
+    int movetimeMs = 250,
+  }) async {
+    _cancelled = false;
+    if (!firstEvalStarted.isCompleted) {
+      firstEvalStarted.complete();
+    }
+    final waiter = Completer<void>();
+    _activeWaiter = waiter;
+    await waiter.future;
+    _activeWaiter = null;
+    if (_cancelled) {
+      throw const EngineCancelledException();
+    }
+    return const EngineEval(
+      bestMoveUci: 'e2e4',
+      primary: EngineLine(rank: 1, cpWhite: 20, pvUci: ['e2e4', 'e7e5']),
+    );
+  }
+
+  @override
+  void cancelCurrent() {
+    _cancelled = true;
+    final waiter = _activeWaiter;
+    _activeWaiter = null;
+    if (waiter != null && !waiter.isCompleted) {
+      waiter.completeError(const EngineCancelledException());
+    }
+  }
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _FailOnSecondInitEngine implements ChessEngine {
+  int _initCount = 0;
+
+  @override
+  Future<void> initialize() async {
+    _initCount++;
+    if (_initCount == 2) {
+      throw StateError('Simulated game 2 crash');
+    }
+  }
+
+  @override
+  Future<EngineEval> evaluate(
+    String fen, {
+    int depth = 15,
+    int movetimeMs = 250,
+  }) async {
+    return const EngineEval(
+      bestMoveUci: 'e2e4',
+      primary: EngineLine(rank: 1, cpWhite: 20, pvUci: ['e2e4', 'e7e5']),
+      secondary: EngineLine(rank: 2, cpWhite: 10, pvUci: ['d2d4', 'd7d5']),
+    );
+  }
+
+  @override
+  void cancelCurrent() {}
+
+  @override
+  Future<void> dispose() async {}
 }
 
 class _CountingTestEngine implements ChessEngine {
