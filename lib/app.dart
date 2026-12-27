@@ -119,7 +119,6 @@ class ChessAnalyzerApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    SystemChrome.setSystemUIOverlayStyle(darkOverlayStyle);
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: darkOverlayStyle,
       child: MaterialApp(

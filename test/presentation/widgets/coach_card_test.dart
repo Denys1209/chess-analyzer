@@ -270,5 +270,50 @@ void main() {
       expect(find.text('Correct! You found the best move.'), findsOneWidget);
       expect(find.byKey(const Key('retry_show_solution_button')), findsNothing);
     });
+
+    testWidgets(
+        'respects displayCpWhite/displayMateWhite overrides and formats mate 0 as #',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CoachCard(
+              move: _makeMove(),
+              gameId: 7,
+              userColor: 'white',
+              displayCpWhite: 30,
+              displayMateWhite: null,
+              isRetryingMistake: true,
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        tester.widget<Text>(find.byKey(const Key('coach_eval_chip'))).data,
+        '+0.3',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CoachCard(
+              move: _makeMove(),
+              gameId: 7,
+              userColor: 'white',
+              displayCpWhite: 10000,
+              displayMateWhite: 0,
+              displayIsWhiteToMove: false,
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        tester.widget<Text>(find.byKey(const Key('coach_eval_chip'))).data,
+        '#',
+      );
+      expect(find.text('M0'), findsNothing);
+    });
   });
 }

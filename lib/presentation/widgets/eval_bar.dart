@@ -9,6 +9,7 @@ class EvalBar extends StatelessWidget {
     super.key,
     this.cpWhite,
     this.mateWhite,
+    this.isWhiteToMove,
     this.whiteAtBottom = true,
     this.width = 28,
     this.duration = const Duration(milliseconds: 260),
@@ -17,8 +18,14 @@ class EvalBar extends StatelessWidget {
   /// White-perspective centipawn evaluation (nullable when mate is present).
   final int? cpWhite;
 
-  /// White-perspective forced mate-in-N (`>0` White mates, `<0` Black mates).
+  /// White-perspective forced mate-in-N (`>0` White mates, `<0` Black mates,
+  /// `0` checkmate already delivered on the board).
   final int? mateWhite;
+
+  /// Optional side-to-move flag for the evaluated position (`true` = White to
+  /// move, `false` = Black to move). Used to determine the winning side when
+  /// [mateWhite] is `0` (checkmate on board) and [cpWhite] is absent/zero.
+  final bool? isWhiteToMove;
 
   /// When `true`, White's bar grows from the bottom; when `false` (board
   /// flipped), White's bar grows from the top.
@@ -30,12 +37,31 @@ class EvalBar extends StatelessWidget {
   /// Animation duration for smooth transitions between plies.
   final Duration duration;
 
+  static bool? _whiteWonCheckmate({int? cpWhite, bool? isWhiteToMove}) {
+    if (cpWhite != null && cpWhite != 0) {
+      return cpWhite > 0;
+    }
+    if (isWhiteToMove != null) {
+      return !isWhiteToMove;
+    }
+    return null;
+  }
+
   /// Computes White's vertical fill fraction in `[0.0, 1.0]` using `cpToWinPct`
   /// and mate clamping (`±10000`).
-  static double whiteFillFraction({int? cpWhite, int? mateWhite}) {
+  static double whiteFillFraction({
+    int? cpWhite,
+    int? mateWhite,
+    bool? isWhiteToMove,
+  }) {
     if (mateWhite != null) {
       if (mateWhite > 0) return 1.0;
       if (mateWhite < 0) return 0.0;
+      final whiteWon = _whiteWonCheckmate(
+        cpWhite: cpWhite,
+        isWhiteToMove: isWhiteToMove,
+      );
+      if (whiteWon != null) return whiteWon ? 1.0 : 0.0;
       return 0.5;
     }
     final clampedCp = evalToWhiteCp(cpWhite: cpWhite, mateWhite: mateWhite);
@@ -44,12 +70,16 @@ class EvalBar extends StatelessWidget {
   }
 
   /// Formats a human-readable evaluation label such as `+1.4`, `-0.8`, `M3`,
-  /// `-M2`, or `0.0`.
-  static String formatEvalLabel({int? cpWhite, int? mateWhite}) {
+  /// `-M2`, `#`, or `0.0`.
+  static String formatEvalLabel({
+    int? cpWhite,
+    int? mateWhite,
+    bool? isWhiteToMove,
+  }) {
     if (mateWhite != null) {
       if (mateWhite > 0) return 'M$mateWhite';
       if (mateWhite < 0) return '-M${mateWhite.abs()}';
-      return 'M0';
+      return '#';
     }
     final pawns = (cpWhite ?? 0) / 100.0;
     if (pawns.abs() < 0.05) return '0.0';
@@ -63,8 +93,13 @@ class EvalBar extends StatelessWidget {
     final targetFraction = whiteFillFraction(
       cpWhite: cpWhite,
       mateWhite: mateWhite,
+      isWhiteToMove: isWhiteToMove,
     );
-    final label = formatEvalLabel(cpWhite: cpWhite, mateWhite: mateWhite);
+    final label = formatEvalLabel(
+      cpWhite: cpWhite,
+      mateWhite: mateWhite,
+      isWhiteToMove: isWhiteToMove,
+    );
     final whiteHasAdvantage = targetFraction >= 0.5;
     final labelAtBottom =
         whiteAtBottom ? whiteHasAdvantage : !whiteHasAdvantage;

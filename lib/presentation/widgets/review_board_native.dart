@@ -3,6 +3,25 @@ import 'package:dartchess/dartchess.dart' as dc;
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter/material.dart';
 
+String? _cachedCheckFen;
+bool _cachedIsCheck = false;
+
+bool _isCheckForFen(String fen) {
+  if (_cachedCheckFen == fen) {
+    return _cachedIsCheck;
+  }
+  var isCheck = false;
+  try {
+    final setup = dc.Setup.parseFen(fen);
+    isCheck = dc.Chess.fromSetup(setup).isCheck;
+  } catch (_) {
+    isCheck = false;
+  }
+  _cachedCheckFen = fen;
+  _cachedIsCheck = isCheck;
+  return isCheck;
+}
+
 /// Builds the native `chessground` board widget.
 Widget buildPlatformReviewBoard({
   required double size,
@@ -23,13 +42,7 @@ Widget buildPlatformReviewBoard({
       (parts.length >= 2 && parts[1] == 'b') ? cg.Side.black : cg.Side.white;
   final orientation = whiteAtBottom ? cg.Side.white : cg.Side.black;
 
-  bool isCheck = false;
-  try {
-    final setup = dc.Setup.parseFen(fen);
-    isCheck = dc.Chess.fromSetup(setup).isCheck;
-  } catch (_) {
-    isCheck = false;
-  }
+  final isCheck = _isCheckForFen(fen);
 
   cg.Move? lastMove;
   if (lastMoveUci != null && lastMoveUci.trim().length >= 4) {

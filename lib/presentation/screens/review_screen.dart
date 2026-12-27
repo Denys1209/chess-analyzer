@@ -62,6 +62,26 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   String? _retryBoardFen;
   String? _retryLastMoveUci;
 
+  // Memoized legal moves for the current interactive FEN so pointer-down
+  // scroll-lock setState does not re-parse the FEN on every touch.
+  String? _cachedLegalMovesFen;
+  Map<String, Set<String>>? _cachedLegalMoves;
+
+  Map<String, Set<String>> _getLegalMovesForFen(String fen) {
+    if (_cachedLegalMovesFen == fen && _cachedLegalMoves != null) {
+      return _cachedLegalMoves!;
+    }
+    final computed = legalMovesBySquareRules(fen);
+    _cachedLegalMovesFen = fen;
+    _cachedLegalMoves = computed;
+    return computed;
+  }
+
+  static bool _isWhiteToMoveFromFen(String fen) {
+    final parts = fen.trim().split(RegExp(r'\s+'));
+    return !(parts.length >= 2 && parts[1] == 'b');
+  }
+
   @override
   void initState() {
     super.initState();
@@ -247,52 +267,56 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final realizerAsync = ref.watch(templateRealizerProvider);
     final TemplateRealizer? realizer = realizerAsync.valueOrNull;
 
-    final isWideViewport = MediaQuery.sizeOf(context).width >= 840;
     final loadedMoves = movesAsync.valueOrNull;
     final int loadedMaxPly = loadedMoves?.length ?? 0;
     final int loadedEffectivePly =
         loadedMaxPly > 0 ? _currentPly.clamp(0, loadedMaxPly) : 0;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Game Review',
-          style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: -0.3),
-        ),
-        actions: [
-          IconButton(
-            key: const Key('flip_board_button'),
-            onPressed: _toggleFlip,
-            tooltip: 'Flip board',
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            icon: const Icon(Icons.swap_vert_rounded),
+    return LayoutBuilder(
+      builder: (context, outerConstraints) {
+        final isWide = outerConstraints.maxWidth >= 840;
+
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text(
+              'Game Review',
+              style:
+                  TextStyle(fontWeight: FontWeight.w700, letterSpacing: -0.3),
+            ),
+            actions: [
+              IconButton(
+                key: const Key('flip_board_button'),
+                onPressed: _toggleFlip,
+                tooltip: 'Flip board',
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                icon: const Icon(Icons.swap_vert_rounded),
+              ),
+              const SizedBox(width: 4),
+            ],
           ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      bottomNavigationBar:
-          (!isWideViewport && loadedMoves != null && loadedMoves.isNotEmpty)
-              ? ColoredBox(
-                  color: palette.surface,
-                  child: SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
-                      child: _NavigationControlsBar(
-                        currentPly: loadedEffectivePly,
-                        maxPly: loadedMaxPly,
-                        onFirst: () => _goToPly(0, loadedMaxPly),
-                        onPrev: () =>
-                            _goToPly(loadedEffectivePly - 1, loadedMaxPly),
-                        onNext: () =>
-                            _goToPly(loadedEffectivePly + 1, loadedMaxPly),
-                        onLast: () => _goToPly(loadedMaxPly, loadedMaxPly),
+          bottomNavigationBar:
+              (!isWide && loadedMoves != null && loadedMoves.isNotEmpty)
+                  ? ColoredBox(
+                      color: palette.surface,
+                      child: SafeArea(
+                        top: false,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                          child: _NavigationControlsBar(
+                            currentPly: loadedEffectivePly,
+                            maxPly: loadedMaxPly,
+                            onFirst: () => _goToPly(0, loadedMaxPly),
+                            onPrev: () =>
+                                _goToPly(loadedEffectivePly - 1, loadedMaxPly),
+                            onNext: () =>
+                                _goToPly(loadedEffectivePly + 1, loadedMaxPly),
+                            onLast: () => _goToPly(loadedMaxPly, loadedMaxPly),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                )
-              : null,
-      body: movesAsync.when(
+                    )
+                  : null,
+          body: movesAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => Center(
           child: Padding(
@@ -340,7 +364,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             bestMoveArrowUci = isSolved ? currentMove.bestMoveUci : null;
             boardInteractive = !isSolved;
             if (boardInteractive) {
-              validMoves = legalMovesBySquareRules(displayFen);
+              validMoves = _getLegalMovesForFen(displayFen);
             }
           } else if (_isShowingBestLine && _pvSteps.isNotEmpty) {
             final idx = _pvStepIndex.clamp(0, _pvSteps.length - 1);
@@ -376,9 +400,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 moves.isNotEmpty ? moves.first.fenBefore : _kInitialFen;
           }
 
-          // Sync EvalBar with fenBefore during Retry Mistake and Show Best Line.
+          // Sync EvalBar & CoachCard with fenBefore during Retry Mistake and Show Best Line.
           final int? evalCp;
           final int? evalMate;
+          final String evalFen;
           if ((_isRetryingMistake || _isShowingBestLine) &&
               currentMove != null) {
             evalCp = currentMove.cpEvalBefore ?? currentMove.cpEvalAfter;
@@ -386,10 +411,13 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 (currentMove.cpEvalBefore == null
                     ? currentMove.mateEvalAfter
                     : null);
+            evalFen = currentMove.fenBefore;
           } else {
             evalCp = currentMove?.cpEvalAfter;
             evalMate = currentMove?.mateEvalAfter;
+            evalFen = displayFen;
           }
+          final evalIsWhiteToMove = _isWhiteToMoveFromFen(evalFen);
 
           final pvTotalSteps =
               _pvSteps.isNotEmpty ? _pvSteps.length - 1 : 0;
@@ -406,8 +434,6 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
 
           return LayoutBuilder(
             builder: (context, constraints) {
-              final isWide = constraints.maxWidth >= 840;
-
               final header = _GameReviewHeader(game: widget.game);
               final evalGraph = EvalGraph(
                 moves: moves,
@@ -419,6 +445,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 gameId: widget.game.id,
                 userColor: widget.game.userColor,
                 templateRealizer: realizer,
+                displayCpWhite: evalCp,
+                displayMateWhite: evalMate,
+                displayIsWhiteToMove: evalIsWhiteToMove,
                 isShowingBestLine: _isShowingBestLine,
                 pvStepIndex: _pvStepIndex,
                 pvTotalSteps: pvTotalSteps,
@@ -499,6 +528,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                         child: EvalBar(
                                           cpWhite: evalCp,
                                           mateWhite: evalMate,
+                                          isWhiteToMove: evalIsWhiteToMove,
                                           whiteAtBottom: _whiteAtBottom,
                                         ),
                                       ),
@@ -614,6 +644,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                           child: EvalBar(
                             cpWhite: evalCp,
                             mateWhite: evalMate,
+                            isWhiteToMove: evalIsWhiteToMove,
                             whiteAtBottom: _whiteAtBottom,
                           ),
                         ),
@@ -665,6 +696,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           );
         },
       ),
+    );
+      },
     );
   }
 }

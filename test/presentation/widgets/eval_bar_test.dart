@@ -11,15 +11,40 @@ void main() {
       expect(EvalBar.formatEvalLabel(cpWhite: 4), '0.0');
       expect(EvalBar.formatEvalLabel(mateWhite: 3), 'M3');
       expect(EvalBar.formatEvalLabel(mateWhite: -2), '-M2');
-      expect(EvalBar.formatEvalLabel(mateWhite: 0), 'M0');
+      expect(EvalBar.formatEvalLabel(mateWhite: 0), '#');
+      expect(
+        EvalBar.formatEvalLabel(mateWhite: 0, cpWhite: 10000),
+        '#',
+      );
+      expect(
+        EvalBar.formatEvalLabel(mateWhite: 0, isWhiteToMove: false),
+        '#',
+      );
     });
 
-    test('computes white fill fraction with mate clamping', () {
+    test('computes white fill fraction with mate clamping and checkmate side',
+        () {
       expect(EvalBar.whiteFillFraction(cpWhite: 0), closeTo(0.5, 0.001));
       expect(EvalBar.whiteFillFraction(cpWhite: 300), greaterThan(0.7));
       expect(EvalBar.whiteFillFraction(cpWhite: -300), lessThan(0.3));
       expect(EvalBar.whiteFillFraction(mateWhite: 2), 1.0);
       expect(EvalBar.whiteFillFraction(mateWhite: -1), 0.0);
+      expect(
+        EvalBar.whiteFillFraction(mateWhite: 0, cpWhite: 10000),
+        1.0,
+      );
+      expect(
+        EvalBar.whiteFillFraction(mateWhite: 0, isWhiteToMove: false),
+        1.0,
+      );
+      expect(
+        EvalBar.whiteFillFraction(mateWhite: 0, cpWhite: -10000),
+        0.0,
+      );
+      expect(
+        EvalBar.whiteFillFraction(mateWhite: 0, isWhiteToMove: true),
+        0.0,
+      );
     });
   });
 
@@ -69,6 +94,64 @@ void main() {
       final whiteRect =
           tester.getRect(find.byKey(const Key('eval_bar_white_fill')));
       final blackRect =
+          tester.getRect(find.byKey(const Key('eval_bar_black_fill')));
+      expect(whiteRect.height, closeTo(0.0, 0.5));
+      expect(blackRect.height, closeTo(318.0, 4.0));
+    });
+
+    testWidgets(
+        'renders full winning fill and # label on checkmate (mateWhite: 0)',
+        (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                height: 320,
+                child: EvalBar(
+                  mateWhite: 0,
+                  cpWhite: 10000,
+                  whiteAtBottom: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('#'), findsOneWidget);
+      expect(find.text('M0'), findsNothing);
+      var whiteRect =
+          tester.getRect(find.byKey(const Key('eval_bar_white_fill')));
+      var blackRect =
+          tester.getRect(find.byKey(const Key('eval_bar_black_fill')));
+      expect(whiteRect.height, closeTo(318.0, 4.0));
+      expect(blackRect.height, closeTo(0.0, 0.5));
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                height: 320,
+                child: EvalBar(
+                  mateWhite: 0,
+                  cpWhite: -10000,
+                  whiteAtBottom: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('#'), findsOneWidget);
+      expect(find.text('M0'), findsNothing);
+      whiteRect =
+          tester.getRect(find.byKey(const Key('eval_bar_white_fill')));
+      blackRect =
           tester.getRect(find.byKey(const Key('eval_bar_black_fill')));
       expect(whiteRect.height, closeTo(0.0, 0.5));
       expect(blackRect.height, closeTo(318.0, 4.0));
