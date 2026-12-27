@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/db/app_database.dart';
 import '../../domain/engine/game_analyzer.dart';
 import '../providers/app_providers.dart';
+import '../theme/app_palette.dart';
 import 'review_screen.dart';
 
 /// Home screen for syncing and browsing Chess.com games offline.
@@ -46,14 +47,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _confirmDeleteGame(Game game) async {
+    final palette = AppPalette.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: palette.surface,
         title: const Text('Delete Game?'),
         content: Text(
           'Remove ${game.whitePlayer} vs ${game.blackPlayer} and its local analysis from this device?',
-          style: const TextStyle(color: Color(0xFFCBD5E1)),
+          style: TextStyle(color: palette.textSubtle),
         ),
         actions: [
           TextButton(
@@ -64,7 +66,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           FilledButton(
             key: const Key('confirm_delete_button'),
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFFF43F5E),
+              backgroundColor: palette.errorRose,
               foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(dialogContext).pop(true),
@@ -88,6 +90,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
     });
 
+    final palette = AppPalette.of(context);
     final syncState = ref.watch(syncControllerProvider);
     final activeUsername = ref.watch(activeUsernameProvider);
     final gamesAsync = ref.watch(syncedGamesProvider);
@@ -100,16 +103,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               width: 32,
               height: 32,
               decoration: BoxDecoration(
-                color: const Color(0xFF10B981).withOpacity(0.16),
+                color: palette.emerald.withValues(alpha: 0.16),
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(
-                  color: const Color(0xFF10B981).withOpacity(0.4),
+                  color: palette.emerald.withValues(alpha: 0.4),
                 ),
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.grid_view_rounded,
                 size: 18,
-                color: Color(0xFF34D399),
+                color: palette.emeraldLight,
               ),
             ),
             const SizedBox(width: 10),
@@ -137,16 +140,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           vertical: 5,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF1E293B),
+                          color: palette.surface,
                           borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: const Color(0xFF334155)),
+                          border: Border.all(color: palette.border),
                         ),
                         child: Text(
                           '${games.length} ${games.length == 1 ? 'game' : 'games'}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: Color(0xFFCBD5E1),
+                            color: palette.textSubtle,
                           ),
                         ),
                       ),
@@ -192,7 +195,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       child: Text(
                         'Failed to load local games: $error',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: Color(0xFFFDA4AF)),
+                        style: TextStyle(color: palette.errorText),
                       ),
                     ),
                   ),
@@ -200,8 +203,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     if (games.isEmpty) {
                       return RefreshIndicator(
                         onRefresh: _onRefresh,
-                        color: const Color(0xFF10B981),
-                        backgroundColor: const Color(0xFF1E293B),
+                        color: palette.emerald,
+                        backgroundColor: palette.surface,
                         child: ListView(
                           keyboardDismissBehavior:
                               ScrollViewKeyboardDismissBehavior.onDrag,
@@ -220,8 +223,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
                     return RefreshIndicator(
                       onRefresh: _onRefresh,
-                      color: const Color(0xFF10B981),
-                      backgroundColor: const Color(0xFF1E293B),
+                      color: palette.emerald,
+                      backgroundColor: palette.surface,
                       child: ListView.builder(
                         keyboardDismissBehavior:
                             ScrollViewKeyboardDismissBehavior.onDrag,
@@ -346,6 +349,7 @@ class _UsernameSyncBar extends StatelessWidget {
 
 class _FeedbackBanner extends StatelessWidget {
   const _FeedbackBanner({
+    super.key,
     required this.message,
     required this.isError,
     this.onDismiss,
@@ -357,13 +361,12 @@ class _FeedbackBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final bgColor = isError
-        ? const Color(0xFF4C0519)
-        : const Color(0xFF064E3B).withOpacity(0.55);
-    final borderColor =
-        isError ? const Color(0xFFF43F5E) : const Color(0xFF10B981);
-    final textColor =
-        isError ? const Color(0xFFFECDD3) : const Color(0xFFA7F3D0);
+        ? palette.errorDarkBg
+        : palette.emeraldDarkBg.withValues(alpha: 0.55);
+    final borderColor = isError ? palette.errorRose : palette.emerald;
+    final textColor = isError ? palette.errorText : palette.emeraldText;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -371,7 +374,7 @@ class _FeedbackBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: bgColor,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: borderColor.withOpacity(0.5)),
+        border: Border.all(color: borderColor.withValues(alpha: 0.5)),
       ),
       child: Row(
         children: [
@@ -415,13 +418,14 @@ class _EmptyGamesState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final hasUser = activeUsername.isNotEmpty;
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
+        color: palette.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF334155)),
+        border: Border.all(color: palette.border),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -430,13 +434,13 @@ class _EmptyGamesState extends StatelessWidget {
             width: 56,
             height: 56,
             decoration: BoxDecoration(
-              color: const Color(0xFF10B981).withOpacity(0.14),
+              color: palette.emerald.withValues(alpha: 0.14),
               shape: BoxShape.circle,
             ),
-            child: const Icon(
+            child: Icon(
               Icons.cloud_download_outlined,
               size: 28,
-              color: Color(0xFF34D399),
+              color: palette.emeraldLight,
             ),
           ),
           const SizedBox(height: 16),
@@ -447,10 +451,10 @@ class _EmptyGamesState extends StatelessWidget {
                     ? 'No synced games for "$activeUsername"'
                     : 'Offline-First Chess Review',
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.w700,
-              color: Color(0xFFF8FAFC),
+              color: palette.textPrimary,
             ),
           ),
           const SizedBox(height: 8),
@@ -459,10 +463,10 @@ class _EmptyGamesState extends StatelessWidget {
                 ? 'Tap Sync or pull down to fetch standard chess games from Chess.com.'
                 : 'Enter your Chess.com username above and tap Sync to store your recent games locally for offline Stockfish review.',
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 14,
               height: 1.45,
-              color: Color(0xFF94A3B8),
+              color: palette.textMuted,
             ),
           ),
         ],
@@ -471,20 +475,37 @@ class _EmptyGamesState extends StatelessWidget {
   }
 }
 
-/// Isolates analysis progress rebuilds so ply ticks only rebuild this banner.
+/// Isolates analysis progress and error rebuilds so ply ticks only rebuild this
+/// section.
 class _AnalysisProgressSection extends ConsumerWidget {
   const _AnalysisProgressSection();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final analysisProgress = ref.watch(analysisControllerProvider);
-    if (analysisProgress == null) {
+    final analysisState = ref.watch(analysisControllerProvider);
+    final progress = analysisState.progress;
+    final errorMessage = analysisState.errorMessage;
+    if (progress == null && errorMessage == null) {
       return const SizedBox.shrink();
     }
-    return _AnalysisProgressBanner(
-      progress: analysisProgress,
-      onCancel: () =>
-          ref.read(analysisControllerProvider.notifier).cancelAnalysis(),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (errorMessage != null)
+          _FeedbackBanner(
+            key: const Key('analysis_error_banner'),
+            message: errorMessage,
+            isError: true,
+            onDismiss: () =>
+                ref.read(analysisControllerProvider.notifier).clearError(),
+          ),
+        if (progress != null)
+          _AnalysisProgressBanner(
+            progress: progress,
+            onCancel: () =>
+                ref.read(analysisControllerProvider.notifier).cancelAnalysis(),
+          ),
+      ],
     );
   }
 }
@@ -503,10 +524,10 @@ class _GameCardItem extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isAnalysisBusy = ref.watch(
-      analysisControllerProvider.select((p) => p != null),
+      analysisControllerProvider.select((s) => s.isBusy),
     );
     final isAnalyzingThisGame = ref.watch(
-      analysisControllerProvider.select((p) => p?.gameId == game.id),
+      analysisControllerProvider.select((s) => s.progress?.gameId == game.id),
     );
 
     return GameCard(
@@ -541,16 +562,17 @@ class _AnalysisProgressBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final pct = (progress.fraction * 100).round();
     return Container(
       key: const Key('analysis_progress_banner'),
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
-        color: const Color(0xFF0C4A6E).withOpacity(0.42),
+        color: palette.sky.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: const Color(0xFF38BDF8).withOpacity(0.45),
+          color: palette.sky.withValues(alpha: 0.45),
         ),
       ),
       child: Column(
@@ -558,12 +580,12 @@ class _AnalysisProgressBanner extends StatelessWidget {
         children: [
           Row(
             children: [
-              const SizedBox(
+              SizedBox(
                 width: 16,
                 height: 16,
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
-                  color: Color(0xFF38BDF8),
+                  color: palette.sky,
                 ),
               ),
               const SizedBox(width: 10),
@@ -572,10 +594,10 @@ class _AnalysisProgressBanner extends StatelessWidget {
                   'Analyzing ply ${progress.currentPly} / ${progress.totalPlies} ($pct%)',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFFE0F2FE),
+                    color: palette.textPrimary,
                   ),
                 ),
               ),
@@ -584,7 +606,7 @@ class _AnalysisProgressBanner extends StatelessWidget {
                 key: const Key('cancel_analysis_button'),
                 onPressed: onCancel,
                 style: TextButton.styleFrom(
-                  foregroundColor: const Color(0xFFFDA4AF),
+                  foregroundColor: palette.errorText,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
                     vertical: 8,
@@ -605,10 +627,8 @@ class _AnalysisProgressBanner extends StatelessWidget {
             child: LinearProgressIndicator(
               value: progress.totalPlies > 0 ? progress.fraction : null,
               minHeight: 5,
-              backgroundColor: const Color(0xFF1E293B),
-              valueColor: const AlwaysStoppedAnimation<Color>(
-                Color(0xFF38BDF8),
-              ),
+              backgroundColor: palette.surface,
+              valueColor: AlwaysStoppedAnimation<Color>(palette.sky),
             ),
           ),
         ],
@@ -672,11 +692,12 @@ class GameCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final outcome = userOutcomeLabel(game);
     final outcomeColor = switch (outcome) {
-      'WIN' => const Color(0xFF10B981),
-      'LOSS' => const Color(0xFFF43F5E),
-      _ => const Color(0xFFF59E0B),
+      'WIN' => palette.emerald,
+      'LOSS' => palette.errorRose,
+      _ => palette.amber,
     };
 
     final timeClassIcon = switch (game.timeClass) {
@@ -746,30 +767,30 @@ class GameCard extends StatelessWidget {
                           : game.openingName!,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: Color(0xFF94A3B8),
+                        color: palette.textMuted,
                       ),
                     ),
                   )
                 else
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'Standard Chess',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12,
-                        color: Color(0xFF64748B),
+                        color: palette.disabled,
                       ),
                     ),
                   ),
                 const SizedBox(width: 8),
                 Text(
                   formatPlayedDate(game.playedAt),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: Color(0xFF64748B),
+                    color: palette.disabled,
                   ),
                 ),
               ],
@@ -784,7 +805,7 @@ class GameCard extends StatelessWidget {
                       onPressed: onDelete,
                       tooltip: 'Delete game',
                       icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                      color: const Color(0xFF94A3B8),
+                      color: palette.textMuted,
                       constraints:
                           const BoxConstraints(minWidth: 48, minHeight: 48),
                     ),
@@ -794,9 +815,8 @@ class GameCard extends StatelessWidget {
                       key: Key('review_game_${game.id}'),
                       onPressed: onReview,
                       style: FilledButton.styleFrom(
-                        backgroundColor:
-                            const Color(0xFF10B981).withOpacity(0.16),
-                        foregroundColor: const Color(0xFF34D399),
+                        backgroundColor: palette.emerald.withValues(alpha: 0.16),
+                        foregroundColor: palette.emeraldLight,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
                           vertical: 10,
@@ -826,7 +846,7 @@ class GameCard extends StatelessWidget {
                       onPressed: onDelete,
                       tooltip: 'Delete game',
                       icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                      color: const Color(0xFF94A3B8),
+                      color: palette.textMuted,
                       constraints:
                           const BoxConstraints(minWidth: 48, minHeight: 48),
                     ),
@@ -836,12 +856,11 @@ class GameCard extends StatelessWidget {
                     onPressed:
                         isAnalysisBusy || onAnalyze == null ? null : onAnalyze,
                     style: FilledButton.styleFrom(
-                      backgroundColor:
-                          const Color(0xFF10B981).withOpacity(0.16),
-                      foregroundColor: const Color(0xFF34D399),
+                      backgroundColor: palette.emerald.withValues(alpha: 0.16),
+                      foregroundColor: palette.emeraldLight,
                       disabledBackgroundColor:
-                          const Color(0xFF334155).withOpacity(0.45),
-                      disabledForegroundColor: const Color(0xFF64748B),
+                          palette.border.withValues(alpha: 0.45),
+                      disabledForegroundColor: palette.disabled,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
                         vertical: 10,
@@ -864,7 +883,7 @@ class GameCard extends StatelessWidget {
               ),
             ] else if (isAnalyzingThisGame) ...[
               const SizedBox(height: 10),
-              const Row(
+              Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   SizedBox(
@@ -872,16 +891,16 @@ class GameCard extends StatelessWidget {
                     height: 14,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: Color(0xFF38BDF8),
+                      color: palette.sky,
                     ),
                   ),
-                  SizedBox(width: 6),
+                  const SizedBox(width: 6),
                   Text(
                     'Running engine...',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFF38BDF8),
+                      color: palette.sky,
                     ),
                   ),
                 ],
@@ -919,16 +938,17 @@ class _PlayerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     return Row(
       children: [
         Container(
           width: 14,
           height: 14,
           decoration: BoxDecoration(
-            color: isWhite ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A),
+            color: isWhite ? palette.textPrimary : palette.background,
             borderRadius: BorderRadius.circular(3),
             border: Border.all(
-              color: const Color(0xFF64748B),
+              color: palette.disabled,
               width: 1.2,
             ),
           ),
@@ -942,36 +962,34 @@ class _PlayerRow extends StatelessWidget {
             style: TextStyle(
               fontSize: 14,
               fontWeight: isCurrentUser ? FontWeight.w700 : FontWeight.w500,
-              color: isCurrentUser
-                  ? const Color(0xFFF8FAFC)
-                  : const Color(0xFFCBD5E1),
+              color: isCurrentUser ? palette.textPrimary : palette.textSubtle,
             ),
           ),
         ),
         const SizedBox(width: 6),
         Text(
           '($rating)',
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 13,
-            color: Color(0xFF94A3B8),
+            color: palette.textMuted,
           ),
         ),
         if (isWinner) ...[
           const SizedBox(width: 6),
-          const Icon(
+          Icon(
             Icons.emoji_events_rounded,
             size: 14,
-            color: Color(0xFFFBBF24),
+            color: palette.amberLight,
           ),
         ],
         const Spacer(),
         if (accuracy != null)
           Text(
             '${accuracy!.toStringAsFixed(1)}%',
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
-              color: Color(0xFF34D399),
+              color: palette.emeraldLight,
             ),
           ),
       ],
@@ -990,9 +1008,9 @@ class _ResultBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.16),
+        color: color.withValues(alpha: 0.16),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withOpacity(0.45)),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
       ),
       child: Text(
         label,
@@ -1015,24 +1033,25 @@ class _MetaChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
+        color: palette.background,
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: const Color(0xFF334155)),
+        border: Border.all(color: palette.border),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 13, color: const Color(0xFF94A3B8)),
+          Icon(icon, size: 13, color: palette.textMuted),
           const SizedBox(width: 4),
           Text(
             label,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,
-              color: Color(0xFFCBD5E1),
+              color: palette.textSubtle,
             ),
           ),
         ],
@@ -1048,19 +1067,20 @@ class _AnalysisStatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final (label, color) = switch (status) {
-      'done' => ('Analyzed', const Color(0xFF10B981)),
-      'running' => ('Analyzing', const Color(0xFF38BDF8)),
-      'failed' => ('Failed', const Color(0xFFF43F5E)),
-      _ => ('Pending', const Color(0xFF94A3B8)),
+      'done' => ('Analyzed', palette.emerald),
+      'running' => ('Analyzing', palette.sky),
+      'failed' => ('Failed', palette.errorRose),
+      _ => ('Pending', palette.textMuted),
     };
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.12),
+        color: color.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withOpacity(0.35)),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

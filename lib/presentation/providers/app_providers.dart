@@ -165,6 +165,8 @@ class SyncController extends StateNotifier<SyncState> {
         monthsToFetch: monthsToFetch,
       );
 
+      if (!mounted || generation != _syncGeneration) return;
+
       await db.setLastUsername(username);
 
       if (!mounted || generation != _syncGeneration) return;
@@ -301,10 +303,41 @@ final insightsSummaryProvider = StreamProvider<InsightsSummary>((ref) {
   return db.watchInsightsSummary(username);
 });
 
+/// Immutable UI state for foreground game analysis execution, cancellation,
+/// and error reporting.
+class AnalysisState {
+  const AnalysisState({
+    this.progress,
+    this.isCancelling = false,
+    this.errorMessage,
+  });
+
+  final AnalysisProgress? progress;
+  final bool isCancelling;
+  final String? errorMessage;
+
+  /// Whether an analysis is currently running or tearing down after cancel.
+  bool get isBusy => progress != null || isCancelling;
+
+  AnalysisState copyWith({
+    AnalysisProgress? progress,
+    bool clearProgress = false,
+    bool? isCancelling,
+    String? errorMessage,
+    bool clearError = false,
+  }) {
+    return AnalysisState(
+      progress: clearProgress ? null : (progress ?? this.progress),
+      isCancelling: isCancelling ?? this.isCancelling,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+}
+
 /// Manages foreground game analysis execution, progress reporting, and
 /// immediate cancellation.
-class AnalysisController extends StateNotifier<AnalysisProgress?> {
-  AnalysisController(this._ref) : super(null);
+class AnalysisController extends StateNotifier<AnalysisState> {
+  AnalysisController(this._ref) : super(const AnalysisState());
 
   final Ref _ref;
   GameAnalyzer? _activeAnalyzer;
@@ -314,17 +347,21 @@ class AnalysisController extends StateNotifier<AnalysisProgress?> {
   /// Starts analyzing [game] in the foreground, updating state with live
   /// [AnalysisProgress] events.
   Future<void> analyzeGame(Game game) async {
-    if (_isStarting || _activeAnalyzer != null) return;
+    if (_isStarting || _activeAnalyzer != null || state.isBusy) return;
 
     // Set synchronous lock BEFORE any await to prevent double-start races.
     _isStarting = true;
     _cancelRequested = false;
 
     if (mounted) {
-      state = AnalysisProgress(
-        gameId: game.id,
-        currentPly: 0,
-        totalPlies: 1,
+      state = AnalysisState(
+        progress: AnalysisProgress(
+          gameId: game.id,
+          currentPly: 0,
+          totalPlies: 1,
+        ),
+        isCancelling: false,
+        errorMessage: null,
       );
     }
 
@@ -350,17 +387,22 @@ class AnalysisController extends StateNotifier<AnalysisProgress?> {
       await analyzer.analyzeGame(
         game,
         onProgress: (progress) {
-          if (mounted) {
-            state = progress;
+          if (mounted && !_cancelRequested) {
+            state = state.copyWith(progress: progress);
           }
         },
       );
 
-      if (mounted) {
+      if (mounted && !_cancelRequested) {
         _ref.invalidate(gameMovesProvider(game.id));
       }
-    } catch (_) {
+    } catch (e) {
       // Status is already persisted as 'failed' in AppDatabase by GameAnalyzer.
+      if (mounted && !_cancelRequested) {
+        state = state.copyWith(
+          errorMessage: 'Analysis failed: $e',
+        );
+      }
     } finally {
       if (analyzer != null) {
         await analyzer.dispose();
@@ -371,18 +413,34 @@ class AnalysisController extends StateNotifier<AnalysisProgress?> {
       _isStarting = false;
       _cancelRequested = false;
       if (mounted) {
-        state = null;
+        state = state.copyWith(
+          clearProgress: true,
+          isCancelling: false,
+        );
       }
     }
   }
 
   /// Immediately cancels the active game analysis if one is running.
+  ///
+  /// Keeps [AnalysisState.isBusy] true via [AnalysisState.isCancelling] until
+  /// [analyzeGame]'s teardown finishes in its `finally` block.
   void cancelAnalysis() {
+    if (!_isStarting && _activeAnalyzer == null) return;
     _cancelRequested = true;
     _activeAnalyzer?.cancel();
     if (mounted) {
-      state = null;
+      state = state.copyWith(
+        clearProgress: true,
+        isCancelling: true,
+      );
     }
+  }
+
+  /// Clears any surfaced analysis error message.
+  void clearError() {
+    if (!mounted) return;
+    state = state.copyWith(clearError: true);
   }
 
   @override
@@ -394,6 +452,6 @@ class AnalysisController extends StateNotifier<AnalysisProgress?> {
 }
 
 final analysisControllerProvider =
-    StateNotifierProvider<AnalysisController, AnalysisProgress?>((ref) {
+    StateNotifierProvider<AnalysisController, AnalysisState>((ref) {
   return AnalysisController(ref);
 });
