@@ -587,6 +587,245 @@ void main() {
         expect(find.byKey(const Key('analysis_error_banner')), findsNothing);
       });
     });
+
+    testWidgets(
+        'Batch Review button opens picker sheet, supports presets & custom input, shows Game X of Y progress banner, and skips done games',
+        (tester) async {
+      await runWithCleanup(tester, () async {
+        await db.insertGamesIgnoreDuplicates([
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/batch1',
+            username: 'hikaru',
+            userColor: 'white',
+            whitePlayer: 'Hikaru',
+            blackPlayer: 'Opp1',
+            whiteRating: 3300,
+            blackRating: 3200,
+            result: '1-0',
+            timeControl: '180',
+            timeClass: 'blitz',
+            playedAt: 1732500100,
+            pgn: '1. e4 e5 1-0',
+          ),
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/batch2',
+            username: 'hikaru',
+            userColor: 'white',
+            whitePlayer: 'Hikaru',
+            blackPlayer: 'Opp2',
+            whiteRating: 3300,
+            blackRating: 3200,
+            result: '1-0',
+            timeControl: '180',
+            timeClass: 'blitz',
+            playedAt: 1732500200,
+            pgn: '1. d4 d5 1-0',
+          ),
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/batch3',
+            username: 'hikaru',
+            userColor: 'white',
+            whitePlayer: 'Hikaru',
+            blackPlayer: 'Opp3',
+            whiteRating: 3300,
+            blackRating: 3200,
+            result: '1-0',
+            timeControl: '180',
+            timeClass: 'blitz',
+            playedAt: 1732500300,
+            pgn: '1. c4 e5 1-0',
+          ),
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/batch4',
+            username: 'hikaru',
+            userColor: 'white',
+            whitePlayer: 'Hikaru',
+            blackPlayer: 'Opp4',
+            whiteRating: 3300,
+            blackRating: 3200,
+            result: '1-0',
+            timeControl: '180',
+            timeClass: 'blitz',
+            playedAt: 1732500400,
+            pgn: '1. Nf3 d5 1-0',
+          ),
+        ]);
+
+        final seeded = await db.getGamesForUser('hikaru');
+        // Mark the newest game (playedAt 400) as already reviewed ('done').
+        await db.updateAnalysisStatus(seeded.first.id, 'done');
+
+        final engine = _GatedTestEngine();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(db),
+              activeUsernameProvider.overrideWith((ref) => 'hikaru'),
+              ecoBookProvider.overrideWith((ref) async => EcoBook.empty()),
+              pgnParseRunnerProvider.overrideWithValue(
+                (pgn) async => GameAnalyzer.parsePgnMainline(pgn),
+              ),
+              chessEngineProvider.overrideWithValue(engine),
+            ],
+            child: const ChessAnalyzerApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Batch Review button visible with 3 unreviewed games and >= 48dp height.
+        final batchBtn = find.byKey(const Key('batch_review_button'));
+        expect(batchBtn, findsOneWidget);
+        expect(find.text('Batch Review (3)'), findsOneWidget);
+        final batchBtnSize = tester.getSize(batchBtn);
+        expect(batchBtnSize.height, greaterThanOrEqualTo(48));
+
+        // Open sheet.
+        await tester.tap(batchBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('batch_review_sheet')), findsOneWidget);
+        expect(find.text('Review Unreviewed Games'), findsOneWidget);
+        expect(
+          find.text(
+            '3 unreviewed games available (already reviewed games are skipped)',
+          ),
+          findsOneWidget,
+        );
+
+        // Preset chips 3, 5, 10, 20 are rendered.
+        expect(find.byKey(const Key('batch_preset_3')), findsOneWidget);
+        expect(find.byKey(const Key('batch_preset_5')), findsOneWidget);
+        expect(find.byKey(const Key('batch_preset_10')), findsOneWidget);
+        expect(find.byKey(const Key('batch_preset_20')), findsOneWidget);
+
+        // Tap preset 5 -> clamped to 3 available.
+        await tester.tap(find.byKey(const Key('batch_preset_5')));
+        await tester.pumpAndSettle();
+        expect(find.text('Review Last 3 Games'), findsOneWidget);
+
+        // Enter invalid 0 -> CTA disabled.
+        await tester.enterText(find.byKey(const Key('batch_count_input')), '0');
+        await tester.pumpAndSettle();
+        final disabledCta = tester.widget<FilledButton>(
+          find.byKey(const Key('start_batch_review_button')),
+        );
+        expect(disabledCta.onPressed, isNull);
+
+        // Enter custom count 2 -> CTA adapts to "Review Last 2 Games".
+        await tester.enterText(find.byKey(const Key('batch_count_input')), '2');
+        await tester.pumpAndSettle();
+        expect(find.text('Review Last 2 Games'), findsOneWidget);
+
+        // Start batch review.
+        await tester.tap(find.byKey(const Key('start_batch_review_button')));
+        await tester.pump();
+        await engine.firstEvalStarted.future;
+        await tester.pump();
+
+        // Queue progress banner shows "Batch Review · Game 1 of 2" and ply progress.
+        expect(
+          find.byKey(const Key('analysis_progress_banner')),
+          findsOneWidget,
+        );
+        expect(find.text('Batch Review · Game 1 of 2'), findsOneWidget);
+        expect(find.textContaining('Analyzing ply'), findsOneWidget);
+
+        // Release engine to finish both queued games.
+        engine.release();
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('analysis_progress_banner')), findsNothing);
+        // Now 3 of 4 games are done (the original done + 2 newly analyzed), 1 remains unreviewed.
+        expect(find.text('Batch Review (1)'), findsOneWidget);
+        final after = await db.getGamesForUser('hikaru');
+        expect(after.where((g) => g.analysisStatus == 'done').length, 3);
+        expect(after.where((g) => g.analysisStatus == 'pending').length, 1);
+      });
+    });
+
+    testWidgets(
+        'Batch Review disables button when all games are reviewed and cancels mid-batch cleanly',
+        (tester) async {
+      await runWithCleanup(tester, () async {
+        await db.insertGamesIgnoreDuplicates([
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/bc1',
+            username: 'hikaru',
+            userColor: 'white',
+            whitePlayer: 'Hikaru',
+            blackPlayer: 'Opp1',
+            whiteRating: 3300,
+            blackRating: 3200,
+            result: '1-0',
+            timeControl: '180',
+            timeClass: 'blitz',
+            playedAt: 1732500100,
+            pgn: '1. e4 e5 1-0',
+          ),
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/bc2',
+            username: 'hikaru',
+            userColor: 'white',
+            whitePlayer: 'Hikaru',
+            blackPlayer: 'Opp2',
+            whiteRating: 3300,
+            blackRating: 3200,
+            result: '1-0',
+            timeControl: '180',
+            timeClass: 'blitz',
+            playedAt: 1732500200,
+            pgn: '1. d4 d5 1-0',
+          ),
+        ]);
+
+        final engine = _GatedTestEngine();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(db),
+              activeUsernameProvider.overrideWith((ref) => 'hikaru'),
+              ecoBookProvider.overrideWith((ref) async => EcoBook.empty()),
+              pgnParseRunnerProvider.overrideWithValue(
+                (pgn) async => GameAnalyzer.parsePgnMainline(pgn),
+              ),
+              chessEngineProvider.overrideWithValue(engine),
+            ],
+            child: const ChessAnalyzerApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Start a 2-game batch and cancel mid-batch.
+        await tester.tap(find.byKey(const Key('batch_review_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('start_batch_review_button')));
+        await tester.pump();
+        await engine.firstEvalStarted.future;
+        await tester.pump();
+
+        expect(find.text('Batch Review · Game 1 of 2'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('cancel_analysis_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('analysis_progress_banner')), findsNothing);
+        final afterCancel = await db.getGamesForUser('hikaru');
+        expect(afterCancel.every((g) => g.analysisStatus == 'pending'), isTrue);
+
+        // Mark all games as done -> Batch Review button disables cleanly.
+        for (final g in afterCancel) {
+          await db.updateAnalysisStatus(g.id, 'done');
+        }
+        await tester.pumpAndSettle();
+
+        final disabledBtn = tester.widget<FilledButton>(
+          find.byKey(const Key('batch_review_button')),
+        );
+        expect(disabledBtn.onPressed, isNull);
+        expect(find.text('All 2 games reviewed'), findsOneWidget);
+      });
+    });
   });
 }
 
