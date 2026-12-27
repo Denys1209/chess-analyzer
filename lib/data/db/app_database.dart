@@ -63,7 +63,19 @@ class AppSettings extends Table {
   Set<Column> get primaryKey => {key};
 }
 
-@DriftDatabase(tables: [Games, Moves, AppSettings])
+/// Tracks personal mistake puzzles the user has already solved so they move
+/// into the Solved list and do not reappear in the active Puzzles queue.
+class SolvedPuzzles extends Table {
+  IntColumn get moveId =>
+      integer().references(Moves, #id, onDelete: KeyAction.cascade)();
+  TextColumn get username => text()();
+  IntColumn get solvedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {moveId};
+}
+
+@DriftDatabase(tables: [Games, Moves, AppSettings, SolvedPuzzles])
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
       : super(executor ?? openDatabaseConnection());
@@ -71,7 +83,7 @@ class AppDatabase extends _$AppDatabase {
   static const String lastUsernameSettingKey = 'last_username';
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   Future<void> _createIndexes() async {
     await customStatement(
@@ -79,6 +91,9 @@ class AppDatabase extends _$AppDatabase {
     );
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_games_user_played ON games (username, played_at DESC)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_solved_puzzles_user_at ON solved_puzzles (username, solved_at DESC)',
     );
   }
 
@@ -91,8 +106,11 @@ class AppDatabase extends _$AppDatabase {
         onUpgrade: (Migrator m, int from, int to) async {
           if (from < 2) {
             await m.createTable(appSettings);
-            await _createIndexes();
           }
+          if (from < 3) {
+            await m.createTable(solvedPuzzles);
+          }
+          await _createIndexes();
         },
         beforeOpen: (OpeningDetails details) async {
           await customStatement('PRAGMA foreign_keys = ON');
@@ -132,6 +150,40 @@ class AppDatabase extends _$AppDatabase {
   /// Persists the last active Chess.com username (lowercased) for offline startup.
   Future<void> setLastUsername(String username) {
     return setSetting(lastUsernameSettingKey, username.trim().toLowerCase());
+  }
+
+  /// Marks [moveId] as solved for [username] so it moves to the Solved list
+  /// and no longer appears in the active Puzzles queue.
+  Future<void> markPuzzleSolved({
+    required int moveId,
+    required String username,
+    int? solvedAt,
+  }) async {
+    final normalized = username.trim().toLowerCase();
+    final ts = solvedAt ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    await into(solvedPuzzles).insertOnConflictUpdate(
+      SolvedPuzzlesCompanion.insert(
+        moveId: Value(moveId),
+        username: normalized,
+        solvedAt: ts,
+      ),
+    );
+  }
+
+  /// Removes [moveId] from `solved_puzzles` so the user can practice it again.
+  Future<int> unmarkPuzzleSolved(int moveId) {
+    return (delete(solvedPuzzles)..where((tbl) => tbl.moveId.equals(moveId)))
+        .go();
+  }
+
+  /// Returns all solved puzzle `moveId`s for [username].
+  Future<Set<int>> getSolvedPuzzleMoveIds(String username) async {
+    final normalized = username.trim().toLowerCase();
+    if (normalized.isEmpty) return const <int>{};
+    final rows = await (select(solvedPuzzles)
+          ..where((tbl) => tbl.username.equals(normalized)))
+        .get();
+    return rows.map((r) => r.moveId).toSet();
   }
 
   /// Inserts games while ignoring any rows whose `chesscomUrl` already exists.
@@ -426,15 +478,20 @@ class AppDatabase extends _$AppDatabase {
           )
           .toList(growable: false);
 
-      // 4. Personal mistake puzzles: user's own blunders & misses with bestMoveUci.
+      // 4. Personal mistake puzzles: user's own UNSOLVED blunders & misses with bestMoveUci.
       final puzzleQuery = select(moves).join([
         innerJoin(games, games.id.equalsExp(moves.gameId)),
+        leftOuterJoin(
+          solvedPuzzles,
+          solvedPuzzles.moveId.equalsExp(moves.id),
+        ),
       ])
         ..where(
           games.username.equals(normalized) &
               games.analysisStatus.equals('done') &
               moves.classification.isIn(const ['blunder', 'miss']) &
               moves.bestMoveUci.isNotNull() &
+              solvedPuzzles.moveId.isNull() &
               const CustomExpression<bool>("TRIM(moves.best_move_uci) != ''") &
               const CustomExpression<bool>(
                 "((LOWER(games.user_color) = 'white' AND (moves.ply % 2) = 1) "
@@ -450,8 +507,7 @@ class AppDatabase extends _$AppDatabase {
         puzzleQuery.limit(puzzleLimit);
       }
 
-      final puzzleRows = await puzzleQuery.get();
-      final puzzles = puzzleRows.map((row) {
+      MistakePuzzle toPuzzle(TypedResult row) {
         final move = row.readTable(moves);
         final game = row.readTable(games);
         final userColor = game.userColor.trim().toLowerCase();
@@ -466,13 +522,41 @@ class AppDatabase extends _$AppDatabase {
           openingName: game.openingName,
           ecoCode: game.ecoCode,
         );
-      }).toList(growable: false);
+      }
+
+      final puzzleRows = await puzzleQuery.get();
+      final puzzles = puzzleRows.map(toPuzzle).toList(growable: false);
+
+      // 5. Solved personal mistake puzzles ordered most recently solved first.
+      final solvedQuery = select(moves).join([
+        innerJoin(games, games.id.equalsExp(moves.gameId)),
+        innerJoin(
+          solvedPuzzles,
+          solvedPuzzles.moveId.equalsExp(moves.id),
+        ),
+      ])
+        ..where(
+          games.username.equals(normalized) &
+              games.analysisStatus.equals('done'),
+        )
+        ..orderBy([
+          OrderingTerm.desc(solvedPuzzles.solvedAt),
+          OrderingTerm.desc(games.playedAt),
+        ]);
+
+      if (puzzleLimit > 0) {
+        solvedQuery.limit(puzzleLimit);
+      }
+
+      final solvedRows = await solvedQuery.get();
+      final solvedList = solvedRows.map(toPuzzle).toList(growable: false);
 
       return InsightsSummary(
         accuracyTrend: accuracyTrend,
         openingStats: openingStats,
         phaseStats: phaseStats,
         puzzles: puzzles,
+        solvedPuzzles: solvedList,
         analyzedGamesCount: analyzedGamesCount,
         averageAccuracy: averageAccuracy,
       );
@@ -480,7 +564,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   /// Reactively watches [InsightsSummary] for [username], re-querying whenever
-  /// `games` or `moves` tables are updated.
+  /// `games`, `moves`, or `solved_puzzles` tables are updated.
   Stream<InsightsSummary> watchInsightsSummary(
     String username, {
     int puzzleLimit = 100,
@@ -492,7 +576,7 @@ class AppDatabase extends _$AppDatabase {
     return customSelect(
       'SELECT COUNT(*) AS c FROM games WHERE username = ?',
       variables: [Variable.withString(normalized)],
-      readsFrom: {games, moves},
+      readsFrom: {games, moves, solvedPuzzles},
     ).watch().asyncMap(
           (_) => getInsightsSummary(normalized, puzzleLimit: puzzleLimit),
         );

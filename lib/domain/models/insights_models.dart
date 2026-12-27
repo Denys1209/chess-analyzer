@@ -90,6 +90,7 @@ class InsightsSummary {
     required this.openingStats,
     required this.phaseStats,
     required this.puzzles,
+    this.solvedPuzzles = const <MistakePuzzle>[],
     required this.analyzedGamesCount,
     required this.averageAccuracy,
   });
@@ -121,6 +122,7 @@ class InsightsSummary {
       ),
     ],
     puzzles: <MistakePuzzle>[],
+    solvedPuzzles: <MistakePuzzle>[],
     analyzedGamesCount: 0,
     averageAccuracy: 0.0,
   );
@@ -128,7 +130,12 @@ class InsightsSummary {
   final List<AccuracyTrendPoint> accuracyTrend;
   final List<OpeningBlunderStat> openingStats;
   final List<PhaseBlunderStat> phaseStats;
+
+  /// Unsolved personal mistake puzzles ready to train.
   final List<MistakePuzzle> puzzles;
+
+  /// Personal mistake puzzles the user has already solved (persisted in SQLite).
+  final List<MistakePuzzle> solvedPuzzles;
   final int analyzedGamesCount;
   final double averageAccuracy;
 
@@ -138,6 +145,8 @@ class InsightsSummary {
       );
 
   int get puzzlesCount => puzzles.length;
+
+  int get solvedPuzzlesCount => solvedPuzzles.length;
 
   bool get isEmpty => analyzedGamesCount == 0;
 }

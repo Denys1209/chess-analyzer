@@ -1958,17 +1958,227 @@ class AppSettingsCompanion extends UpdateCompanion<AppSetting> {
   }
 }
 
+class $SolvedPuzzlesTable extends SolvedPuzzles
+    with TableInfo<$SolvedPuzzlesTable, SolvedPuzzle> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SolvedPuzzlesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _moveIdMeta = const VerificationMeta('moveId');
+  @override
+  late final GeneratedColumn<int> moveId = GeneratedColumn<int>(
+      'move_id', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'REFERENCES moves (id) ON DELETE CASCADE'));
+  static const VerificationMeta _usernameMeta =
+      const VerificationMeta('username');
+  @override
+  late final GeneratedColumn<String> username = GeneratedColumn<String>(
+      'username', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _solvedAtMeta =
+      const VerificationMeta('solvedAt');
+  @override
+  late final GeneratedColumn<int> solvedAt = GeneratedColumn<int>(
+      'solved_at', aliasedName, false,
+      type: DriftSqlType.int, requiredDuringInsert: true);
+  @override
+  List<GeneratedColumn> get $columns => [moveId, username, solvedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'solved_puzzles';
+  @override
+  VerificationContext validateIntegrity(Insertable<SolvedPuzzle> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('move_id')) {
+      context.handle(_moveIdMeta,
+          moveId.isAcceptableOrUnknown(data['move_id']!, _moveIdMeta));
+    }
+    if (data.containsKey('username')) {
+      context.handle(_usernameMeta,
+          username.isAcceptableOrUnknown(data['username']!, _usernameMeta));
+    } else if (isInserting) {
+      context.missing(_usernameMeta);
+    }
+    if (data.containsKey('solved_at')) {
+      context.handle(_solvedAtMeta,
+          solvedAt.isAcceptableOrUnknown(data['solved_at']!, _solvedAtMeta));
+    } else if (isInserting) {
+      context.missing(_solvedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {moveId};
+  @override
+  SolvedPuzzle map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SolvedPuzzle(
+      moveId: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}move_id'])!,
+      username: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}username'])!,
+      solvedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}solved_at'])!,
+    );
+  }
+
+  @override
+  $SolvedPuzzlesTable createAlias(String alias) {
+    return $SolvedPuzzlesTable(attachedDatabase, alias);
+  }
+}
+
+class SolvedPuzzle extends DataClass implements Insertable<SolvedPuzzle> {
+  final int moveId;
+  final String username;
+  final int solvedAt;
+  const SolvedPuzzle(
+      {required this.moveId, required this.username, required this.solvedAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['move_id'] = Variable<int>(moveId);
+    map['username'] = Variable<String>(username);
+    map['solved_at'] = Variable<int>(solvedAt);
+    return map;
+  }
+
+  SolvedPuzzlesCompanion toCompanion(bool nullToAbsent) {
+    return SolvedPuzzlesCompanion(
+      moveId: Value(moveId),
+      username: Value(username),
+      solvedAt: Value(solvedAt),
+    );
+  }
+
+  factory SolvedPuzzle.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SolvedPuzzle(
+      moveId: serializer.fromJson<int>(json['moveId']),
+      username: serializer.fromJson<String>(json['username']),
+      solvedAt: serializer.fromJson<int>(json['solvedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'moveId': serializer.toJson<int>(moveId),
+      'username': serializer.toJson<String>(username),
+      'solvedAt': serializer.toJson<int>(solvedAt),
+    };
+  }
+
+  SolvedPuzzle copyWith({int? moveId, String? username, int? solvedAt}) =>
+      SolvedPuzzle(
+        moveId: moveId ?? this.moveId,
+        username: username ?? this.username,
+        solvedAt: solvedAt ?? this.solvedAt,
+      );
+  @override
+  String toString() {
+    return (StringBuffer('SolvedPuzzle(')
+          ..write('moveId: $moveId, ')
+          ..write('username: $username, ')
+          ..write('solvedAt: $solvedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(moveId, username, solvedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SolvedPuzzle &&
+          other.moveId == this.moveId &&
+          other.username == this.username &&
+          other.solvedAt == this.solvedAt);
+}
+
+class SolvedPuzzlesCompanion extends UpdateCompanion<SolvedPuzzle> {
+  final Value<int> moveId;
+  final Value<String> username;
+  final Value<int> solvedAt;
+  const SolvedPuzzlesCompanion({
+    this.moveId = const Value.absent(),
+    this.username = const Value.absent(),
+    this.solvedAt = const Value.absent(),
+  });
+  SolvedPuzzlesCompanion.insert({
+    this.moveId = const Value.absent(),
+    required String username,
+    required int solvedAt,
+  })  : username = Value(username),
+        solvedAt = Value(solvedAt);
+  static Insertable<SolvedPuzzle> custom({
+    Expression<int>? moveId,
+    Expression<String>? username,
+    Expression<int>? solvedAt,
+  }) {
+    return RawValuesInsertable({
+      if (moveId != null) 'move_id': moveId,
+      if (username != null) 'username': username,
+      if (solvedAt != null) 'solved_at': solvedAt,
+    });
+  }
+
+  SolvedPuzzlesCompanion copyWith(
+      {Value<int>? moveId, Value<String>? username, Value<int>? solvedAt}) {
+    return SolvedPuzzlesCompanion(
+      moveId: moveId ?? this.moveId,
+      username: username ?? this.username,
+      solvedAt: solvedAt ?? this.solvedAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (moveId.present) {
+      map['move_id'] = Variable<int>(moveId.value);
+    }
+    if (username.present) {
+      map['username'] = Variable<String>(username.value);
+    }
+    if (solvedAt.present) {
+      map['solved_at'] = Variable<int>(solvedAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SolvedPuzzlesCompanion(')
+          ..write('moveId: $moveId, ')
+          ..write('username: $username, ')
+          ..write('solvedAt: $solvedAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   late final $GamesTable games = $GamesTable(this);
   late final $MovesTable moves = $MovesTable(this);
   late final $AppSettingsTable appSettings = $AppSettingsTable(this);
+  late final $SolvedPuzzlesTable solvedPuzzles = $SolvedPuzzlesTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities =>
-      [games, moves, appSettings];
+      [games, moves, appSettings, solvedPuzzles];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules(
         [
@@ -1977,6 +2187,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
                 limitUpdateKind: UpdateKind.delete),
             result: [
               TableUpdate('moves', kind: UpdateKind.delete),
+            ],
+          ),
+          WritePropagation(
+            on: TableUpdateQuery.onTableName('moves',
+                limitUpdateKind: UpdateKind.delete),
+            result: [
+              TableUpdate('solved_puzzles', kind: UpdateKind.delete),
             ],
           ),
         ],

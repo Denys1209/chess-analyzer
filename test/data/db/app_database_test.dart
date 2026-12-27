@@ -388,23 +388,27 @@ void main() {
       final migratedDb = AppDatabase(NativeDatabase(dbFile));
       addTearDown(migratedDb.close);
 
-      // Schema version upgraded to 2.
+      // Schema version upgraded to 3.
       final versionRow =
           await migratedDb.customSelect('PRAGMA user_version').getSingle();
-      expect(versionRow.read<int>('user_version'), 2);
+      expect(versionRow.read<int>('user_version'), 3);
 
       // app_settings table created and usable.
       await migratedDb.setLastUsername('Hikaru');
       expect(await migratedDb.getLastUsername(), 'hikaru');
 
-      // Secondary indexes created by onUpgrade.
+      // Secondary indexes created by onUpgrade (including solved_puzzles).
       final indexRows = await migratedDb.customSelect(
         "SELECT name FROM sqlite_master WHERE type = 'index' "
-        "AND name IN ('idx_moves_game_ply', 'idx_games_user_played')",
+        "AND name IN ('idx_moves_game_ply', 'idx_games_user_played', 'idx_solved_puzzles_user_at')",
       ).get();
       expect(
         indexRows.map((r) => r.read<String>('name')).toSet(),
-        containsAll(['idx_moves_game_ply', 'idx_games_user_played']),
+        containsAll([
+          'idx_moves_game_ply',
+          'idx_games_user_played',
+          'idx_solved_puzzles_user_at',
+        ]),
       );
 
       // Stale 'running' row reset to 'pending' by beforeOpen; 'done' preserved.

@@ -199,12 +199,15 @@ void main() {
       );
       expect(board.bestMoveUci, 'e2e4');
 
-      // 4. Advance to Next Puzzle -> Puzzle 2 / 2.
+      // 4. Advance to Next Puzzle -> solved puzzle 1 is removed from To Solve,
+      //    so only Puzzle 1 / 1 (the former Miss) remains, and Solved tab has 1!
       await tester.ensureVisible(find.byKey(const Key('puzzle_next_button')));
       await tester.tap(find.byKey(const Key('puzzle_next_button')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Puzzle 2 / 2'), findsOneWidget);
+      expect(find.text('To Solve (1)'), findsOneWidget);
+      expect(find.text('Solved (1)'), findsOneWidget);
+      expect(find.text('Puzzle 1 / 1'), findsOneWidget);
       expect(find.text('✕ Miss'), findsOneWidget);
 
       // 5. Show Solution -> reveals best move arrow + explanation without incrementing solved count.
@@ -220,6 +223,13 @@ void main() {
         find.byKey(const Key('puzzle_coach_explanation')),
         findsOneWidget,
       );
+
+      // 6. Switch to Solved tab -> shows the solved puzzle with Coach explanation & Practice Again.
+      await tester.tap(find.byKey(const Key('learning_tab_solved')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('solved_puzzles_list')), findsOneWidget);
+      expect(find.text('Played a3 → Best move: e4'), findsOneWidget);
 
       await disposeAndCloseDb(tester);
     });
@@ -341,10 +351,13 @@ void main() {
       expect(find.text('Solved: 0'), findsOneWidget);
       expect(find.text('Correct! You found the best move (e4).'), findsNothing);
 
-      // Switch back to hikaru -> hikaru's Solved: 1 is preserved
+      // Switch back to hikaru -> hikaru's puzzle stays solved in SQLite and does NOT reappear in To Solve!
       container.read(activeUsernameProvider.notifier).state = 'hikaru';
       await tester.pumpAndSettle();
-      expect(find.text('Solved: 1'), findsOneWidget);
+      expect(find.text('To Solve (0)'), findsOneWidget);
+      expect(find.text('Solved (1)'), findsOneWidget);
+      expect(find.byKey(const Key('puzzle_empty_state')), findsOneWidget);
+      expect(find.textContaining('All puzzles solved!'), findsOneWidget);
 
       await disposeAndCloseDb(tester);
     });
