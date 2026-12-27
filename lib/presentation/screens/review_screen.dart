@@ -14,6 +14,7 @@ import '../widgets/classification_style.dart';
 import '../widgets/coach_card.dart';
 import '../widgets/eval_bar.dart';
 import '../widgets/eval_graph.dart';
+import '../widgets/game_review_overview_sheet.dart';
 import '../widgets/review_board.dart';
 
 const String _kInitialFen =
@@ -38,9 +39,14 @@ class ReviewScreen extends ConsumerStatefulWidget {
   const ReviewScreen({
     super.key,
     required this.game,
+    this.showOverviewOnOpen = false,
   });
 
   final Game game;
+
+  /// When `true`, automatically displays [GameReviewOverviewSheet] once the
+  /// game's analyzed moves finish loading.
+  final bool showOverviewOnOpen;
 
   @override
   ConsumerState<ReviewScreen> createState() => _ReviewScreenState();
@@ -50,6 +56,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   late bool _whiteAtBottom;
   int _currentPly = 0;
   bool _isDraggingBoard = false;
+  bool _overviewShownOnce = false;
 
   // Show Best Line PV state
   bool _isShowingBestLine = false;
@@ -272,6 +279,26 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final int loadedEffectivePly =
         loadedMaxPly > 0 ? _currentPly.clamp(0, loadedMaxPly) : 0;
 
+    if (widget.showOverviewOnOpen &&
+        !_overviewShownOnce &&
+        loadedMoves != null &&
+        loadedMoves.isNotEmpty) {
+      _overviewShownOnce = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        showGameReviewOverviewSheet(
+          context,
+          game: widget.game,
+          moves: loadedMoves,
+          onStartReview: () {
+            if (mounted && _currentPly == 0 && loadedMoves.isNotEmpty) {
+              _goToPly(1, loadedMoves.length);
+            }
+          },
+        );
+      });
+    }
+
     return LayoutBuilder(
       builder: (context, outerConstraints) {
         final isWide = outerConstraints.maxWidth >= 840;
@@ -284,6 +311,26 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                   TextStyle(fontWeight: FontWeight.w700, letterSpacing: -0.3),
             ),
             actions: [
+              if (loadedMoves != null && loadedMoves.isNotEmpty)
+                IconButton(
+                  key: const Key('review_overview_button'),
+                  onPressed: () {
+                    showGameReviewOverviewSheet(
+                      context,
+                      game: widget.game,
+                      moves: loadedMoves,
+                      onStartReview: () {
+                        if (mounted && _currentPly == 0) {
+                          _goToPly(1, loadedMoves.length);
+                        }
+                      },
+                    );
+                  },
+                  tooltip: 'Game overview',
+                  constraints:
+                      const BoxConstraints(minWidth: 48, minHeight: 48),
+                  icon: const Icon(Icons.assessment_outlined),
+                ),
               IconButton(
                 key: const Key('flip_board_button'),
                 onPressed: _toggleFlip,

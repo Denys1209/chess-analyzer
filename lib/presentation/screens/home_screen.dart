@@ -540,7 +540,10 @@ class _GameCardItem extends ConsumerWidget {
           ? () {
               Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) => ReviewScreen(game: game),
+                  builder: (_) => ReviewScreen(
+                    game: game,
+                    showOverviewOnOpen: true,
+                  ),
                 ),
               );
             }
