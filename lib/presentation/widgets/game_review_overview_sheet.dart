@@ -171,6 +171,7 @@ Future<void> showGameReviewOverviewSheet(
   required Game game,
   required List<Move> moves,
   VoidCallback? onStartReview,
+  ValueChanged<int>? onJumpToPly,
 }) {
   final palette = AppPalette.of(context);
   return showModalBottomSheet<void>(
@@ -189,6 +190,12 @@ Future<void> showGameReviewOverviewSheet(
           Navigator.of(sheetContext).pop();
           onStartReview?.call();
         },
+        onJumpToPly: onJumpToPly == null
+            ? null
+            : (ply) {
+                Navigator.of(sheetContext).pop();
+                onJumpToPly(ply);
+              },
       );
     },
   );
@@ -196,18 +203,24 @@ Future<void> showGameReviewOverviewSheet(
 
 /// Chess.com-inspired Game Review overview sheet showing per-classification
 /// counts for White and Black, estimated Game Rating pills, phase badges
-/// (Opening / Middlegame / Endgame), and a primary "Start Review" button.
+/// (Opening / Middlegame / Endgame), interactive jump targets, and primary
+/// "Start Review" / "Review Key Moments" actions.
 class GameReviewOverviewSheet extends StatefulWidget {
   const GameReviewOverviewSheet({
     super.key,
     required this.game,
     required this.moves,
     required this.onStartReview,
+    this.onJumpToPly,
   });
 
   final Game game;
   final List<Move> moves;
   final VoidCallback onStartReview;
+
+  /// Optional callback invoked when the user taps a classification row, phase
+  /// row, or the "Review Key Moments" CTA to jump directly to a target ply.
+  final ValueChanged<int>? onJumpToPly;
 
   @override
   State<GameReviewOverviewSheet> createState() =>
@@ -217,6 +230,45 @@ class GameReviewOverviewSheet extends StatefulWidget {
 class _GameReviewOverviewSheetState extends State<GameReviewOverviewSheet> {
   bool _expanded = true;
 
+  int? _firstPlyForClassification(
+    MoveClassification cls, {
+    bool? isWhite,
+  }) {
+    for (final move in widget.moves) {
+      if (isWhite != null && move.ply.isOdd != isWhite) continue;
+      if (MoveClassification.fromDbValue(move.classification) == cls) {
+        return move.ply;
+      }
+    }
+    return null;
+  }
+
+  int? _firstPlyForPhase(String label) {
+    for (final move in widget.moves) {
+      final matches = switch (label) {
+        'Opening' => move.ply <= 20,
+        'Middlegame' => move.ply > 20 && move.ply <= 50,
+        'Endgame' => move.ply > 50,
+        _ => false,
+      };
+      if (matches) return move.ply;
+    }
+    return null;
+  }
+
+  List<int> _keyMomentPlies() {
+    final plies = <int>[];
+    for (final move in widget.moves) {
+      final cls = MoveClassification.fromDbValue(move.classification);
+      if (cls == MoveClassification.blunder ||
+          cls == MoveClassification.miss ||
+          cls == MoveClassification.mistake) {
+        plies.add(move.ply);
+      }
+    }
+    return plies;
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
@@ -224,6 +276,7 @@ class _GameReviewOverviewSheetState extends State<GameReviewOverviewSheet> {
       game: widget.game,
       moves: widget.moves,
     );
+    final keyMoments = _keyMomentPlies();
 
     final visibleRows = _expanded
         ? kOverviewClassifications
@@ -302,21 +355,46 @@ class _GameReviewOverviewSheetState extends State<GameReviewOverviewSheet> {
                 ],
               ),
             ),
-            // Players & Accuracy header row
+            // Unified column header row (flex 4 | flex 2 White | 44 center | flex 2 Black)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
               child: Row(
                 children: [
                   Expanded(
-                    child: _PlayerAccuracyPill(
+                    flex: 4,
+                    child: Text(
+                      'Accuracy',
+                      style: TextStyle(
+                        color: palette.textMuted,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 2,
+                    child: _PlayerColumnHeader(
                       name: widget.game.whitePlayer,
                       accuracy: summary.whiteAccuracy,
                       isWhite: true,
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 44,
+                    child: Center(
+                      child: Text(
+                        'vs',
+                        style: TextStyle(
+                          color: palette.textMuted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
                   Expanded(
-                    child: _PlayerAccuracyPill(
+                    flex: 2,
+                    child: _PlayerColumnHeader(
                       name: widget.game.blackPlayer,
                       accuracy: summary.blackAccuracy,
                       isWhite: false,
@@ -338,10 +416,43 @@ class _GameReviewOverviewSheetState extends State<GameReviewOverviewSheet> {
                         classification: cls,
                         whiteCount: summary.whiteCounts[cls] ?? 0,
                         blackCount: summary.blackCounts[cls] ?? 0,
+                        onTapRow: widget.onJumpToPly == null
+                            ? null
+                            : () {
+                                final ply = _firstPlyForClassification(cls);
+                                if (ply != null) {
+                                  HapticFeedback.selectionClick();
+                                  widget.onJumpToPly!(ply);
+                                }
+                              },
+                        onTapWhite: widget.onJumpToPly == null
+                            ? null
+                            : () {
+                                final ply = _firstPlyForClassification(
+                                  cls,
+                                  isWhite: true,
+                                );
+                                if (ply != null) {
+                                  HapticFeedback.selectionClick();
+                                  widget.onJumpToPly!(ply);
+                                }
+                              },
+                        onTapBlack: widget.onJumpToPly == null
+                            ? null
+                            : () {
+                                final ply = _firstPlyForClassification(
+                                  cls,
+                                  isWhite: false,
+                                );
+                                if (ply != null) {
+                                  HapticFeedback.selectionClick();
+                                  widget.onJumpToPly!(ply);
+                                }
+                              },
                       ),
-                    // Expand / collapse chevron
+                    // Expand / collapse chevron (full 48px touch target)
                     SizedBox(
-                      height: 36,
+                      height: 48,
                       child: Center(
                         child: IconButton(
                           key: const Key('overview_toggle_rows_button'),
@@ -352,6 +463,10 @@ class _GameReviewOverviewSheetState extends State<GameReviewOverviewSheet> {
                           tooltip: _expanded
                               ? 'Show fewer categories'
                               : 'Show all categories',
+                          constraints: const BoxConstraints(
+                            minWidth: 48,
+                            minHeight: 48,
+                          ),
                           icon: Icon(
                             _expanded
                                 ? Icons.keyboard_arrow_up_rounded
@@ -362,7 +477,7 @@ class _GameReviewOverviewSheetState extends State<GameReviewOverviewSheet> {
                       ),
                     ),
                     Divider(color: palette.border, height: 16),
-                    // Game Rating row (white pill vs dark pill)
+                    // Game Rating row (unified flex 4 | flex 2 | 44 | flex 2)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Row(
@@ -379,7 +494,7 @@ class _GameReviewOverviewSheetState extends State<GameReviewOverviewSheet> {
                             ),
                           ),
                           Expanded(
-                            flex: 3,
+                            flex: 2,
                             child: Center(
                               child: _RatingBox(
                                 key: const Key('overview_white_rating'),
@@ -388,9 +503,9 @@ class _GameReviewOverviewSheetState extends State<GameReviewOverviewSheet> {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: 44),
                           Expanded(
-                            flex: 3,
+                            flex: 2,
                             child: Center(
                               child: _RatingBox(
                                 key: const Key('overview_black_rating'),
@@ -404,85 +519,87 @@ class _GameReviewOverviewSheetState extends State<GameReviewOverviewSheet> {
                     ),
                     // Phase performance rows (Opening / Middlegame / Endgame)
                     for (final phase in summary.phases)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              flex: 4,
-                              child: Text(
-                                phase.label,
-                                style: TextStyle(
-                                  color: palette.textPrimary,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              flex: 3,
-                              child: Center(
-                                child: phase.whiteRatingBadge != null
-                                    ? _CircularClassificationBadge(
-                                        classification: phase.whiteRatingBadge!,
-                                        size: 30,
-                                      )
-                                    : Text(
-                                        '—',
-                                        style: TextStyle(
-                                            color: palette.textMuted),
-                                      ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              flex: 3,
-                              child: Center(
-                                child: phase.blackRatingBadge != null
-                                    ? _CircularClassificationBadge(
-                                        classification: phase.blackRatingBadge!,
-                                        size: 30,
-                                      )
-                                    : Text(
-                                        '—',
-                                        style: TextStyle(
-                                            color: palette.textMuted),
-                                      ),
-                              ),
-                            ),
-                          ],
-                        ),
+                      _PhaseOverviewRow(
+                        phase: phase,
+                        onTap: widget.onJumpToPly == null
+                            ? null
+                            : () {
+                                final ply = _firstPlyForPhase(phase.label);
+                                if (ply != null) {
+                                  HapticFeedback.selectionClick();
+                                  widget.onJumpToPly!(ply);
+                                }
+                              },
                       ),
                     const SizedBox(height: 12),
                   ],
                 ),
               ),
             ),
-            // Primary "Start Review" CTA button
+            // Primary CTAs: "Review Key Moments (N)" + "Start Review"
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-              child: SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: FilledButton(
-                  key: const Key('start_review_button'),
-                  onPressed: () {
-                    HapticFeedback.selectionClick();
-                    widget.onStartReview();
-                  },
-                  style: FilledButton.styleFrom(
-                    backgroundColor: palette.emerald,
-                    foregroundColor: const Color(0xFF022C22),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+              child: Row(
+                children: [
+                  if (keyMoments.isNotEmpty && widget.onJumpToPly != null) ...[
+                    Expanded(
+                      child: SizedBox(
+                        height: 52,
+                        child: OutlinedButton(
+                          key: const Key('review_key_moments_button'),
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            widget.onJumpToPly!(keyMoments.first);
+                          },
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: palette.amberLight,
+                            side: BorderSide(
+                              color: palette.amber.withValues(alpha: 0.6),
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                          ),
+                          child: Text(
+                            'Review Key Moments (${keyMoments.length})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                    textStyle: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: SizedBox(
+                      height: 52,
+                      child: FilledButton(
+                        key: const Key('start_review_button'),
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          widget.onStartReview();
+                        },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: palette.emerald,
+                          foregroundColor: const Color(0xFF022C22),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          textStyle: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        child: const Text('Start Review'),
+                      ),
                     ),
                   ),
-                  child: const Text('Start Review'),
-                ),
+                ],
               ),
             ),
           ],
@@ -492,8 +609,8 @@ class _GameReviewOverviewSheetState extends State<GameReviewOverviewSheet> {
   }
 }
 
-class _PlayerAccuracyPill extends StatelessWidget {
-  const _PlayerAccuracyPill({
+class _PlayerColumnHeader extends StatelessWidget {
+  const _PlayerColumnHeader({
     required this.name,
     required this.accuracy,
     required this.isWhite,
@@ -507,45 +624,52 @@ class _PlayerAccuracyPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: palette.border),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 12,
-            height: 12,
-            decoration: BoxDecoration(
-              color: isWhite ? Colors.white : const Color(0xFF1E293B),
-              borderRadius: BorderRadius.circular(3),
-              border: Border.all(
-                color: isWhite ? palette.border : const Color(0xFF64748B),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: isWhite ? Colors.white : const Color(0xFF1E293B),
+                  borderRadius: BorderRadius.circular(2.5),
+                  border: Border.all(
+                    color: isWhite ? palette.border : const Color(0xFF64748B),
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: palette.textPrimary,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
-          const SizedBox(width: 6),
+          const SizedBox(height: 2),
           Text(
             '${accuracy.toStringAsFixed(1)}%',
             style: TextStyle(
               color: palette.emeraldLight,
               fontSize: 13,
               fontWeight: FontWeight.w800,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ],
@@ -554,31 +678,26 @@ class _PlayerAccuracyPill extends StatelessWidget {
   }
 }
 
-class _ClassificationCountRow extends StatelessWidget {
-  const _ClassificationCountRow({
-    required this.classification,
-    required this.whiteCount,
-    required this.blackCount,
+class _PhaseOverviewRow extends StatelessWidget {
+  const _PhaseOverviewRow({
+    required this.phase,
+    this.onTap,
   });
 
-  final MoveClassification classification;
-  final int whiteCount;
-  final int blackCount;
+  final PhaseOverview phase;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final style = ClassificationStyle.of(classification);
-    final countColor = style.color;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
           Expanded(
             flex: 4,
             child: Text(
-              style.label,
+              phase.label,
               style: TextStyle(
                 color: palette.textPrimary,
                 fontSize: 15,
@@ -589,13 +708,106 @@ class _ClassificationCountRow extends StatelessWidget {
           Expanded(
             flex: 2,
             child: Center(
-              child: Text(
-                '$whiteCount',
-                key: Key('overview_white_${classification.dbValue}'),
-                style: TextStyle(
-                  color: countColor,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
+              child: phase.whiteRatingBadge != null
+                  ? _CircularClassificationBadge(
+                      classification: phase.whiteRatingBadge!,
+                      size: 30,
+                    )
+                  : Text(
+                      '—',
+                      style: TextStyle(color: palette.textMuted),
+                    ),
+            ),
+          ),
+          const SizedBox(width: 44),
+          Expanded(
+            flex: 2,
+            child: Center(
+              child: phase.blackRatingBadge != null
+                  ? _CircularClassificationBadge(
+                      classification: phase.blackRatingBadge!,
+                      size: 30,
+                    )
+                  : Text(
+                      '—',
+                      style: TextStyle(color: palette.textMuted),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (onTap == null) return content;
+    return InkWell(
+      key: Key('overview_phase_${phase.label.toLowerCase()}'),
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: content,
+    );
+  }
+}
+
+class _ClassificationCountRow extends StatelessWidget {
+  const _ClassificationCountRow({
+    required this.classification,
+    required this.whiteCount,
+    required this.blackCount,
+    this.onTapRow,
+    this.onTapWhite,
+    this.onTapBlack,
+  });
+
+  final MoveClassification classification;
+  final int whiteCount;
+  final int blackCount;
+  final VoidCallback? onTapRow;
+  final VoidCallback? onTapWhite;
+  final VoidCallback? onTapBlack;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final style = ClassificationStyle.of(classification);
+    final activeCountColor = classification == MoveClassification.good
+        ? palette.textSubtle
+        : style.color;
+    final hasAny = whiteCount > 0 || blackCount > 0;
+
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 4,
+            child: Text(
+              style.label,
+              style: TextStyle(
+                color: hasAny ? palette.textPrimary : palette.textMuted,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: whiteCount > 0 ? onTapWhite : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Center(
+                  child: Text(
+                    '$whiteCount',
+                    key: Key('overview_white_${classification.dbValue}'),
+                    style: TextStyle(
+                      color:
+                          whiteCount == 0 ? palette.disabled : activeCountColor,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -611,20 +823,37 @@ class _ClassificationCountRow extends StatelessWidget {
           ),
           Expanded(
             flex: 2,
-            child: Center(
-              child: Text(
-                '$blackCount',
-                key: Key('overview_black_${classification.dbValue}'),
-                style: TextStyle(
-                  color: countColor,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: blackCount > 0 ? onTapBlack : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Center(
+                  child: Text(
+                    '$blackCount',
+                    key: Key('overview_black_${classification.dbValue}'),
+                    style: TextStyle(
+                      color:
+                          blackCount == 0 ? palette.disabled : activeCountColor,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
         ],
       ),
+    );
+
+    if (onTapRow == null || !hasAny) return row;
+    return InkWell(
+      key: Key('overview_row_${classification.dbValue}'),
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTapRow,
+      child: row,
     );
   }
 }
@@ -685,8 +914,8 @@ class _RatingBox extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     return Container(
-      constraints: const BoxConstraints(minWidth: 86),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      constraints: const BoxConstraints(minWidth: 64),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
         color: isWhite ? const Color(0xFFF8FAFC) : palette.surface,
         borderRadius: BorderRadius.circular(10),
@@ -699,8 +928,9 @@ class _RatingBox extends StatelessWidget {
         '$rating',
         style: TextStyle(
           color: isWhite ? const Color(0xFF0F172A) : palette.textPrimary,
-          fontSize: 18,
+          fontSize: 16,
           fontWeight: FontWeight.w800,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
     );

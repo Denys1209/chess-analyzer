@@ -152,5 +152,60 @@ void main() {
       await tester.pump();
       expect(started, isTrue);
     });
+
+    testWidgets(
+        'invokes onJumpToPly for classification rows, phase rows, and Review Key Moments CTA',
+        (tester) async {
+      final jumpedPlies = <int>[];
+      final game = _sampleGame();
+      final moves = <Move>[
+        _move(ply: 1, classification: 'book', moveAccuracy: 100.0),
+        _move(ply: 4, classification: 'blunder', moveAccuracy: 15.0),
+        _move(ply: 22, classification: 'mistake', moveAccuracy: 45.0),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ChessAnalyzerApp.buildDarkTheme(),
+          home: Scaffold(
+            body: GameReviewOverviewSheet(
+              game: game,
+              moves: moves,
+              onStartReview: () {},
+              onJumpToPly: jumpedPlies.add,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Review Key Moments (2) button jumps to first key moment (ply 4)
+      expect(find.text('Review Key Moments (2)'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('review_key_moments_button')));
+      await tester.pump();
+      expect(jumpedPlies, [4]);
+
+      // Tapping Mistake row jumps to ply 22
+      final mistakeRow = find.byKey(const Key('overview_row_mistake'));
+      await tester.ensureVisible(mistakeRow);
+      await tester.pumpAndSettle();
+      await tester.tap(mistakeRow);
+      await tester.pump();
+      expect(jumpedPlies, [4, 22]);
+
+      // Tapping Middlegame phase row jumps to ply 22
+      final middlegameRow = find.byKey(const Key('overview_phase_middlegame'));
+      await tester.ensureVisible(middlegameRow);
+      await tester.pumpAndSettle();
+      await tester.tap(middlegameRow);
+      await tester.pump();
+      expect(jumpedPlies, [4, 22, 22]);
+
+      // Zero counts are dimmed to disabled color (#64748B)
+      final zeroGreatText = tester.widget<Text>(
+        find.byKey(const Key('overview_white_great')),
+      );
+      expect(zeroGreatText.style?.color, const Color(0xFF64748B));
+    });
   });
 }

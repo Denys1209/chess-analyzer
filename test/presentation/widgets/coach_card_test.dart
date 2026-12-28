@@ -14,6 +14,9 @@ Move _makeMove({
   String? bestMoveUci = 'g1f3',
   String? bestMoveSan = 'Nf3',
   String? bestPvUci = 'g1f3 b8c6',
+  String? refutationPvUci,
+  int? cpEvalBefore = 30,
+  int? cpEvalAfter = -280,
   String? motifJson,
 }) {
   return Move(
@@ -26,14 +29,14 @@ Move _makeMove({
     sanMove: san,
     bestMoveUci: bestMoveUci,
     bestMoveSan: bestMoveSan,
-    cpEvalBefore: 30,
+    cpEvalBefore: cpEvalBefore,
     mateEvalBefore: null,
-    cpEvalAfter: -280,
+    cpEvalAfter: cpEvalAfter,
     mateEvalAfter: null,
     secondBestCp: 10,
     secondBestMate: null,
     bestPvUci: bestPvUci,
-    refutationPvUci: null,
+    refutationPvUci: refutationPvUci,
     winPctDrop: 24.5,
     moveAccuracy: 34.0,
     classification: classification,
@@ -314,6 +317,93 @@ void main() {
         '#',
       );
       expect(find.text('M0'), findsNothing);
+    });
+
+    testWidgets(
+        'renders Why It Fails button & refutation stepper, Eval Swing chip, AnimatedSize, and high-contrast Good label',
+        (tester) async {
+      var toggledRefutation = false;
+      var refPrev = false;
+      var refNext = false;
+
+      final blunderWithRef = _makeMove(
+        classification: 'blunder',
+        refutationPvUci: 'g7g6 h5e5 d8e7',
+        cpEvalBefore: 30,
+        cpEvalAfter: -280,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CoachCard(
+              move: blunderWithRef,
+              gameId: 7,
+              userColor: 'white',
+              onToggleRefutation: () => toggledRefutation = true,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(AnimatedSize), findsOneWidget);
+      expect(find.byKey(const Key('coach_eval_swing_chip')), findsOneWidget);
+      expect(find.text('▼ 3.1'), findsOneWidget);
+      expect(find.byKey(const Key('toggle_refutation_button')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('toggle_refutation_button')));
+      expect(toggledRefutation, isTrue);
+
+      // Active refutation stepper state
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CoachCard(
+              move: blunderWithRef,
+              gameId: 7,
+              userColor: 'white',
+              isShowingRefutation: true,
+              refutationStepIndex: 1,
+              refutationTotalSteps: 3,
+              refutationCurrentSan: 'g6',
+              onRefutationPrev: () => refPrev = true,
+              onRefutationNext: () => refNext = true,
+              onToggleRefutation: () => toggledRefutation = false,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('refutation_stepper_bar')), findsOneWidget);
+      expect(find.text('Why It Fails 1/3 · g6'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('refutation_prev_button')));
+      await tester.tap(find.byKey(const Key('refutation_next_button')));
+      expect(refPrev, isTrue);
+      expect(refNext, isTrue);
+
+      // Good classification uses high-contrast text color (not dark slate #475569)
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CoachCard(
+              move: _makeMove(
+                classification: 'good',
+                cpEvalBefore: 0,
+                cpEvalAfter: 180,
+              ),
+              gameId: 7,
+              userColor: 'white',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final goodLabel = tester.widget<Text>(
+        find.byKey(const Key('coach_classification_label')),
+      );
+      expect(goodLabel.style?.color, isNot(const Color(0xFF475569)));
+      expect(find.text('▲ 1.8'), findsOneWidget);
     });
   });
 }
