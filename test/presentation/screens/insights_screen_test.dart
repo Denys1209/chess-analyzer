@@ -3,9 +3,11 @@ import 'package:chess_analyzer/data/db/app_database.dart';
 import 'package:chess_analyzer/domain/coach/template_realizer.dart';
 import 'package:chess_analyzer/presentation/providers/app_providers.dart';
 import 'package:chess_analyzer/presentation/screens/insights_screen.dart';
+import 'package:chess_analyzer/presentation/screens/review_screen.dart';
 import 'package:drift/backends.dart' show DelegatedDatabase;
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -423,6 +425,12 @@ void main() {
       expect(container.read(learningEcoFilterProvider), isNull);
       expect(container.read(activeNavTabProvider), 1);
 
+      // Verify Drill -> button meets >= 44dp touch target height.
+      final drillSize = tester.getSize(
+        find.byKey(const Key('drill_motif_hangs_piece')),
+      );
+      expect(drillSize.height, greaterThanOrEqualTo(44.0));
+
       // 3. Phase breakdown shows Middlegame (unified) and errors / 100 moves.
       await tester.scrollUntilVisible(
         find.byKey(const Key('phase_breakdown_chart')),
@@ -433,7 +441,7 @@ void main() {
       expect(find.text('Middlegame'), findsWidgets);
       expect(find.text('100.0 / 100 moves'), findsNWidgets(3));
 
-      // 4. Opening breakdown shows err/game and tapping row sets ECO filter + jumps to Learning.
+      // 4. Opening breakdown shows err/game, W/B error split, and tapping row sets ECO filter + jumps to Learning.
       container.read(activeNavTabProvider.notifier).state = 2;
       await tester.scrollUntilVisible(
         find.byKey(const Key('opening_row_B90')),
@@ -441,6 +449,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('1 game · 3.0 err/game'), findsOneWidget);
+      expect(find.text('W: 3 · B: 0'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('opening_row_B90')));
       await tester.pumpAndSettle();
@@ -448,6 +457,89 @@ void main() {
       expect(container.read(learningMotifFilterProvider), isNull);
       expect(container.read(activeNavTabProvider), 1);
       expect(tester.takeException(), isNull);
+
+      await disposeAndCloseDb(tester);
+    });
+
+    testWidgets(
+        'tapping a point on Accuracy Trend shows trend_game_preview_bar instead of abrupt navigation, and tapping preview bar opens ReviewScreen',
+        (tester) async {
+      tester.view.physicalSize = const Size(420, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://chess.com/game/trend1',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Carlsen',
+          whiteRating: 3250,
+          blackRating: 3260,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          openingName: const Value('Italian Game'),
+          ecoCode: const Value('C50'),
+          playedAt: 1732500000,
+          pgn: '1. e4 e5 1-0',
+        ),
+      ]);
+      final g = (await db.getGamesForUser('hikaru')).single;
+      await db.saveGameAnalysis(
+        gameId: g.id,
+        whiteAccuracy: 84.2,
+        blackAccuracy: 80.0,
+        moveEntries: [
+          MovesCompanion.insert(
+            gameId: g.id,
+            ply: 1,
+            fenBefore: _startFen,
+            fenAfter: _afterE4Fen,
+            uciMove: 'e2e4',
+            sanMove: 'e4',
+            bestMoveUci: const Value('e2e4'),
+            bestMoveSan: const Value('e4'),
+            winPctDrop: 0.0,
+            moveAccuracy: 100.0,
+            classification: 'best',
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(buildInsightsApp(username: 'hikaru'));
+      await tester.pumpAndSettle();
+
+      // Initially no preview bar and not on ReviewScreen.
+      expect(find.byKey(const Key('trend_game_preview_bar')), findsNothing);
+      expect(find.byType(ReviewScreen), findsNothing);
+
+      // Tap the first point on the LineChart (x=0 is at leftTitles.reservedSize=38, y=84.2% near top).
+      final lineChartRect = tester.getRect(find.byType(LineChart));
+      final plotHeight = lineChartRect.height - 24.0; // bottomTitles reservedSize
+      final spot0Y = lineChartRect.top + plotHeight * (1.0 - 0.842);
+      await tester.tapAt(
+        Offset(lineChartRect.left + 38.0, spot0Y),
+      );
+      await tester.pumpAndSettle();
+
+      // Still on InsightsScreen (no abrupt navigation!), and preview bar is shown!
+      expect(find.byType(ReviewScreen), findsNothing);
+      expect(find.byKey(const Key('trend_game_preview_bar')), findsOneWidget);
+      expect(find.text('vs Carlsen · 84.2%'), findsOneWidget);
+      expect(find.text('Review →'), findsOneWidget);
+
+      final barSize = tester.getSize(
+        find.byKey(const Key('trend_game_preview_bar')),
+      );
+      expect(barSize.height, greaterThanOrEqualTo(44.0));
+
+      // Tapping the preview bar opens ReviewScreen cleanly!
+      await tester.tap(find.byKey(const Key('trend_game_preview_bar')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReviewScreen), findsOneWidget);
 
       await disposeAndCloseDb(tester);
     });

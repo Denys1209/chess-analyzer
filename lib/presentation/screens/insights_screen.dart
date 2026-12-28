@@ -452,7 +452,7 @@ class _KpiCard extends StatelessWidget {
   }
 }
 
-class _AccuracyTrendCard extends StatelessWidget {
+class _AccuracyTrendCard extends StatefulWidget {
   const _AccuracyTrendCard({
     required this.points,
     required this.onTapGameId,
@@ -462,14 +462,36 @@ class _AccuracyTrendCard extends StatelessWidget {
   final Future<void> Function(int gameId) onTapGameId;
 
   @override
+  State<_AccuracyTrendCard> createState() => _AccuracyTrendCardState();
+}
+
+class _AccuracyTrendCardState extends State<_AccuracyTrendCard> {
+  int? _selectedIndex;
+
+  @override
+  void didUpdateWidget(covariant _AccuracyTrendCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_selectedIndex != null && _selectedIndex! >= widget.points.length) {
+      _selectedIndex = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final points = widget.points;
     final spots = <FlSpot>[
       for (var i = 0; i < points.length; i++)
         FlSpot(i.toDouble(), points[i].accuracy.clamp(0.0, 100.0)),
     ];
     final maxX = points.length <= 1 ? 1.0 : (points.length - 1).toDouble();
     final showDots = points.length <= 20;
+    final AccuracyTrendPoint? selectedPoint =
+        (_selectedIndex != null &&
+                _selectedIndex! >= 0 &&
+                _selectedIndex! < points.length)
+            ? points[_selectedIndex!]
+            : null;
 
     return Semantics(
       label: 'Accuracy trend chart across ${points.length} analyzed games',
@@ -509,7 +531,7 @@ class _AccuracyTrendCard extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              'Your accuracy across analyzed games (oldest to newest). Tap a point to review.',
+              'Your accuracy across analyzed games (oldest to newest). Tap a point to preview.',
               style: TextStyle(fontSize: 12, color: palette.textMuted),
             ),
             const SizedBox(height: 14),
@@ -534,10 +556,11 @@ class _AccuracyTrendCard extends StatelessWidget {
                         gridData: FlGridData(
                           show: true,
                           drawVerticalLine: false,
-                          horizontalInterval: 25,
+                          horizontalInterval: 50,
                           getDrawingHorizontalLine: (_) => FlLine(
-                            color: palette.border.withValues(alpha: 0.45),
+                            color: palette.border.withValues(alpha: 0.5),
                             strokeWidth: 1,
+                            dashArray: const [4, 4],
                           ),
                         ),
                         borderData: FlBorderData(show: false),
@@ -552,12 +575,18 @@ class _AccuracyTrendCard extends StatelessWidget {
                             sideTitles: SideTitles(
                               showTitles: true,
                               reservedSize: 38,
-                              interval: 25,
+                              interval: 50,
                               getTitlesWidget: (value, meta) {
+                                final intVal = value.round();
+                                if (intVal != 0 &&
+                                    intVal != 50 &&
+                                    intVal != 100) {
+                                  return const SizedBox.shrink();
+                                }
                                 return SideTitleWidget(
                                   axisSide: meta.axisSide,
                                   child: Text(
-                                    '${value.toInt()}%',
+                                    '$intVal%',
                                     style: TextStyle(
                                       fontSize: 10.5,
                                       color: palette.textMuted,
@@ -610,7 +639,7 @@ class _AccuracyTrendCard extends StatelessWidget {
                               if (touched != null && touched.isNotEmpty) {
                                 final idx = touched.first.x.round();
                                 if (idx >= 0 && idx < points.length) {
-                                  onTapGameId(points[idx].gameId);
+                                  setState(() => _selectedIndex = idx);
                                 }
                               }
                             }
@@ -658,13 +687,24 @@ class _AccuracyTrendCard extends StatelessWidget {
                               ),
                             ),
                             dotData: FlDotData(
-                              show: showDots,
+                              show: showDots || _selectedIndex != null,
                               getDotPainter: (spot, percent, barData, index) {
+                                final isSelected = index == _selectedIndex;
+                                if (!showDots && !isSelected) {
+                                  return FlDotCirclePainter(
+                                    radius: 0,
+                                    color: Colors.transparent,
+                                  );
+                                }
                                 return FlDotCirclePainter(
-                                  radius: 4,
-                                  color: palette.emeraldLight,
-                                  strokeWidth: 2,
-                                  strokeColor: palette.surface,
+                                  radius: isSelected ? 6 : 4,
+                                  color: isSelected
+                                      ? palette.textPrimary
+                                      : palette.emeraldLight,
+                                  strokeWidth: isSelected ? 2.5 : 2,
+                                  strokeColor: isSelected
+                                      ? palette.emerald
+                                      : palette.surface,
                                 );
                               },
                             ),
@@ -673,6 +713,60 @@ class _AccuracyTrendCard extends StatelessWidget {
                       ),
                     ),
             ),
+            if (selectedPoint != null) ...[
+              const SizedBox(height: 12),
+              Material(
+                color: palette.background,
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
+                  key: const Key('trend_game_preview_bar'),
+                  onTap: () => widget.onTapGameId(selectedPoint.gameId),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    width: double.infinity,
+                    constraints: const BoxConstraints(minHeight: 44),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: palette.emerald.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'vs ${selectedPoint.opponentName} · ${selectedPoint.accuracy.toStringAsFixed(1)}%',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: palette.textPrimary,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Review →',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: palette.emeraldLight,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -798,8 +892,8 @@ class _MotifStatRow extends StatelessWidget {
           onPressed: onDrill,
           style: TextButton.styleFrom(
             foregroundColor: palette.emeraldLight,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            minimumSize: const Size(0, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            minimumSize: const Size(64, 44),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             backgroundColor: palette.emerald.withValues(alpha: 0.14),
             shape: RoundedRectangleBorder(
@@ -810,7 +904,7 @@ class _MotifStatRow extends StatelessWidget {
           child: const Text(
             'Drill →',
             style: TextStyle(
-              fontSize: 12,
+              fontSize: 12.5,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -880,21 +974,19 @@ class _PhaseBreakdownCard extends StatelessWidget {
                 BarChartData(
                   maxY: maxY,
                   alignment: BarChartAlignment.spaceAround,
-                  backgroundColor: palette.background,
+                  backgroundColor: Colors.transparent,
                   gridData: FlGridData(
                     show: true,
                     drawVerticalLine: false,
                     horizontalInterval:
                         math.max(1, (maxY / 4).ceil()).toDouble(),
                     getDrawingHorizontalLine: (_) => FlLine(
-                      color: palette.surface,
+                      color: palette.border.withValues(alpha: 0.45),
                       strokeWidth: 1,
+                      dashArray: const [4, 4],
                     ),
                   ),
-                  borderData: FlBorderData(
-                    show: true,
-                    border: Border.all(color: palette.border),
-                  ),
+                  borderData: FlBorderData(show: false),
                   titlesData: FlTitlesData(
                     topTitles: const AxisTitles(
                       sideTitles: SideTitles(showTitles: false),
@@ -1051,18 +1143,21 @@ class _PhaseBreakdownCard extends StatelessWidget {
                       symbol: '??',
                       count: stat.blunders,
                       color: palette.blunderRed,
+                      textColor: palette.errorText,
                     ),
                     const SizedBox(width: 6),
                     _MiniStatPill(
                       symbol: '✕',
                       count: stat.misses,
                       color: palette.missOrange,
+                      textColor: const Color(0xFFFDBA74),
                     ),
                     const SizedBox(width: 6),
                     _MiniStatPill(
                       symbol: '?',
                       count: stat.mistakes,
                       color: palette.mistakeAmber,
+                      textColor: palette.amberText,
                     ),
                   ],
                 ),
@@ -1205,15 +1300,34 @@ class _OpeningStatRow extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    '${stat.gamesCount} ${stat.gamesCount == 1 ? 'game' : 'games'} · ${stat.errorsPerGame.toStringAsFixed(1)} err/game',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: palette.textMuted,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        '${stat.gamesCount} ${stat.gamesCount == 1 ? 'game' : 'games'} · ${stat.errorsPerGame.toStringAsFixed(1)} err/game',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: palette.textMuted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      Text(
+                        'W: ${stat.whiteErrors} · B: ${stat.blackErrors}',
+                        key: Key('opening_split_${stat.ecoCode}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: palette.textSubtle,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1221,18 +1335,21 @@ class _OpeningStatRow extends StatelessWidget {
                   symbol: '??',
                   count: stat.blunders,
                   color: palette.blunderRed,
+                  textColor: palette.errorText,
                 ),
                 const SizedBox(width: 5),
                 _MiniStatPill(
                   symbol: '✕',
                   count: stat.misses,
                   color: palette.missOrange,
+                  textColor: const Color(0xFFFDBA74),
                 ),
                 const SizedBox(width: 5),
                 _MiniStatPill(
                   symbol: '?',
                   count: stat.mistakes,
                   color: palette.mistakeAmber,
+                  textColor: palette.amberText,
                 ),
               ],
             ),
@@ -1280,11 +1397,13 @@ class _MiniStatPill extends StatelessWidget {
     required this.symbol,
     required this.count,
     required this.color,
+    this.textColor,
   });
 
   final String symbol;
   final int count;
   final Color color;
+  final Color? textColor;
 
   @override
   Widget build(BuildContext context) {
@@ -1303,7 +1422,7 @@ class _MiniStatPill extends StatelessWidget {
         style: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w700,
-          color: count > 0 ? color : palette.textMuted,
+          color: count > 0 ? (textColor ?? color) : palette.textMuted,
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),

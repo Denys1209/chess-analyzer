@@ -730,5 +730,65 @@ void main() {
       row = (await db.select(db.solvedPuzzles).get()).single;
       expect(row.solvedAt, t0 + 40 * day);
     });
+
+    test(
+        'requeuePuzzleKeepStreak marks puzzle due immediately while preserving streak history',
+        () async {
+      await db.insertGamesIgnoreDuplicates([
+        _sampleGame(url: 'https://www.chess.com/game/live/req1', playedAt: 1000),
+      ]);
+      final game = (await db.getGamesForUser('hikaru')).single;
+      await db.saveGameAnalysis(
+        gameId: game.id,
+        whiteAccuracy: 75.0,
+        blackAccuracy: 80.0,
+        moveEntries: [
+          MovesCompanion.insert(
+            gameId: game.id,
+            ply: 1,
+            fenBefore: 'f1',
+            fenAfter: 'f2',
+            uciMove: 'a2a3',
+            sanMove: 'a3',
+            bestMoveUci: const Value('e2e4'),
+            bestMoveSan: const Value('e4'),
+            winPctDrop: 20.0,
+            moveAccuracy: 30.0,
+            classification: 'blunder',
+          ),
+        ],
+      );
+      final move = (await db.getMovesForGame(game.id)).single;
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+      // Build streak = 2 (scheduled 3 days in the future).
+      await db.recordPuzzleSolve(
+        moveId: move.id,
+        attempts: 1,
+        hintsUsed: 0,
+        solvedAt: nowSec - 10,
+      );
+      await db.recordPuzzleSolve(
+        moveId: move.id,
+        attempts: 1,
+        hintsUsed: 0,
+        solvedAt: nowSec,
+      );
+
+      var summary = await db.getInsightsSummary('hikaru');
+      expect(summary.puzzles, isEmpty);
+      expect(summary.solvedPuzzles, hasLength(1));
+      expect(summary.solvedPuzzles.single.streak, 2);
+
+      // requeuePuzzleKeepStreak resurfaces it into To Solve without wiping streak!
+      await db.requeuePuzzleKeepStreak(move.id);
+      summary = await db.getInsightsSummary('hikaru');
+      expect(summary.puzzles, hasLength(1));
+      expect(summary.puzzles.single.move.id, move.id);
+      expect(summary.puzzles.single.streak, 2);
+      expect(summary.puzzles.single.nextReviewAt, isNotNull);
+      expect(summary.puzzles.single.nextReviewAt!, lessThanOrEqualTo(nowSec + 2));
+      expect(summary.solvedPuzzles, isEmpty);
+    });
   });
 }

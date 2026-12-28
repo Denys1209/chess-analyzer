@@ -266,6 +266,14 @@ class AppDatabase extends _$AppDatabase {
         .go();
   }
 
+  /// Marks an already-solved puzzle [moveId] as due immediately without wiping
+  /// its Leitner `streak` history so it resurfaces in `To Solve`.
+  Future<int> requeuePuzzleKeepStreak(int moveId, {int? dueAt}) {
+    final ts = dueAt ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    return (update(solvedPuzzles)..where((tbl) => tbl.moveId.equals(moveId)))
+        .write(SolvedPuzzlesCompanion(nextReviewAt: Value(ts)));
+  }
+
   /// Returns all solved puzzle `moveId`s for [username].
   Future<Set<int>> getSolvedPuzzleMoveIds(String username) async {
     final normalized = username.trim().toLowerCase();
@@ -578,7 +586,11 @@ class AppDatabase extends _$AppDatabase {
           )
           .toList(growable: false);
 
-      // 4. Personal mistake puzzles: user's own UNSOLVED blunders & misses with bestMoveUci.
+      final now = DateTime.now();
+      final nowSec = now.millisecondsSinceEpoch ~/ 1000;
+
+      // 4. Personal mistake puzzles: user's own UNSOLVED or DUE spaced-repetition
+      //    blunders & misses with bestMoveUci. Due reviews sort ahead of fresh backlog.
       final prevMoves = alias(moves, 'prev_moves');
       final puzzleQuery = select(moves).join([
         innerJoin(games, games.id.equalsExp(moves.gameId)),
@@ -597,7 +609,10 @@ class AppDatabase extends _$AppDatabase {
               games.analysisStatus.equals('done') &
               moves.classification.isIn(const ['blunder', 'miss']) &
               moves.bestMoveUci.isNotNull() &
-              solvedPuzzles.moveId.isNull() &
+              (solvedPuzzles.moveId.isNull() |
+                  (solvedPuzzles.nextReviewAt.isNotNull() &
+                      solvedPuzzles.nextReviewAt
+                          .isSmallerOrEqualValue(nowSec))) &
               const CustomExpression<bool>("TRIM(moves.best_move_uci) != ''") &
               const CustomExpression<bool>(
                 "((LOWER(games.user_color) = 'white' AND (moves.ply % 2) = 1) "
@@ -605,6 +620,13 @@ class AppDatabase extends _$AppDatabase {
               ),
         )
         ..orderBy([
+          OrderingTerm.asc(
+            CustomExpression<int>(
+              'CASE WHEN solved_puzzles.next_review_at IS NOT NULL '
+              'AND solved_puzzles.next_review_at <= $nowSec THEN 0 ELSE 1 END',
+            ),
+          ),
+          OrderingTerm.asc(solvedPuzzles.nextReviewAt),
           OrderingTerm.desc(games.playedAt),
           OrderingTerm.asc(moves.ply),
         ]);
@@ -640,7 +662,8 @@ class AppDatabase extends _$AppDatabase {
       final puzzleRows = await puzzleQuery.get();
       final puzzles = puzzleRows.map(toPuzzle).toList(growable: false);
 
-      // 5. Solved personal mistake puzzles ordered most recently solved first.
+      // 5. Solved personal mistake puzzles (mastered or scheduled for future review),
+      //    ordered most recently solved first.
       final solvedQuery = select(moves).join([
         innerJoin(games, games.id.equalsExp(moves.gameId)),
         innerJoin(
@@ -655,7 +678,9 @@ class AppDatabase extends _$AppDatabase {
       ])
         ..where(
           games.username.equals(normalized) &
-              games.analysisStatus.equals('done'),
+              games.analysisStatus.equals('done') &
+              (solvedPuzzles.nextReviewAt.isNull() |
+                  solvedPuzzles.nextReviewAt.isBiggerThanValue(nowSec)),
         )
         ..orderBy([
           OrderingTerm.desc(solvedPuzzles.solvedAt),
@@ -695,7 +720,7 @@ class AppDatabase extends _$AppDatabase {
       for (final row in motifRows) {
         final raw = row.readNullable<String>('motif_facts_json');
         if (raw == null || raw.trim().isEmpty) continue;
-        for (final motifKey in _extractMotifKeys(raw)) {
+        for (final motifKey in extractMotifKeys(raw)) {
           if (motifKey.isEmpty || motifKey == 'book') continue;
           motifCounts[motifKey] = (motifCounts[motifKey] ?? 0) + 1;
           totalMotifs++;
@@ -712,7 +737,7 @@ class AppDatabase extends _$AppDatabase {
           .map(
             (e) => MotifBlunderStat(
               motif: e.key,
-              label: _formatMotifLabel(e.key),
+              label: formatMotifLabel(e.key),
               count: e.value,
               percentage: totalMotifs > 0 ? (e.value / totalMotifs) * 100.0 : 0.0,
             ),
@@ -732,14 +757,17 @@ class AppDatabase extends _$AppDatabase {
           AND m.classification IN ('blunder', 'miss')
           AND m.best_move_uci IS NOT NULL
           AND TRIM(m.best_move_uci) != ''
-          AND sp.move_id IS NULL
+          AND (sp.move_id IS NULL OR (sp.next_review_at IS NOT NULL AND sp.next_review_at <= ?))
           AND (
             (LOWER(g.user_color) = 'white' AND (m.ply % 2) = 1)
             OR
             (LOWER(g.user_color) = 'black' AND (m.ply % 2) = 0)
           )
         ''',
-        variables: [Variable.withString(normalized)],
+        variables: [
+          Variable.withString(normalized),
+          Variable.withInt(nowSec),
+        ],
         readsFrom: {games, moves, solvedPuzzles},
       ).getSingle();
       final totalUnsolvedCount = unsolvedCountRow.read<int>('c');
@@ -752,13 +780,16 @@ class AppDatabase extends _$AppDatabase {
         INNER JOIN games g ON g.id = m.game_id
         WHERE g.username = ?
           AND g.analysis_status = 'done'
+          AND (sp.next_review_at IS NULL OR sp.next_review_at > ?)
         ''',
-        variables: [Variable.withString(normalized)],
+        variables: [
+          Variable.withString(normalized),
+          Variable.withInt(nowSec),
+        ],
         readsFrom: {games, moves, solvedPuzzles},
       ).getSingle();
       final totalSolvedCount = solvedCountRow.read<int>('c');
 
-      final now = DateTime.now();
       final startOfTodaySec =
           DateTime(now.year, now.month, now.day).millisecondsSinceEpoch ~/ 1000;
       final solvedTodayRow = await customSelect(
@@ -795,21 +826,40 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
-  static List<String> _extractMotifKeys(String rawJson) {
+  static String _normalizeMotifFromMap(Map<String, dynamic> map) {
+    final raw = map['motif'];
+    if (raw is! String) return '';
+    final key = raw.trim().toLowerCase();
+    if (key == 'material_swing') {
+      final delta = (map['materialDelta'] as num?)?.toInt();
+      if (delta != null && delta > 0) {
+        return 'missed_tactics';
+      }
+      return 'material_loss';
+    }
+    return key;
+  }
+
+  /// Extracts normalized motif keys from a stored `motif_facts_json` payload.
+  ///
+  /// Splits `material_swing` into `'material_loss'` (`materialDelta <= 0`) and
+  /// `'missed_tactics'` (`materialDelta > 0`) for clean Insights & Learning
+  /// aggregation.
+  static List<String> extractMotifKeys(String rawJson) {
     try {
       final decoded = jsonDecode(rawJson);
       if (decoded is Map<String, dynamic>) {
-        final motif = decoded['motif'];
-        if (motif is String && motif.trim().isNotEmpty) {
-          return <String>[motif.trim().toLowerCase()];
+        final key = _normalizeMotifFromMap(decoded);
+        if (key.isNotEmpty) {
+          return <String>[key];
         }
       } else if (decoded is List) {
         final keys = <String>[];
         for (final item in decoded) {
           if (item is Map<String, dynamic>) {
-            final motif = item['motif'];
-            if (motif is String && motif.trim().isNotEmpty) {
-              keys.add(motif.trim().toLowerCase());
+            final key = _normalizeMotifFromMap(item);
+            if (key.isNotEmpty) {
+              keys.add(key);
             }
           } else if (item is String && item.trim().isNotEmpty) {
             keys.add(item.trim().toLowerCase());
@@ -823,21 +873,30 @@ class AppDatabase extends _$AppDatabase {
     return const <String>[];
   }
 
-  static String _formatMotifLabel(String motifKey) {
-    return switch (motifKey) {
+  /// Formats a canonical motif key into a concise human-readable label.
+  static String formatMotifLabel(String motifKey) {
+    return switch (motifKey.trim().toLowerCase()) {
       'hangs_piece' => 'Hanging Pieces',
+      'missed_free_piece' => 'Missed Free Pieces',
       'allows_fork' => 'Allowed Forks',
       'missed_fork' => 'Missed Forks',
       'finds_fork' => 'Forks',
+      'allows_skewer' => 'Allowed Skewers',
+      'finds_skewer' => 'Skewers',
+      'missed_skewer' => 'Missed Skewers',
       'allows_pin' => 'Allowed Pins',
       'creates_pin' => 'Pins',
+      'missed_pin' => 'Missed Pins',
       'allows_mate' => 'Allowed Checkmate',
+      'back_rank_mate' => 'Back-Rank Mate',
       'missed_mate' => 'Missed Checkmate',
       'allows_discovered_attack' => 'Allowed Discovered Attacks',
       'missed_discovered_attack' => 'Missed Discovered Attacks',
       'finds_discovered_attack' => 'Discovered Attacks',
       'discovered_attack' => 'Discovered Attacks',
       'trapped_piece' => 'Trapped Pieces',
+      'material_loss' => 'Material Loss',
+      'missed_tactics' => 'Missed Tactics',
       'material_swing' => 'Material Loss',
       'positional_fallback' => 'Positional Errors',
       _ => motifKey

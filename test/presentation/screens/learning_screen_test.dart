@@ -6,6 +6,7 @@ import 'package:chess_analyzer/domain/models/engine_eval.dart';
 import 'package:chess_analyzer/domain/models/motif_fact.dart';
 import 'package:chess_analyzer/presentation/providers/app_providers.dart';
 import 'package:chess_analyzer/presentation/screens/learning_screen.dart';
+import 'package:chess_analyzer/presentation/screens/review_screen.dart';
 import 'package:chess_analyzer/presentation/widgets/review_board.dart';
 import 'package:drift/backends.dart' show DelegatedDatabase;
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -950,6 +951,240 @@ void main() {
       expect(board.annotationSquare, 'a3');
 
       await tester.pump(const Duration(milliseconds: 1000));
+      await disposeAndCloseDb(tester);
+    });
+
+    testWidgets(
+        'wires motif/ECO drill chips, persistent solvedTodayCount, prevMoveUci, threatArrowUci, highlightSquares, Try Again, Open Game, and preserves hint/solution across tab switches',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://chess.com/game/wired1',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Carlsen',
+          whiteRating: 3250,
+          blackRating: 3260,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          openingName: const Value('Italian Game'),
+          ecoCode: const Value('C50'),
+          playedAt: 1732500000,
+          pgn: '1. e4 e5 2. a3 d5 1-0',
+        ),
+        GamesCompanion.insert(
+          chesscomUrl: 'https://chess.com/game/wired2',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Firouzja',
+          whiteRating: 3250,
+          blackRating: 3240,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          openingName: const Value('Sicilian Defense'),
+          ecoCode: const Value('B90'),
+          playedAt: 1732600000,
+          pgn: '1. a3 e5 1-0',
+        ),
+      ]);
+
+      final games = await db.getGamesForUser('hikaru');
+      final italian = games.firstWhere((g) => g.ecoCode == 'C50');
+      final sicilian = games.firstWhere((g) => g.ecoCode == 'B90');
+
+      final hangsFactJson = const MotifFact(
+        motif: MotifType.hangsPiece,
+        playedSan: 'a3',
+        bestSan: 'e4',
+        piece: 'N',
+        square: 'a3',
+        targetSquare: 'e4',
+      ).toJsonString();
+
+      await db.saveGameAnalysis(
+        gameId: italian.id,
+        whiteAccuracy: 74.0,
+        blackAccuracy: 82.0,
+        moveEntries: [
+          MovesCompanion.insert(
+            gameId: italian.id,
+            ply: 2,
+            fenBefore: _afterE4Fen,
+            fenAfter: _startFen,
+            uciMove: 'e7e5',
+            sanMove: 'e5',
+            winPctDrop: 0.0,
+            moveAccuracy: 95.0,
+            classification: 'best',
+          ),
+          MovesCompanion.insert(
+            gameId: italian.id,
+            ply: 3,
+            fenBefore: _startFen,
+            fenAfter: _afterA3Fen,
+            uciMove: 'a2a3',
+            sanMove: 'a3',
+            bestMoveUci: const Value('e2e4'),
+            bestMoveSan: const Value('e4'),
+            refutationPvUci: const Value('e7e5 g1f3'),
+            winPctDrop: 25.0,
+            moveAccuracy: 20.0,
+            classification: 'blunder',
+            motifFactsJson: Value(hangsFactJson),
+          ),
+        ],
+      );
+
+      await db.saveGameAnalysis(
+        gameId: sicilian.id,
+        whiteAccuracy: 70.0,
+        blackAccuracy: 85.0,
+        moveEntries: [
+          MovesCompanion.insert(
+            gameId: sicilian.id,
+            ply: 1,
+            fenBefore: _startFen,
+            fenAfter: _afterA3Fen,
+            uciMove: 'h2h3',
+            sanMove: 'h3',
+            bestMoveUci: const Value('d2d4'),
+            bestMoveSan: const Value('d4'),
+            winPctDrop: 22.0,
+            moveAccuracy: 25.0,
+            classification: 'miss',
+            motifFactsJson: const Value('{"motif":"allows_fork"}'),
+          ),
+        ],
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          activeUsernameProvider.overrideWith((ref) => 'hikaru'),
+          templateRealizerProvider.overrideWith((ref) async => _testRealizer()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      Widget buildControlled({required bool isActiveTab}) {
+        return UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: ChessAnalyzerApp.buildDarkTheme(),
+            home: LearningScreen(isActiveTab: isActiveTab),
+          ),
+        );
+      }
+
+      // 1. Pre-set motif filter -> shows dismissible drill chip and filters to hangs_piece puzzle (C50)!
+      container.read(learningMotifFilterProvider.notifier).state = 'hangs_piece';
+      await tester.pumpWidget(buildControlled(isActiveTab: true));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('learning_active_drill_chip')), findsOneWidget);
+      expect(find.text('Pattern: Hanging Pieces (1)'), findsOneWidget);
+      expect(find.text('vs Carlsen · Italian Game · Played: a3'), findsOneWidget);
+
+      // Resting at fenBefore highlights prevMoveUci ('e7e5')!
+      var board = tester.widget<ReviewBoard>(
+        find.byKey(const Key('puzzle_board')),
+      );
+      expect(board.lastMoveUci, 'e7e5');
+
+      // 2. Wrong move (game blunder a2a3) shows red threatArrowUci ('e7e5')!
+      board.onMovePlayed?.call('a2a3');
+      await tester.pumpAndSettle();
+      board = tester.widget<ReviewBoard>(find.byKey(const Key('puzzle_board')));
+      expect(board.threatArrowUci, 'e7e5');
+
+      // 3. Tap Hint, then switch tab away and back -> Hint MUST NOT be wiped!
+      await tester.tap(find.byKey(const Key('puzzle_hint_button')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Hint 1/2: Protect your undefended piece.'),
+        findsOneWidget,
+      );
+
+      await tester.pumpWidget(buildControlled(isActiveTab: false));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(buildControlled(isActiveTab: true));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Hint 1/2: Protect your undefended piece.'),
+        findsOneWidget,
+      );
+
+      // 4. Reveal Solution on last filtered puzzle -> shows highlightSquares, Try Again, and Open Game ->!
+      await tester.tap(find.byKey(const Key('puzzle_show_solution_button')));
+      await tester.pumpAndSettle();
+
+      board = tester.widget<ReviewBoard>(find.byKey(const Key('puzzle_board')));
+      expect(board.highlightSquares, containsAll(['a3', 'e4']));
+      expect(find.byKey(const Key('puzzle_try_again_button')), findsOneWidget);
+      expect(find.byKey(const Key('puzzle_open_game_button')), findsOneWidget);
+
+      // Stepping into Why It Failed PV shows red threatArrowUci ('e7e5')!
+      await tester.tap(find.byKey(const Key('puzzle_pv_refutation_button')));
+      await tester.pumpAndSettle();
+      board = tester.widget<ReviewBoard>(find.byKey(const Key('puzzle_board')));
+      expect(board.threatArrowUci, 'e7e5');
+
+      // Tap Open Game -> pushes ReviewScreen at ply 3!
+      await tester.tap(find.byKey(const Key('puzzle_open_game_button')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReviewScreen), findsOneWidget);
+      Navigator.of(tester.element(find.byType(ReviewScreen))).pop();
+      await tester.pumpAndSettle();
+
+      // Tap Try Again -> resets revealed last puzzle back to interactive waiting state!
+      await tester.tap(find.byKey(const Key('puzzle_try_again_button')));
+      await tester.pumpAndSettle();
+      board = tester.widget<ReviewBoard>(find.byKey(const Key('puzzle_board')));
+      expect(board.interactive, isTrue);
+
+      // Solve it cleanly -> persists in DB so Today: 1 / 5 survives full widget rebuild!
+      board.onMovePlayed?.call('e2e4');
+      await tester.pumpAndSettle();
+      expect(find.text('Today: 1 / 5'), findsOneWidget);
+
+      // Dismiss motif chip & test ECO filter chip ('B90').
+      await tester.tap(find.byKey(const Key('learning_active_drill_chip')));
+      await tester.pumpAndSettle();
+      expect(container.read(learningMotifFilterProvider), isNull);
+
+      container.read(learningEcoFilterProvider.notifier).state = 'B90';
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('learning_active_drill_chip')), findsOneWidget);
+      expect(find.text('Opening: B90 (1)'), findsOneWidget);
+      expect(find.text('vs Firouzja · Sicilian Defense · Played: h3'), findsOneWidget);
+
+      // Rebuild fresh LearningScreen (simulating app restart) -> Today: 1 / 5 persists from SQLite!
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            activeUsernameProvider.overrideWith((ref) => 'hikaru'),
+            templateRealizerProvider.overrideWith((ref) async => _testRealizer()),
+          ],
+          child: MaterialApp(
+            theme: ChessAnalyzerApp.buildDarkTheme(),
+            home: const LearningScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Today: 1 / 5'), findsOneWidget);
+
       await disposeAndCloseDb(tester);
     });
   });
