@@ -8,6 +8,7 @@ Move _makeMove({
   required int ply,
   int? cpAfter,
   int? mateAfter,
+  String classification = 'best',
 }) {
   return Move(
     id: ply,
@@ -29,7 +30,7 @@ Move _makeMove({
     refutationPvUci: null,
     winPctDrop: 0.0,
     moveAccuracy: 98.0,
-    classification: 'best',
+    classification: classification,
     motifFactsJson: null,
   );
 }
@@ -114,6 +115,49 @@ void main() {
 
       expect(selectedPlies.length, 1);
       expect(selectedPlies.first, inInclusiveRange(2, 4));
+    });
+
+    testWidgets(
+        'plots key moment dots (blunder/miss/mistake/great) with borderless horizontal grid and brighter Black fill',
+        (tester) async {
+      final moves = [
+        _makeMove(ply: 1, cpAfter: 50, classification: 'great'),
+        _makeMove(ply: 2, cpAfter: -80, classification: 'mistake'),
+        _makeMove(ply: 3, cpAfter: 20, classification: 'miss'),
+        _makeMove(ply: 4, cpAfter: -400, classification: 'blunder'),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 400,
+              child: EvalGraph(
+                moves: moves,
+                currentPly: 0,
+                onSelectPly: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final chart = tester.widget<LineChart>(find.byType(LineChart));
+      final data = chart.data;
+      expect(data.borderData.show, isFalse);
+      expect(data.gridData.show, isTrue);
+      expect(data.gridData.drawVerticalLine, isFalse);
+
+      final bar = data.lineBarsData.single;
+      expect(
+        bar.aboveBarData.color,
+        const Color(0xFF334155).withValues(alpha: 0.55),
+      );
+      // Key moments at plies 1..4 all show dots
+      for (final spot in bar.spots) {
+        expect(bar.dotData.checkToShowDot(spot, bar), isTrue);
+      }
     });
   });
 }

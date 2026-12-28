@@ -1,6 +1,8 @@
 import 'package:chess_analyzer/app.dart';
 import 'package:chess_analyzer/data/db/app_database.dart';
 import 'package:chess_analyzer/domain/coach/template_realizer.dart';
+import 'package:chess_analyzer/domain/engine/stockfish_isolate.dart';
+import 'package:chess_analyzer/domain/models/engine_eval.dart';
 import 'package:chess_analyzer/domain/models/motif_fact.dart';
 import 'package:chess_analyzer/presentation/providers/app_providers.dart';
 import 'package:chess_analyzer/presentation/screens/review_screen.dart';
@@ -15,6 +17,41 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _FakeChessEngine implements ChessEngine {
+  _FakeChessEngine({
+    this.cpWhite = -250,
+    this.bestMoveUci = 'b8c6',
+  });
+
+  int cpWhite;
+  String bestMoveUci;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<EngineEval> evaluate(
+    String fen, {
+    int depth = 15,
+    int movetimeMs = 250,
+  }) async {
+    return EngineEval(
+      bestMoveUci: bestMoveUci,
+      primary: EngineLine(
+        rank: 1,
+        cpWhite: cpWhite,
+        pvUci: bestMoveUci.isNotEmpty ? [bestMoveUci] : const [],
+      ),
+    );
+  }
+
+  @override
+  void cancelCurrent() {}
+
+  @override
+  Future<void> dispose() async {}
+}
 
 Future<Game> _seedAnalyzedGame(AppDatabase db) async {
   await db.insertGamesIgnoreDuplicates([
@@ -117,6 +154,7 @@ Future<Game> _seedAnalyzedGame(AppDatabase db) async {
         cpEvalBefore: const Value(25),
         cpEvalAfter: const Value(-190),
         bestPvUci: const Value('g1f3 b8c6 f1c4'),
+        refutationPvUci: const Value('d7d5 e4d5 d8d5'),
         winPctDrop: 21.0,
         moveAccuracy: 38.0,
         classification: 'blunder',
@@ -190,6 +228,7 @@ void main() {
       ProviderScope(
         overrides: [
           appDatabaseProvider.overrideWithValue(db),
+          chessEngineProvider.overrideWithValue(_FakeChessEngine()),
           templateRealizerProvider.overrideWith((ref) async => _testRealizer),
         ],
         child: MaterialApp(
@@ -200,17 +239,18 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Header & starting position
+    // Compact header & starting position
     expect(find.byKey(const Key('review_header')), findsOneWidget);
     expect(find.textContaining('Italian Game'), findsOneWidget);
-    expect(find.text('White Acc 85% · Black Acc 78%'), findsOneWidget);
-    expect(find.text('Ply 0 / 4'), findsOneWidget);
+    expect(find.text('84.5%'), findsOneWidget);
+    expect(find.text('78.2%'), findsOneWidget);
+    expect(find.text('Move 0 / 2'), findsOneWidget);
     expect(find.text('Starting Position'), findsOneWidget);
 
     // Step Next -> Ply 1 (Book move: no phantom best-move arrow, typographic 'B' badge)
     await tester.tap(find.byKey(const Key('nav_next_button')));
     await tester.pumpAndSettle();
-    expect(find.text('Ply 1 / 4'), findsOneWidget);
+    expect(find.text('Move 1 / 2'), findsOneWidget);
     expect(
       tester.widget<Text>(find.byKey(const Key('coach_move_san'))).data,
       '1. e4',
@@ -223,13 +263,14 @@ void main() {
     // Step Next -> Ply 2 (Best move: no phantom best-move arrow)
     await tester.tap(find.byKey(const Key('nav_next_button')));
     await tester.pumpAndSettle();
+    expect(find.text('Move 1... / 2'), findsOneWidget);
     reviewBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
     expect(reviewBoard.bestMoveUci, isNull);
 
     // Step Next -> Ply 3 (user blunder: shows best move arrow & '??' badge)
     await tester.tap(find.byKey(const Key('nav_next_button')));
     await tester.pumpAndSettle();
-    expect(find.text('Ply 3 / 4'), findsOneWidget);
+    expect(find.text('Move 2 / 2'), findsOneWidget);
     expect(
       tester.widget<Text>(find.byKey(const Key('coach_move_san'))).data,
       '2. Nh3',
@@ -331,25 +372,25 @@ void main() {
     // Step Last -> Ply 4 (Good move suppresses board annotation badge clutter)
     await tester.tap(find.byKey(const Key('nav_last_button')));
     await tester.pumpAndSettle();
-    expect(find.text('Ply 4 / 4'), findsOneWidget);
+    expect(find.text('Move 2... / 2'), findsOneWidget);
     final goodMoveBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
     expect(goodMoveBoard.annotationSymbol, isNull);
 
     // Step Prev and First
     await tester.tap(find.byKey(const Key('nav_prev_button')));
     await tester.pumpAndSettle();
-    expect(find.text('Ply 3 / 4'), findsOneWidget);
+    expect(find.text('Move 2 / 2'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('nav_first_button')));
     await tester.pumpAndSettle();
-    expect(find.text('Ply 0 / 4'), findsOneWidget);
+    expect(find.text('Move 0 / 2'), findsOneWidget);
 
     // Tap EvalGraph jumps to a ply
     expect(find.byType(EvalGraph), findsOneWidget);
     final graphRect = tester.getRect(find.byType(LineChart));
     await tester.tapAt(Offset(graphRect.right - 8, graphRect.center.dy));
     await tester.pumpAndSettle();
-    expect(find.text('Ply 0 / 4'), findsNothing);
+    expect(find.text('Move 0 / 2'), findsNothing);
 
     await disposeAndCloseDb(tester);
   });
@@ -608,6 +649,104 @@ void main() {
 
     expect(find.byType(ReviewScreen), findsOneWidget);
     expect(find.text('Game Review'), findsOneWidget);
+
+    await disposeAndCloseDb(tester);
+  });
+
+  testWidgets(
+      'ReviewScreen supports initialPly, Why It Fails refutation stepper, Key Moments jump, Quiz mode, Explore mode, and OverviewSheet jump',
+      (tester) async {
+    final game = await _seedAnalyzedGame(db);
+    final fakeEngine = _FakeChessEngine(cpWhite: -120, bestMoveUci: 'f1c4');
+
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          chessEngineProvider.overrideWithValue(fakeEngine),
+          templateRealizerProvider.overrideWith((ref) async => _testRealizer),
+        ],
+        child: MaterialApp(
+          theme: ChessAnalyzerApp.buildDarkTheme(),
+          home: ReviewScreen(game: game, initialPly: 3),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Opens directly at initialPly 3 (Move 2 / 2, blunder 2. Nh3)
+    expect(find.text('Move 2 / 2'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('coach_move_san'))).data,
+      '2. Nh3',
+    );
+
+    // 2. Why It Fails refutation stepper steps from fenAfter through refutationPvUci
+    await tester.tap(find.byKey(const Key('toggle_refutation_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('refutation_stepper_bar')), findsOneWidget);
+    expect(find.text('Why It Fails 1/3 · d5'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('refutation_next_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Why It Fails 2/3 · exd5'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('toggle_refutation_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('refutation_stepper_bar')), findsNothing);
+
+    // 3. Key Moments quick-jump (jump to ply 0, then Next Key Moment -> ply 3)
+    await tester.tap(find.byKey(const Key('nav_first_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Move 0 / 2'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('nav_next_mistake_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Move 2 / 2'), findsOneWidget);
+
+    // 4. Quiz mode hides best-move arrow and explanation on unretried blunder
+    await tester.tap(find.byKey(const Key('review_quiz_toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('coach_quiz_prompt')), findsOneWidget);
+    expect(find.byKey(const Key('coach_explanation_text')), findsNothing);
+    expect(
+      tester.widget<ReviewBoard>(find.byType(ReviewBoard)).bestMoveUci,
+      isNull,
+    );
+    // Reveal analysis restores explanation & best-move arrow
+    await tester.tap(find.byKey(const Key('quiz_reveal_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('coach_explanation_text')), findsOneWidget);
+    expect(
+      tester.widget<ReviewBoard>(find.byType(ReviewBoard)).bestMoveUci,
+      'g1f3',
+    );
+
+    // 5. Explore mode lets user play a what-if move, sees live engine reply, and resets
+    await tester.tap(find.byKey(const Key('review_explore_toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('explore_mode_banner')), findsOneWidget);
+    final exploreBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
+    expect(exploreBoard.interactive, isTrue);
+    exploreBoard.onMovePlayed!('b8c6');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Played Nc6'), findsOneWidget);
+    expect(find.textContaining('Best reply: Bc4'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('explore_reset_button')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Play any legal move'), findsOneWidget);
+
+    // 6. OverviewSheet jump callback jumps directly to target ply
+    await tester.tap(find.byKey(const Key('review_overview_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Review Key Moments (1)'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('review_key_moments_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Move 2 / 2'), findsOneWidget);
 
     await disposeAndCloseDb(tester);
   });
