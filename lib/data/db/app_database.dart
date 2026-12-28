@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../../domain/models/insights_models.dart';
@@ -64,12 +66,16 @@ class AppSettings extends Table {
 }
 
 /// Tracks personal mistake puzzles the user has already solved so they move
-/// into the Solved list and do not reappear in the active Puzzles queue.
+/// into the Solved list and schedule spaced-repetition reviews.
 class SolvedPuzzles extends Table {
   IntColumn get moveId =>
       integer().references(Moves, #id, onDelete: KeyAction.cascade)();
   TextColumn get username => text()();
   IntColumn get solvedAt => integer()();
+  IntColumn get attempts => integer().withDefault(const Constant(1))();
+  IntColumn get hintsUsed => integer().withDefault(const Constant(0))();
+  IntColumn get streak => integer().withDefault(const Constant(1))();
+  IntColumn get nextReviewAt => integer().nullable()();
 
   @override
   Set<Column> get primaryKey => {moveId};
@@ -83,7 +89,7 @@ class AppDatabase extends _$AppDatabase {
   static const String lastUsernameSettingKey = 'last_username';
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   Future<void> _createIndexes() async {
     await customStatement(
@@ -109,6 +115,20 @@ class AppDatabase extends _$AppDatabase {
           }
           if (from < 3) {
             await m.createTable(solvedPuzzles);
+          }
+          if (from >= 3 && from < 4) {
+            await customStatement(
+              'ALTER TABLE solved_puzzles ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1',
+            );
+            await customStatement(
+              'ALTER TABLE solved_puzzles ADD COLUMN hints_used INTEGER NOT NULL DEFAULT 0',
+            );
+            await customStatement(
+              'ALTER TABLE solved_puzzles ADD COLUMN streak INTEGER NOT NULL DEFAULT 1',
+            );
+            await customStatement(
+              'ALTER TABLE solved_puzzles ADD COLUMN next_review_at INTEGER NULL',
+            );
           }
           await _createIndexes();
         },
@@ -170,6 +190,76 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  /// Records a puzzle solve with Leitner spaced-repetition scheduling.
+  ///
+  /// - If `hintsUsed > 0 || attempts > 1`, resets `streak` to `1` and schedules
+  ///   `nextReviewAt` to `+1 day`.
+  /// - On a clean first try (`attempts <= 1 && hintsUsed <= 0`), increments
+  ///   `streak` and schedules `+1d → +3d → +7d → +21d`.
+  Future<void> recordPuzzleSolve({
+    required int moveId,
+    required int attempts,
+    required int hintsUsed,
+    String? username,
+    int? solvedAt,
+  }) async {
+    const secondsPerDay = 86400;
+    final ts = solvedAt ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final safeAttempts = attempts < 1 ? 1 : attempts;
+    final safeHints = hintsUsed < 0 ? 0 : hintsUsed;
+
+    var resolvedUsername = username?.trim().toLowerCase() ?? '';
+    if (resolvedUsername.isEmpty) {
+      final ownerRow = await customSelect(
+        '''
+        SELECT g.username AS username
+        FROM moves m
+        INNER JOIN games g ON g.id = m.game_id
+        WHERE m.id = ?
+        LIMIT 1
+        ''',
+        variables: [Variable.withInt(moveId)],
+        readsFrom: {moves, games},
+      ).getSingleOrNull();
+      resolvedUsername =
+          ownerRow?.read<String>('username').trim().toLowerCase() ?? '';
+    }
+
+    final existing = await (select(solvedPuzzles)
+          ..where((tbl) => tbl.moveId.equals(moveId)))
+        .getSingleOrNull();
+
+    final isCleanFirstTry = safeHints == 0 && safeAttempts == 1;
+    final int nextStreak;
+    final int intervalDays;
+    if (isCleanFirstTry) {
+      nextStreak = (existing?.streak ?? 0) + 1;
+      intervalDays = switch (nextStreak) {
+        1 => 1,
+        2 => 3,
+        3 => 7,
+        _ => 21,
+      };
+    } else {
+      nextStreak = 1;
+      intervalDays = 1;
+    }
+
+    final nextReviewAt = ts + intervalDays * secondsPerDay;
+
+    await into(solvedPuzzles).insertOnConflictUpdate(
+      SolvedPuzzlesCompanion.insert(
+        moveId: Value(moveId),
+        username: resolvedUsername,
+        solvedAt: ts,
+        attempts: Value(safeAttempts),
+        hintsUsed: Value(safeHints),
+        streak: Value(nextStreak),
+        nextReviewAt: Value(nextReviewAt),
+      ),
+    );
+  }
+
   /// Removes [moveId] from `solved_puzzles` so the user can practice it again.
   Future<int> unmarkPuzzleSolved(int moveId) {
     return (delete(solvedPuzzles)..where((tbl) => tbl.moveId.equals(moveId)))
@@ -219,6 +309,12 @@ class AppDatabase extends _$AppDatabase {
           ..where((tbl) => tbl.username.equals(normalized))
           ..orderBy([(tbl) => OrderingTerm.desc(tbl.playedAt)]))
         .watch();
+  }
+
+  /// Fetches a single game by [gameId], or `null` if not found.
+  Future<Game?> getGameById(int gameId) {
+    return (select(games)..where((tbl) => tbl.id.equals(gameId)))
+        .getSingleOrNull();
   }
 
   /// Fetches all synced games for [username] (case-insensitive), newest first.
@@ -443,7 +539,9 @@ class AppDatabase extends _$AppDatabase {
           COUNT(DISTINCT g.id) AS games_count,
           SUM(CASE WHEN m.classification = 'blunder' THEN 1 ELSE 0 END) AS blunders,
           SUM(CASE WHEN m.classification = 'mistake' THEN 1 ELSE 0 END) AS mistakes,
-          SUM(CASE WHEN m.classification = 'miss' THEN 1 ELSE 0 END) AS misses
+          SUM(CASE WHEN m.classification = 'miss' THEN 1 ELSE 0 END) AS misses,
+          SUM(CASE WHEN LOWER(g.user_color) = 'white' AND m.classification IN ('blunder', 'mistake', 'miss') THEN 1 ELSE 0 END) AS white_errors,
+          SUM(CASE WHEN LOWER(g.user_color) = 'black' AND m.classification IN ('blunder', 'mistake', 'miss') THEN 1 ELSE 0 END) AS black_errors
         FROM games g
         LEFT JOIN moves m
           ON m.game_id = g.id
@@ -474,16 +572,24 @@ class AppDatabase extends _$AppDatabase {
               blunders: row.readNullable<int>('blunders') ?? 0,
               mistakes: row.readNullable<int>('mistakes') ?? 0,
               misses: row.readNullable<int>('misses') ?? 0,
+              whiteErrors: row.readNullable<int>('white_errors') ?? 0,
+              blackErrors: row.readNullable<int>('black_errors') ?? 0,
             ),
           )
           .toList(growable: false);
 
       // 4. Personal mistake puzzles: user's own UNSOLVED blunders & misses with bestMoveUci.
+      final prevMoves = alias(moves, 'prev_moves');
       final puzzleQuery = select(moves).join([
         innerJoin(games, games.id.equalsExp(moves.gameId)),
         leftOuterJoin(
           solvedPuzzles,
           solvedPuzzles.moveId.equalsExp(moves.id),
+        ),
+        leftOuterJoin(
+          prevMoves,
+          prevMoves.gameId.equalsExp(moves.gameId) &
+              prevMoves.ply.equalsExp(moves.ply - const Constant(1)),
         ),
       ])
         ..where(
@@ -510,6 +616,8 @@ class AppDatabase extends _$AppDatabase {
       MistakePuzzle toPuzzle(TypedResult row) {
         final move = row.readTable(moves);
         final game = row.readTable(games);
+        final prevMove = row.readTableOrNull(prevMoves);
+        final solved = row.readTableOrNull(solvedPuzzles);
         final userColor = game.userColor.trim().toLowerCase();
         final opponentName =
             userColor == 'white' ? game.blackPlayer : game.whitePlayer;
@@ -521,6 +629,11 @@ class AppDatabase extends _$AppDatabase {
           playedAt: game.playedAt,
           openingName: game.openingName,
           ecoCode: game.ecoCode,
+          prevMoveUci: prevMove?.uciMove,
+          attempts: solved?.attempts ?? 0,
+          hintsUsed: solved?.hintsUsed ?? 0,
+          streak: solved?.streak ?? 0,
+          nextReviewAt: solved?.nextReviewAt,
         );
       }
 
@@ -533,6 +646,11 @@ class AppDatabase extends _$AppDatabase {
         innerJoin(
           solvedPuzzles,
           solvedPuzzles.moveId.equalsExp(moves.id),
+        ),
+        leftOuterJoin(
+          prevMoves,
+          prevMoves.gameId.equalsExp(moves.gameId) &
+              prevMoves.ply.equalsExp(moves.ply - const Constant(1)),
         ),
       ])
         ..where(
@@ -550,6 +668,56 @@ class AppDatabase extends _$AppDatabase {
 
       final solvedRows = await solvedQuery.get();
       final solvedList = solvedRows.map(toPuzzle).toList(growable: false);
+
+      // 6. Motif breakdown across user blunders, misses, and mistakes.
+      final motifRows = await customSelect(
+        '''
+        SELECT m.motif_facts_json
+        FROM moves m
+        INNER JOIN games g ON g.id = m.game_id
+        WHERE g.username = ?
+          AND g.analysis_status = 'done'
+          AND m.classification IN ('blunder', 'miss', 'mistake')
+          AND m.motif_facts_json IS NOT NULL
+          AND TRIM(m.motif_facts_json) != ''
+          AND (
+            (LOWER(g.user_color) = 'white' AND (m.ply % 2) = 1)
+            OR
+            (LOWER(g.user_color) = 'black' AND (m.ply % 2) = 0)
+          )
+        ''',
+        variables: [Variable.withString(normalized)],
+        readsFrom: {games, moves},
+      ).get();
+
+      final motifCounts = <String, int>{};
+      var totalMotifs = 0;
+      for (final row in motifRows) {
+        final raw = row.readNullable<String>('motif_facts_json');
+        if (raw == null || raw.trim().isEmpty) continue;
+        for (final motifKey in _extractMotifKeys(raw)) {
+          if (motifKey.isEmpty || motifKey == 'book') continue;
+          motifCounts[motifKey] = (motifCounts[motifKey] ?? 0) + 1;
+          totalMotifs++;
+        }
+      }
+
+      final sortedMotifEntries = motifCounts.entries.toList(growable: false)
+        ..sort((a, b) {
+          final byCount = b.value.compareTo(a.value);
+          return byCount != 0 ? byCount : a.key.compareTo(b.key);
+        });
+
+      final motifStats = sortedMotifEntries
+          .map(
+            (e) => MotifBlunderStat(
+              motif: e.key,
+              label: _formatMotifLabel(e.key),
+              count: e.value,
+              percentage: totalMotifs > 0 ? (e.value / totalMotifs) * 100.0 : 0.0,
+            ),
+          )
+          .toList(growable: false);
 
       // Exact uncapped counts so "Unsolved" / "Solved" always reflect the true
       // totals even when the user has more than `puzzleLimit` puzzles.
@@ -590,18 +758,94 @@ class AppDatabase extends _$AppDatabase {
       ).getSingle();
       final totalSolvedCount = solvedCountRow.read<int>('c');
 
+      final now = DateTime.now();
+      final startOfTodaySec =
+          DateTime(now.year, now.month, now.day).millisecondsSinceEpoch ~/ 1000;
+      final solvedTodayRow = await customSelect(
+        '''
+        SELECT COUNT(*) AS c
+        FROM solved_puzzles sp
+        INNER JOIN moves m ON m.id = sp.move_id
+        INNER JOIN games g ON g.id = m.game_id
+        WHERE g.username = ?
+          AND g.analysis_status = 'done'
+          AND sp.solved_at >= ?
+        ''',
+        variables: [
+          Variable.withString(normalized),
+          Variable.withInt(startOfTodaySec),
+        ],
+        readsFrom: {games, moves, solvedPuzzles},
+      ).getSingle();
+      final solvedTodayCount = solvedTodayRow.read<int>('c');
+
       return InsightsSummary(
         accuracyTrend: accuracyTrend,
         openingStats: openingStats,
         phaseStats: phaseStats,
         puzzles: puzzles,
         solvedPuzzles: solvedList,
+        motifStats: motifStats,
+        solvedTodayCount: solvedTodayCount,
         totalUnsolvedPuzzlesCount: totalUnsolvedCount,
         totalSolvedPuzzlesCount: totalSolvedCount,
         analyzedGamesCount: analyzedGamesCount,
         averageAccuracy: averageAccuracy,
       );
     });
+  }
+
+  static List<String> _extractMotifKeys(String rawJson) {
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is Map<String, dynamic>) {
+        final motif = decoded['motif'];
+        if (motif is String && motif.trim().isNotEmpty) {
+          return <String>[motif.trim().toLowerCase()];
+        }
+      } else if (decoded is List) {
+        final keys = <String>[];
+        for (final item in decoded) {
+          if (item is Map<String, dynamic>) {
+            final motif = item['motif'];
+            if (motif is String && motif.trim().isNotEmpty) {
+              keys.add(motif.trim().toLowerCase());
+            }
+          } else if (item is String && item.trim().isNotEmpty) {
+            keys.add(item.trim().toLowerCase());
+          }
+        }
+        return keys;
+      }
+    } catch (_) {
+      // Ignore malformed JSON gracefully.
+    }
+    return const <String>[];
+  }
+
+  static String _formatMotifLabel(String motifKey) {
+    return switch (motifKey) {
+      'hangs_piece' => 'Hanging Pieces',
+      'allows_fork' => 'Allowed Forks',
+      'missed_fork' => 'Missed Forks',
+      'finds_fork' => 'Forks',
+      'allows_pin' => 'Allowed Pins',
+      'creates_pin' => 'Pins',
+      'allows_mate' => 'Allowed Checkmate',
+      'missed_mate' => 'Missed Checkmate',
+      'allows_discovered_attack' => 'Allowed Discovered Attacks',
+      'missed_discovered_attack' => 'Missed Discovered Attacks',
+      'finds_discovered_attack' => 'Discovered Attacks',
+      'discovered_attack' => 'Discovered Attacks',
+      'trapped_piece' => 'Trapped Pieces',
+      'material_swing' => 'Material Loss',
+      'positional_fallback' => 'Positional Errors',
+      _ => motifKey
+          .split('_')
+          .where((w) => w.isNotEmpty)
+          .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
+          .join(' '),
+    };
   }
 
   /// Reactively watches [InsightsSummary] for [username], re-querying whenever

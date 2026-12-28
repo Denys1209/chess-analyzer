@@ -19,6 +19,21 @@ class AccuracyTrendPoint {
   final String userColor;
 }
 
+/// Aggregated count and share of user errors attributed to a tactical/positional motif.
+class MotifBlunderStat {
+  const MotifBlunderStat({
+    required this.motif,
+    required this.label,
+    required this.count,
+    required this.percentage,
+  });
+
+  final String motif;
+  final String label;
+  final int count;
+  final double percentage;
+}
+
 /// Aggregated blunder/mistake/miss counts for a single ECO opening group.
 class OpeningBlunderStat {
   const OpeningBlunderStat({
@@ -28,6 +43,8 @@ class OpeningBlunderStat {
     required this.blunders,
     required this.mistakes,
     required this.misses,
+    this.whiteErrors = 0,
+    this.blackErrors = 0,
   });
 
   final String ecoCode;
@@ -36,8 +53,12 @@ class OpeningBlunderStat {
   final int blunders;
   final int mistakes;
   final int misses;
+  final int whiteErrors;
+  final int blackErrors;
 
   int get totalErrors => blunders + mistakes + misses;
+
+  double get errorsPerGame => gamesCount > 0 ? totalErrors / gamesCount : 0.0;
 }
 
 /// Aggregated blunder/mistake/miss counts for a game phase:
@@ -60,6 +81,9 @@ class PhaseBlunderStat {
   final int totalMoves;
 
   int get totalErrors => blunders + mistakes + misses;
+
+  double get errorsPer100Moves =>
+      totalMoves > 0 ? (totalErrors / totalMoves) * 100.0 : 0.0;
 }
 
 /// A personal tactical puzzle sourced from one of the user's own blunders or misses.
@@ -72,6 +96,11 @@ class MistakePuzzle {
     required this.playedAt,
     this.openingName,
     this.ecoCode,
+    this.prevMoveUci,
+    this.attempts = 0,
+    this.hintsUsed = 0,
+    this.streak = 0,
+    this.nextReviewAt,
   });
 
   final Move move;
@@ -81,6 +110,11 @@ class MistakePuzzle {
   final int playedAt;
   final String? openingName;
   final String? ecoCode;
+  final String? prevMoveUci;
+  final int attempts;
+  final int hintsUsed;
+  final int streak;
+  final int? nextReviewAt;
 }
 
 /// Complete analytics and puzzle summary for a user's analyzed games.
@@ -91,6 +125,8 @@ class InsightsSummary {
     required this.phaseStats,
     required this.puzzles,
     this.solvedPuzzles = const <MistakePuzzle>[],
+    this.motifStats = const <MotifBlunderStat>[],
+    this.solvedTodayCount = 0,
     int? totalUnsolvedPuzzlesCount,
     int? totalSolvedPuzzlesCount,
     required this.analyzedGamesCount,
@@ -126,6 +162,8 @@ class InsightsSummary {
     ],
     puzzles: <MistakePuzzle>[],
     solvedPuzzles: <MistakePuzzle>[],
+    motifStats: <MotifBlunderStat>[],
+    solvedTodayCount: 0,
     analyzedGamesCount: 0,
     averageAccuracy: 0.0,
   );
@@ -139,6 +177,12 @@ class InsightsSummary {
 
   /// Personal mistake puzzles the user has already solved (persisted in SQLite).
   final List<MistakePuzzle> solvedPuzzles;
+
+  /// Breakdown of user errors by detected tactical/positional motif.
+  final List<MotifBlunderStat> motifStats;
+
+  /// Number of personal mistake puzzles solved since local midnight today.
+  final int solvedTodayCount;
   final int? _totalUnsolvedPuzzlesCount;
   final int? _totalSolvedPuzzlesCount;
   final int analyzedGamesCount;

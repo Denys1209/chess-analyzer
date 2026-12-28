@@ -65,6 +65,15 @@ final templateRealizerProvider = FutureProvider<TemplateRealizer>((ref) async {
 /// Currently selected Chess.com username (normalized to lowercase).
 final activeUsernameProvider = StateProvider<String>((ref) => '');
 
+/// Active bottom-navigation tab index (`0` = Games, `1` = Learning, `2` = Insights).
+final activeNavTabProvider = StateProvider<int>((ref) => 0);
+
+/// Optional tactical motif filter pre-selected when jumping from Insights to Learning.
+final learningMotifFilterProvider = StateProvider<String?>((ref) => null);
+
+/// Optional ECO opening filter pre-selected when jumping from Insights to Learning.
+final learningEcoFilterProvider = StateProvider<String?>((ref) => null);
+
 /// Restores the last active username from SQLite `AppSettings` on startup so
 /// locally synced games load immediately when offline.
 final sessionBootstrapProvider = FutureProvider<String?>((ref) async {

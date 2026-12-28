@@ -1984,8 +1984,38 @@ class $SolvedPuzzlesTable extends SolvedPuzzles
   late final GeneratedColumn<int> solvedAt = GeneratedColumn<int>(
       'solved_at', aliasedName, false,
       type: DriftSqlType.int, requiredDuringInsert: true);
+  static const VerificationMeta _attemptsMeta =
+      const VerificationMeta('attempts');
   @override
-  List<GeneratedColumn> get $columns => [moveId, username, solvedAt];
+  late final GeneratedColumn<int> attempts = GeneratedColumn<int>(
+      'attempts', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(1));
+  static const VerificationMeta _hintsUsedMeta =
+      const VerificationMeta('hintsUsed');
+  @override
+  late final GeneratedColumn<int> hintsUsed = GeneratedColumn<int>(
+      'hints_used', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _streakMeta = const VerificationMeta('streak');
+  @override
+  late final GeneratedColumn<int> streak = GeneratedColumn<int>(
+      'streak', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(1));
+  static const VerificationMeta _nextReviewAtMeta =
+      const VerificationMeta('nextReviewAt');
+  @override
+  late final GeneratedColumn<int> nextReviewAt = GeneratedColumn<int>(
+      'next_review_at', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
+  @override
+  List<GeneratedColumn> get $columns =>
+      [moveId, username, solvedAt, attempts, hintsUsed, streak, nextReviewAt];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -2012,6 +2042,24 @@ class $SolvedPuzzlesTable extends SolvedPuzzles
     } else if (isInserting) {
       context.missing(_solvedAtMeta);
     }
+    if (data.containsKey('attempts')) {
+      context.handle(_attemptsMeta,
+          attempts.isAcceptableOrUnknown(data['attempts']!, _attemptsMeta));
+    }
+    if (data.containsKey('hints_used')) {
+      context.handle(_hintsUsedMeta,
+          hintsUsed.isAcceptableOrUnknown(data['hints_used']!, _hintsUsedMeta));
+    }
+    if (data.containsKey('streak')) {
+      context.handle(_streakMeta,
+          streak.isAcceptableOrUnknown(data['streak']!, _streakMeta));
+    }
+    if (data.containsKey('next_review_at')) {
+      context.handle(
+          _nextReviewAtMeta,
+          nextReviewAt.isAcceptableOrUnknown(
+              data['next_review_at']!, _nextReviewAtMeta));
+    }
     return context;
   }
 
@@ -2027,6 +2075,14 @@ class $SolvedPuzzlesTable extends SolvedPuzzles
           .read(DriftSqlType.string, data['${effectivePrefix}username'])!,
       solvedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}solved_at'])!,
+      attempts: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}attempts'])!,
+      hintsUsed: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}hints_used'])!,
+      streak: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}streak'])!,
+      nextReviewAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}next_review_at']),
     );
   }
 
@@ -2040,14 +2096,30 @@ class SolvedPuzzle extends DataClass implements Insertable<SolvedPuzzle> {
   final int moveId;
   final String username;
   final int solvedAt;
+  final int attempts;
+  final int hintsUsed;
+  final int streak;
+  final int? nextReviewAt;
   const SolvedPuzzle(
-      {required this.moveId, required this.username, required this.solvedAt});
+      {required this.moveId,
+      required this.username,
+      required this.solvedAt,
+      required this.attempts,
+      required this.hintsUsed,
+      required this.streak,
+      this.nextReviewAt});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['move_id'] = Variable<int>(moveId);
     map['username'] = Variable<String>(username);
     map['solved_at'] = Variable<int>(solvedAt);
+    map['attempts'] = Variable<int>(attempts);
+    map['hints_used'] = Variable<int>(hintsUsed);
+    map['streak'] = Variable<int>(streak);
+    if (!nullToAbsent || nextReviewAt != null) {
+      map['next_review_at'] = Variable<int>(nextReviewAt);
+    }
     return map;
   }
 
@@ -2056,6 +2128,12 @@ class SolvedPuzzle extends DataClass implements Insertable<SolvedPuzzle> {
       moveId: Value(moveId),
       username: Value(username),
       solvedAt: Value(solvedAt),
+      attempts: Value(attempts),
+      hintsUsed: Value(hintsUsed),
+      streak: Value(streak),
+      nextReviewAt: nextReviewAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nextReviewAt),
     );
   }
 
@@ -2066,6 +2144,10 @@ class SolvedPuzzle extends DataClass implements Insertable<SolvedPuzzle> {
       moveId: serializer.fromJson<int>(json['moveId']),
       username: serializer.fromJson<String>(json['username']),
       solvedAt: serializer.fromJson<int>(json['solvedAt']),
+      attempts: serializer.fromJson<int>(json['attempts']),
+      hintsUsed: serializer.fromJson<int>(json['hintsUsed']),
+      streak: serializer.fromJson<int>(json['streak']),
+      nextReviewAt: serializer.fromJson<int?>(json['nextReviewAt']),
     );
   }
   @override
@@ -2075,69 +2157,124 @@ class SolvedPuzzle extends DataClass implements Insertable<SolvedPuzzle> {
       'moveId': serializer.toJson<int>(moveId),
       'username': serializer.toJson<String>(username),
       'solvedAt': serializer.toJson<int>(solvedAt),
+      'attempts': serializer.toJson<int>(attempts),
+      'hintsUsed': serializer.toJson<int>(hintsUsed),
+      'streak': serializer.toJson<int>(streak),
+      'nextReviewAt': serializer.toJson<int?>(nextReviewAt),
     };
   }
 
-  SolvedPuzzle copyWith({int? moveId, String? username, int? solvedAt}) =>
+  SolvedPuzzle copyWith(
+          {int? moveId,
+          String? username,
+          int? solvedAt,
+          int? attempts,
+          int? hintsUsed,
+          int? streak,
+          Value<int?> nextReviewAt = const Value.absent()}) =>
       SolvedPuzzle(
         moveId: moveId ?? this.moveId,
         username: username ?? this.username,
         solvedAt: solvedAt ?? this.solvedAt,
+        attempts: attempts ?? this.attempts,
+        hintsUsed: hintsUsed ?? this.hintsUsed,
+        streak: streak ?? this.streak,
+        nextReviewAt:
+            nextReviewAt.present ? nextReviewAt.value : this.nextReviewAt,
       );
   @override
   String toString() {
     return (StringBuffer('SolvedPuzzle(')
           ..write('moveId: $moveId, ')
           ..write('username: $username, ')
-          ..write('solvedAt: $solvedAt')
+          ..write('solvedAt: $solvedAt, ')
+          ..write('attempts: $attempts, ')
+          ..write('hintsUsed: $hintsUsed, ')
+          ..write('streak: $streak, ')
+          ..write('nextReviewAt: $nextReviewAt')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(moveId, username, solvedAt);
+  int get hashCode => Object.hash(
+      moveId, username, solvedAt, attempts, hintsUsed, streak, nextReviewAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is SolvedPuzzle &&
           other.moveId == this.moveId &&
           other.username == this.username &&
-          other.solvedAt == this.solvedAt);
+          other.solvedAt == this.solvedAt &&
+          other.attempts == this.attempts &&
+          other.hintsUsed == this.hintsUsed &&
+          other.streak == this.streak &&
+          other.nextReviewAt == this.nextReviewAt);
 }
 
 class SolvedPuzzlesCompanion extends UpdateCompanion<SolvedPuzzle> {
   final Value<int> moveId;
   final Value<String> username;
   final Value<int> solvedAt;
+  final Value<int> attempts;
+  final Value<int> hintsUsed;
+  final Value<int> streak;
+  final Value<int?> nextReviewAt;
   const SolvedPuzzlesCompanion({
     this.moveId = const Value.absent(),
     this.username = const Value.absent(),
     this.solvedAt = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.hintsUsed = const Value.absent(),
+    this.streak = const Value.absent(),
+    this.nextReviewAt = const Value.absent(),
   });
   SolvedPuzzlesCompanion.insert({
     this.moveId = const Value.absent(),
     required String username,
     required int solvedAt,
+    this.attempts = const Value.absent(),
+    this.hintsUsed = const Value.absent(),
+    this.streak = const Value.absent(),
+    this.nextReviewAt = const Value.absent(),
   })  : username = Value(username),
         solvedAt = Value(solvedAt);
   static Insertable<SolvedPuzzle> custom({
     Expression<int>? moveId,
     Expression<String>? username,
     Expression<int>? solvedAt,
+    Expression<int>? attempts,
+    Expression<int>? hintsUsed,
+    Expression<int>? streak,
+    Expression<int>? nextReviewAt,
   }) {
     return RawValuesInsertable({
       if (moveId != null) 'move_id': moveId,
       if (username != null) 'username': username,
       if (solvedAt != null) 'solved_at': solvedAt,
+      if (attempts != null) 'attempts': attempts,
+      if (hintsUsed != null) 'hints_used': hintsUsed,
+      if (streak != null) 'streak': streak,
+      if (nextReviewAt != null) 'next_review_at': nextReviewAt,
     });
   }
 
   SolvedPuzzlesCompanion copyWith(
-      {Value<int>? moveId, Value<String>? username, Value<int>? solvedAt}) {
+      {Value<int>? moveId,
+      Value<String>? username,
+      Value<int>? solvedAt,
+      Value<int>? attempts,
+      Value<int>? hintsUsed,
+      Value<int>? streak,
+      Value<int?>? nextReviewAt}) {
     return SolvedPuzzlesCompanion(
       moveId: moveId ?? this.moveId,
       username: username ?? this.username,
       solvedAt: solvedAt ?? this.solvedAt,
+      attempts: attempts ?? this.attempts,
+      hintsUsed: hintsUsed ?? this.hintsUsed,
+      streak: streak ?? this.streak,
+      nextReviewAt: nextReviewAt ?? this.nextReviewAt,
     );
   }
 
@@ -2153,6 +2290,18 @@ class SolvedPuzzlesCompanion extends UpdateCompanion<SolvedPuzzle> {
     if (solvedAt.present) {
       map['solved_at'] = Variable<int>(solvedAt.value);
     }
+    if (attempts.present) {
+      map['attempts'] = Variable<int>(attempts.value);
+    }
+    if (hintsUsed.present) {
+      map['hints_used'] = Variable<int>(hintsUsed.value);
+    }
+    if (streak.present) {
+      map['streak'] = Variable<int>(streak.value);
+    }
+    if (nextReviewAt.present) {
+      map['next_review_at'] = Variable<int>(nextReviewAt.value);
+    }
     return map;
   }
 
@@ -2161,7 +2310,11 @@ class SolvedPuzzlesCompanion extends UpdateCompanion<SolvedPuzzle> {
     return (StringBuffer('SolvedPuzzlesCompanion(')
           ..write('moveId: $moveId, ')
           ..write('username: $username, ')
-          ..write('solvedAt: $solvedAt')
+          ..write('solvedAt: $solvedAt, ')
+          ..write('attempts: $attempts, ')
+          ..write('hintsUsed: $hintsUsed, ')
+          ..write('streak: $streak, ')
+          ..write('nextReviewAt: $nextReviewAt')
           ..write(')'))
         .toString();
   }

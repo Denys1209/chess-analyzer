@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/models/insights_models.dart';
 import '../providers/app_providers.dart';
 import '../theme/app_palette.dart';
+import 'review_screen.dart';
 
 /// Analytics dashboard built from locally analyzed games in SQLite.
 class InsightsScreen extends ConsumerWidget {
@@ -116,9 +117,44 @@ class InsightsScreen extends ConsumerWidget {
                       _KpiSummaryGrid(
                         summary: summary,
                         isWide: constraints.maxWidth >= 620,
+                        onTapPuzzlesReady: () {
+                          ref.read(learningMotifFilterProvider.notifier).state =
+                              null;
+                          ref.read(learningEcoFilterProvider.notifier).state =
+                              null;
+                          ref.read(activeNavTabProvider.notifier).state = 1;
+                        },
                       ),
                       const SizedBox(height: 16),
-                      _AccuracyTrendCard(points: summary.accuracyTrend),
+                      _AccuracyTrendCard(
+                        points: summary.accuracyTrend,
+                        onTapGameId: (gameId) async {
+                          final db = ref.read(appDatabaseProvider);
+                          final game = await db.getGameById(gameId);
+                          if (game != null && context.mounted) {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => ReviewScreen(game: game),
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                      if (summary.motifStats.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        _MotifBreakdownCard(
+                          stats: summary.motifStats,
+                          onDrillMotif: (motif) {
+                            ref
+                                .read(learningEcoFilterProvider.notifier)
+                                .state = null;
+                            ref
+                                .read(learningMotifFilterProvider.notifier)
+                                .state = motif;
+                            ref.read(activeNavTabProvider.notifier).state = 1;
+                          },
+                        ),
+                      ],
                       const SizedBox(height: 16),
                       if (isWide)
                         Row(
@@ -135,6 +171,18 @@ class InsightsScreen extends ConsumerWidget {
                               flex: 5,
                               child: _OpeningBreakdownCard(
                                 stats: summary.openingStats,
+                                onTapOpening: (ecoCode) {
+                                  ref
+                                      .read(
+                                          learningMotifFilterProvider.notifier)
+                                      .state = null;
+                                  ref
+                                      .read(learningEcoFilterProvider.notifier)
+                                      .state = ecoCode;
+                                  ref
+                                      .read(activeNavTabProvider.notifier)
+                                      .state = 1;
+                                },
                               ),
                             ),
                           ],
@@ -142,7 +190,17 @@ class InsightsScreen extends ConsumerWidget {
                       else ...[
                         _PhaseBreakdownCard(stats: summary.phaseStats),
                         const SizedBox(height: 16),
-                        _OpeningBreakdownCard(stats: summary.openingStats),
+                        _OpeningBreakdownCard(
+                          stats: summary.openingStats,
+                          onTapOpening: (ecoCode) {
+                            ref
+                                .read(learningMotifFilterProvider.notifier)
+                                .state = null;
+                            ref.read(learningEcoFilterProvider.notifier).state =
+                                ecoCode;
+                            ref.read(activeNavTabProvider.notifier).state = 1;
+                          },
+                        ),
                       ],
                     ],
                   );
@@ -223,10 +281,12 @@ class _KpiSummaryGrid extends StatelessWidget {
   const _KpiSummaryGrid({
     required this.summary,
     required this.isWide,
+    required this.onTapPuzzlesReady,
   });
 
   final InsightsSummary summary;
   final bool isWide;
+  final VoidCallback onTapPuzzlesReady;
 
   @override
   Widget build(BuildContext context) {
@@ -259,6 +319,7 @@ class _KpiSummaryGrid extends StatelessWidget {
         value: '${summary.puzzlesCount}',
         icon: Icons.extension_rounded,
         accentColor: palette.amber,
+        onTap: onTapPuzzlesReady,
       ),
     ];
 
@@ -302,23 +363,22 @@ class _KpiCard extends StatelessWidget {
     required this.value,
     required this.icon,
     required this.accentColor,
+    this.onTap,
   });
 
   final String label;
   final String value;
   final IconData icon;
   final Color accentColor;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: palette.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: palette.border),
-      ),
+    final isTappable = onTap != null;
+
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -336,40 +396,70 @@ class _KpiCard extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  label,
+                  value,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: palette.textMuted,
+                    fontSize: 21,
+                    fontWeight: FontWeight.w800,
+                    color: palette.textPrimary,
+                    letterSpacing: -0.4,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
+              if (isTappable)
+                Icon(
+                  Icons.arrow_forward_rounded,
+                  size: 16,
+                  color: accentColor,
+                ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Text(
-            value,
-            maxLines: 1,
+            label,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-              color: palette.textPrimary,
-              letterSpacing: -0.4,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: isTappable ? palette.textSecondary : palette.textMuted,
             ),
           ),
         ],
       ),
     );
+
+    return Material(
+      color: palette.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: isTappable
+              ? accentColor.withValues(alpha: 0.45)
+              : palette.border,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: isTappable
+          ? InkWell(
+              onTap: onTap,
+              child: content,
+            )
+          : content,
+    );
   }
 }
 
 class _AccuracyTrendCard extends StatelessWidget {
-  const _AccuracyTrendCard({required this.points});
+  const _AccuracyTrendCard({
+    required this.points,
+    required this.onTapGameId,
+  });
 
   final List<AccuracyTrendPoint> points;
+  final Future<void> Function(int gameId) onTapGameId;
 
   @override
   Widget build(BuildContext context) {
@@ -412,13 +502,14 @@ class _AccuracyTrendCard extends StatelessWidget {
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: palette.textMuted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 4),
             Text(
-              'Your accuracy percentage across analyzed games (oldest to newest).',
+              'Your accuracy across analyzed games (oldest to newest). Tap a point to review.',
               style: TextStyle(fontSize: 12, color: palette.textMuted),
             ),
             const SizedBox(height: 14),
@@ -439,20 +530,17 @@ class _AccuracyTrendCard extends StatelessWidget {
                         minY: 0,
                         maxY: 100,
                         clipData: const FlClipData.all(),
-                        backgroundColor: palette.background,
+                        backgroundColor: Colors.transparent,
                         gridData: FlGridData(
                           show: true,
                           drawVerticalLine: false,
                           horizontalInterval: 25,
                           getDrawingHorizontalLine: (_) => FlLine(
-                            color: palette.surface,
+                            color: palette.border.withValues(alpha: 0.45),
                             strokeWidth: 1,
                           ),
                         ),
-                        borderData: FlBorderData(
-                          show: true,
-                          border: Border.all(color: palette.border),
-                        ),
+                        borderData: FlBorderData(show: false),
                         titlesData: FlTitlesData(
                           topTitles: const AxisTitles(
                             sideTitles: SideTitles(showTitles: false),
@@ -473,6 +561,9 @@ class _AccuracyTrendCard extends StatelessWidget {
                                     style: TextStyle(
                                       fontSize: 10.5,
                                       color: palette.textMuted,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
                                     ),
                                   ),
                                 );
@@ -501,6 +592,9 @@ class _AccuracyTrendCard extends StatelessWidget {
                                     style: TextStyle(
                                       fontSize: 10.5,
                                       color: palette.textMuted,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
                                     ),
                                   ),
                                 );
@@ -510,6 +604,17 @@ class _AccuracyTrendCard extends StatelessWidget {
                         ),
                         lineTouchData: LineTouchData(
                           enabled: true,
+                          touchCallback: (event, response) {
+                            if (event is FlTapUpEvent) {
+                              final touched = response?.lineBarSpots;
+                              if (touched != null && touched.isNotEmpty) {
+                                final idx = touched.first.x.round();
+                                if (idx >= 0 && idx < points.length) {
+                                  onTapGameId(points[idx].gameId);
+                                }
+                              }
+                            }
+                          },
                           touchTooltipData: LineTouchTooltipData(
                             fitInsideHorizontally: true,
                             fitInsideVertically: true,
@@ -543,7 +648,14 @@ class _AccuracyTrendCard extends StatelessWidget {
                             isStrokeCapRound: true,
                             belowBarData: BarAreaData(
                               show: true,
-                              color: palette.emerald.withValues(alpha: 0.18),
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  palette.emerald.withValues(alpha: 0.28),
+                                  palette.emerald.withValues(alpha: 0.0),
+                                ],
+                              ),
                             ),
                             dotData: FlDotData(
                               show: showDots,
@@ -552,7 +664,7 @@ class _AccuracyTrendCard extends StatelessWidget {
                                   radius: 4,
                                   color: palette.emeraldLight,
                                   strokeWidth: 2,
-                                  strokeColor: palette.background,
+                                  strokeColor: palette.surface,
                                 );
                               },
                             ),
@@ -564,6 +676,146 @@ class _AccuracyTrendCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _MotifBreakdownCard extends StatelessWidget {
+  const _MotifBreakdownCard({
+    required this.stats,
+    required this.onDrillMotif,
+  });
+
+  final List<MotifBlunderStat> stats;
+  final ValueChanged<String> onDrillMotif;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final visible = stats.take(5).toList(growable: false);
+
+    return Container(
+      key: const Key('motif_breakdown_card'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: palette.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Top Mistake Patterns',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: palette.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Recurring tactical & positional themes behind your errors.',
+            style: TextStyle(fontSize: 12, color: palette.textMuted),
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < visible.length; i++) ...[
+            if (i > 0) Divider(height: 14, color: palette.border),
+            _MotifStatRow(
+              stat: visible[i],
+              onDrill: () => onDrillMotif(visible[i].motif),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MotifStatRow extends StatelessWidget {
+  const _MotifStatRow({
+    required this.stat,
+    required this.onDrill,
+  });
+
+  final MotifBlunderStat stat;
+  final VoidCallback onDrill;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final pctLabel = '${stat.percentage.round()}%';
+    final progress = (stat.percentage / 100.0).clamp(0.0, 1.0);
+
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      '${stat.label} · $pctLabel',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: palette.textPrimary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '(${stat.count})',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: palette.textMuted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 5,
+                  backgroundColor: palette.background,
+                  valueColor: AlwaysStoppedAnimation<Color>(palette.blunderRed),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        TextButton(
+          key: Key('drill_motif_${stat.motif}'),
+          onPressed: onDrill,
+          style: TextButton.styleFrom(
+            foregroundColor: palette.emeraldLight,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            minimumSize: const Size(0, 32),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            backgroundColor: palette.emerald.withValues(alpha: 0.14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+              side: BorderSide(color: palette.emerald.withValues(alpha: 0.35)),
+            ),
+          ),
+          child: const Text(
+            'Drill →',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -686,7 +938,7 @@ class _PhaseBreakdownCard extends StatelessWidget {
                           }
                           final label = switch (stats[idx].phase) {
                             'Opening' => 'Opening',
-                            'Middlegame' => 'Middle',
+                            'Middlegame' => 'Middlegame',
                             _ => 'Endgame',
                           };
                           return SideTitleWidget(
@@ -767,17 +1019,32 @@ class _PhaseBreakdownCard extends StatelessWidget {
             const SizedBox(height: 12),
             for (final stat in stats) ...[
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
+                padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        stat.phase,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: palette.textSecondary,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            stat.phase,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                          Text(
+                            '${stat.errorsPer100Moves.toStringAsFixed(1)} / 100 moves',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: palette.textMuted,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     _MiniStatPill(
@@ -809,9 +1076,13 @@ class _PhaseBreakdownCard extends StatelessWidget {
 }
 
 class _OpeningBreakdownCard extends StatelessWidget {
-  const _OpeningBreakdownCard({required this.stats});
+  const _OpeningBreakdownCard({
+    required this.stats,
+    required this.onTapOpening,
+  });
 
   final List<OpeningBlunderStat> stats;
+  final ValueChanged<String> onTapOpening;
 
   @override
   Widget build(BuildContext context) {
@@ -838,7 +1109,7 @@ class _OpeningBreakdownCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'Sorted by total user errors across analyzed games.',
+            'Sorted by total user errors. Tap an opening to drill its puzzles.',
             style: TextStyle(fontSize: 12, color: palette.textMuted),
           ),
           const SizedBox(height: 12),
@@ -859,7 +1130,10 @@ class _OpeningBreakdownCard extends StatelessWidget {
                   height: 16,
                   color: palette.border,
                 ),
-              _OpeningStatRow(stat: visibleStats[i]),
+              _OpeningStatRow(
+                stat: visibleStats[i],
+                onTap: () => onTapOpening(visibleStats[i].ecoCode),
+              ),
             ],
         ],
       ),
@@ -868,80 +1142,103 @@ class _OpeningBreakdownCard extends StatelessWidget {
 }
 
 class _OpeningStatRow extends StatelessWidget {
-  const _OpeningStatRow({required this.stat});
+  const _OpeningStatRow({
+    required this.stat,
+    required this.onTap,
+  });
 
   final OpeningBlunderStat stat;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
+    return InkWell(
+      key: Key('opening_row_${stat.ecoCode}'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: palette.background,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: palette.border),
-              ),
-              child: Text(
-                stat.ecoCode,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: palette.emeraldLight,
+            Row(
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: palette.background,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: palette.border),
+                  ),
+                  child: Text(
+                    stat.ecoCode,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: palette.emeraldLight,
+                    ),
+                  ),
                 ),
-              ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    stat.openingName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: palette.textPrimary,
+                    ),
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 16,
+                  color: palette.textMuted,
+                ),
+              ],
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                stat.openingName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: palette.textPrimary,
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${stat.gamesCount} ${stat.gamesCount == 1 ? 'game' : 'games'} · ${stat.errorsPerGame.toStringAsFixed(1)} err/game',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: palette.textMuted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ),
-              ),
+                const SizedBox(width: 8),
+                _MiniStatPill(
+                  symbol: '??',
+                  count: stat.blunders,
+                  color: palette.blunderRed,
+                ),
+                const SizedBox(width: 5),
+                _MiniStatPill(
+                  symbol: '✕',
+                  count: stat.misses,
+                  color: palette.missOrange,
+                ),
+                const SizedBox(width: 5),
+                _MiniStatPill(
+                  symbol: '?',
+                  count: stat.mistakes,
+                  color: palette.mistakeAmber,
+                ),
+              ],
             ),
           ],
         ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            Text(
-              '${stat.gamesCount} ${stat.gamesCount == 1 ? 'game' : 'games'}',
-              style: TextStyle(
-                fontSize: 11.5,
-                color: palette.textMuted,
-              ),
-            ),
-            const Spacer(),
-            _MiniStatPill(
-              symbol: '??',
-              count: stat.blunders,
-              color: palette.blunderRed,
-            ),
-            const SizedBox(width: 5),
-            _MiniStatPill(
-              symbol: '✕',
-              count: stat.misses,
-              color: palette.missOrange,
-            ),
-            const SizedBox(width: 5),
-            _MiniStatPill(
-              symbol: '?',
-              count: stat.mistakes,
-              color: palette.mistakeAmber,
-            ),
-          ],
-        ),
-      ],
+      ),
     );
   }
 }
@@ -1007,6 +1304,7 @@ class _MiniStatPill extends StatelessWidget {
           fontSize: 11,
           fontWeight: FontWeight.w700,
           color: count > 0 ? color : palette.textMuted,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
     );
