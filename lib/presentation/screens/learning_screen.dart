@@ -14,6 +14,7 @@ import '../../domain/models/motif_fact.dart';
 import '../../domain/models/move_classification.dart';
 import '../providers/app_providers.dart';
 import '../theme/app_palette.dart';
+import '../widgets/account_sheet.dart';
 import '../widgets/classification_style.dart';
 import '../widgets/coach_card.dart';
 import '../widgets/review_board.dart';
@@ -962,22 +963,52 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
             Padding(
               padding: const EdgeInsets.only(right: 12),
               child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
+                child: Material(
+                  color: palette.surface,
+                  shape: StadiumBorder(
+                    side: BorderSide(color: palette.border),
                   ),
-                  decoration: BoxDecoration(
-                    color: palette.surface,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: palette.border),
-                  ),
-                  child: Text(
-                    activeUsername,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: palette.emeraldLight,
+                  child: InkWell(
+                    key: const Key('learning_account_pill'),
+                    customBorder: const StadiumBorder(),
+                    onTap: () async {
+                      final next = await showAccountSheet(
+                        context,
+                        currentUsername: activeUsername,
+                      );
+                      if (next == null || next.isEmpty) return;
+                      ref.read(activeUsernameProvider.notifier).state = next;
+                      await ref
+                          .read(syncControllerProvider.notifier)
+                          .syncLatest(next);
+                    },
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 40),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              activeUsername,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: palette.emeraldLight,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 16,
+                              color: palette.textMuted,
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),

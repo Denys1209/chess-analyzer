@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/models/insights_models.dart';
 import '../providers/app_providers.dart';
 import '../theme/app_palette.dart';
+import '../widgets/account_sheet.dart';
 import 'review_screen.dart';
 
 /// Analytics dashboard built from locally analyzed games in SQLite.
@@ -57,22 +58,52 @@ class InsightsScreen extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.only(right: 12),
               child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
+                child: Material(
+                  color: palette.surface,
+                  shape: StadiumBorder(
+                    side: BorderSide(color: palette.border),
                   ),
-                  decoration: BoxDecoration(
-                    color: palette.surface,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: palette.border),
-                  ),
-                  child: Text(
-                    activeUsername,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: palette.emeraldLight,
+                  child: InkWell(
+                    key: const Key('insights_account_pill'),
+                    customBorder: const StadiumBorder(),
+                    onTap: () async {
+                      final next = await showAccountSheet(
+                        context,
+                        currentUsername: activeUsername,
+                      );
+                      if (next == null || next.isEmpty) return;
+                      ref.read(activeUsernameProvider.notifier).state = next;
+                      await ref
+                          .read(syncControllerProvider.notifier)
+                          .syncLatest(next);
+                    },
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 40),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              activeUsername,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: palette.emeraldLight,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 16,
+                              color: palette.textMuted,
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
