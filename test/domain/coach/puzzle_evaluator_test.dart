@@ -11,9 +11,10 @@ const String _afterA3Fen =
     'rnbqkbnr/pppppppp/8/8/8/P7/1PPPPPPP/RNBQKBNR b KQkq - 0 1';
 
 class _FixedEvalEngine implements ChessEngine {
-  _FixedEvalEngine(this.cpWhite);
+  _FixedEvalEngine(this.cpWhite, {this.pvUci = const ['e7e5']});
 
   final int cpWhite;
+  final List<String> pvUci;
   int evalCalls = 0;
 
   @override
@@ -27,8 +28,8 @@ class _FixedEvalEngine implements ChessEngine {
   }) async {
     evalCalls++;
     return EngineEval(
-      bestMoveUci: 'e7e5',
-      primary: EngineLine(rank: 1, cpWhite: cpWhite, pvUci: const ['e7e5']),
+      bestMoveUci: pvUci.isNotEmpty ? pvUci.first : '',
+      primary: EngineLine(rank: 1, cpWhite: cpWhite, pvUci: pvUci),
     );
   }
 
@@ -41,9 +42,11 @@ class _FixedEvalEngine implements ChessEngine {
 
 MistakePuzzle _puzzle({
   int? cpEvalBefore = 250,
+  int? cpEvalAfter,
   String uciMove = 'a2a3',
   String bestMoveUci = 'e2e4',
   String bestMoveSan = 'e4',
+  String? refutationPvUci,
 }) {
   return MistakePuzzle(
     move: Move(
@@ -57,6 +60,8 @@ MistakePuzzle _puzzle({
       bestMoveUci: bestMoveUci,
       bestMoveSan: bestMoveSan,
       cpEvalBefore: cpEvalBefore,
+      cpEvalAfter: cpEvalAfter,
+      refutationPvUci: refutationPvUci,
       winPctDrop: 25.0,
       moveAccuracy: 20.0,
       classification: 'blunder',
@@ -85,10 +90,34 @@ void main() {
 
       expect(result.verdict, PuzzleMoveVerdict.exactBest);
       expect(result.isAccepted, isTrue);
+      expect(result.isGameBlunder, isFalse);
       expect(engine.evalCalls, 0);
     });
 
-    test('rejects replaying the original game blunder without calling engine',
+    test(
+        'rejects replaying the original game blunder with isGameBlunder and stored refutation PV without calling engine',
+        () async {
+      final engine = _FixedEvalEngine(250);
+      final result = await evaluator.evaluateAttempt(
+        puzzle: _puzzle(
+          uciMove: 'a2a3',
+          cpEvalAfter: -120,
+          refutationPvUci: 'e7e5 g1f3',
+        ),
+        playedUci: 'a2a3',
+        engine: engine,
+      );
+
+      expect(result.verdict, PuzzleMoveVerdict.incorrect);
+      expect(result.isAccepted, isFalse);
+      expect(result.isGameBlunder, isTrue);
+      expect(result.refutationUci, 'e7e5');
+      expect(result.refutationSan, 'e5');
+      expect(result.evalAfterCp, -120);
+      expect(engine.evalCalls, 0);
+    });
+
+    test('sets isGameBlunder true with null refutation when no refutationPvUci stored',
         () async {
       final engine = _FixedEvalEngine(250);
       final result = await evaluator.evaluateAttempt(
@@ -98,7 +127,9 @@ void main() {
       );
 
       expect(result.verdict, PuzzleMoveVerdict.incorrect);
-      expect(result.isAccepted, isFalse);
+      expect(result.isGameBlunder, isTrue);
+      expect(result.refutationUci, isNull);
+      expect(result.refutationSan, isNull);
       expect(engine.evalCalls, 0);
     });
 
@@ -115,14 +146,17 @@ void main() {
 
       expect(result.verdict, PuzzleMoveVerdict.alternateExcellent);
       expect(result.isAccepted, isTrue);
+      expect(result.isGameBlunder, isFalse);
       expect(result.playedSan, 'd4');
+      expect(result.evalAfterCp, 240);
       expect(result.winPctDrop, lessThan(2.5));
       expect(engine.evalCalls, 1);
     });
 
-    test('flags a playable-but-weaker move (2.5% <= drop < 5.0%)', () async {
+    test('flags a playable-but-weaker move (2.5% <= drop < 5.0%) with refutation',
+        () async {
       // Baseline +250 (~71.5%) vs candidate +200 (~67.6%) -> drop ~3.9%.
-      final engine = _FixedEvalEngine(200);
+      final engine = _FixedEvalEngine(200, pvUci: const ['d7d5', 'd2d4']);
       final result = await evaluator.evaluateAttempt(
         puzzle: _puzzle(cpEvalBefore: 250),
         playedUci: 'g1f3',
@@ -131,10 +165,15 @@ void main() {
 
       expect(result.verdict, PuzzleMoveVerdict.playableButWeaker);
       expect(result.isAccepted, isFalse);
+      expect(result.isGameBlunder, isFalse);
+      expect(result.refutationUci, 'd7d5');
+      expect(result.refutationSan, 'd5');
+      expect(result.evalAfterCp, 200);
     });
 
-    test('rejects a clearly weaker alternative move (drop >= 5.0%)', () async {
-      final engine = _FixedEvalEngine(50);
+    test('rejects a clearly weaker alternative move (drop >= 5.0%) with refutation',
+        () async {
+      final engine = _FixedEvalEngine(50, pvUci: const ['e7e5', 'e2e4']);
       final result = await evaluator.evaluateAttempt(
         puzzle: _puzzle(cpEvalBefore: 250),
         playedUci: 'h2h3',
@@ -143,6 +182,10 @@ void main() {
 
       expect(result.verdict, PuzzleMoveVerdict.incorrect);
       expect(result.isAccepted, isFalse);
+      expect(result.isGameBlunder, isFalse);
+      expect(result.refutationUci, 'e7e5');
+      expect(result.refutationSan, 'e5');
+      expect(result.evalAfterCp, 50);
     });
 
     test('falls back to exact match when canUseEngine is false or baseline null',
@@ -155,6 +198,7 @@ void main() {
         canUseEngine: false,
       );
       expect(busyResult.verdict, PuzzleMoveVerdict.incorrect);
+      expect(busyResult.isGameBlunder, isFalse);
       expect(engine.evalCalls, 0);
 
       final noBaselineResult = await evaluator.evaluateAttempt(
@@ -163,6 +207,7 @@ void main() {
         engine: engine,
       );
       expect(noBaselineResult.verdict, PuzzleMoveVerdict.incorrect);
+      expect(noBaselineResult.isGameBlunder, isFalse);
       expect(engine.evalCalls, 0);
     });
   });
