@@ -161,16 +161,27 @@ class PuzzleMoveEvaluator {
 
       String? refUci;
       String? refSan;
-      if (evalAfter.primary.pvUci.isNotEmpty) {
-        final first = evalAfter.primary.pvUci.first.trim().toLowerCase();
-        if (first.length >= 4) {
-          refUci = first;
-          refSan = uciToSanRules(afterFen, first);
-        }
+      final rawRefUci = evalAfter.primary.pvUci.isNotEmpty
+          ? evalAfter.primary.pvUci.first
+          : evalAfter.bestMoveUci;
+      final first = rawRefUci.trim().toLowerCase();
+      if (first.length >= 4) {
+        refUci = first;
+        refSan = uciToSanRules(afterFen, first);
       }
 
+      final mateBefore = puzzle.move.mateEvalBefore;
+      final hasShortForcedMate = mateBefore != null &&
+          (isWhiteMove
+              ? (mateBefore > 0 && mateBefore <= 3)
+              : (mateBefore < 0 && mateBefore >= -3));
+      final mateAfter = evalAfter.primary.mateWhite;
+      final candidateHasForcedMate = mateAfter != null &&
+          (mateAfter == 0 || (isWhiteMove ? mateAfter > 0 : mateAfter < 0));
+
       final drop = math.max(0.0, bestWinPct - candidateWinPct);
-      if (drop < ClassificationThresholds.excellentMaxWinPctDrop) {
+      if ((!hasShortForcedMate || candidateHasForcedMate) &&
+          drop < ClassificationThresholds.excellentMaxWinPctDrop) {
         return PuzzleAttemptResult(
           verdict: PuzzleMoveVerdict.alternateExcellent,
           playedUci: actual,

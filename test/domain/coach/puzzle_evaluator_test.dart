@@ -11,10 +11,17 @@ const String _afterA3Fen =
     'rnbqkbnr/pppppppp/8/8/8/P7/1PPPPPPP/RNBQKBNR b KQkq - 0 1';
 
 class _FixedEvalEngine implements ChessEngine {
-  _FixedEvalEngine(this.cpWhite, {this.pvUci = const ['e7e5']});
+  _FixedEvalEngine(
+    this.cpWhite, {
+    this.mateWhite,
+    this.pvUci = const ['e7e5'],
+    this.bestMoveUci,
+  });
 
-  final int cpWhite;
+  final int? cpWhite;
+  final int? mateWhite;
   final List<String> pvUci;
+  final String? bestMoveUci;
   int evalCalls = 0;
 
   @override
@@ -28,8 +35,13 @@ class _FixedEvalEngine implements ChessEngine {
   }) async {
     evalCalls++;
     return EngineEval(
-      bestMoveUci: pvUci.isNotEmpty ? pvUci.first : '',
-      primary: EngineLine(rank: 1, cpWhite: cpWhite, pvUci: pvUci),
+      bestMoveUci: bestMoveUci ?? (pvUci.isNotEmpty ? pvUci.first : ''),
+      primary: EngineLine(
+        rank: 1,
+        cpWhite: cpWhite,
+        mateWhite: mateWhite,
+        pvUci: pvUci,
+      ),
     );
   }
 
@@ -41,8 +53,12 @@ class _FixedEvalEngine implements ChessEngine {
 }
 
 MistakePuzzle _puzzle({
+  int ply = 1,
   int? cpEvalBefore = 250,
   int? cpEvalAfter,
+  int? mateEvalBefore,
+  String fenBefore = _startFen,
+  String fenAfter = _afterA3Fen,
   String uciMove = 'a2a3',
   String bestMoveUci = 'e2e4',
   String bestMoveSan = 'e4',
@@ -52,22 +68,23 @@ MistakePuzzle _puzzle({
     move: Move(
       id: 1,
       gameId: 1,
-      ply: 1,
-      fenBefore: _startFen,
-      fenAfter: _afterA3Fen,
+      ply: ply,
+      fenBefore: fenBefore,
+      fenAfter: fenAfter,
       uciMove: uciMove,
       sanMove: 'a3',
       bestMoveUci: bestMoveUci,
       bestMoveSan: bestMoveSan,
       cpEvalBefore: cpEvalBefore,
       cpEvalAfter: cpEvalAfter,
+      mateEvalBefore: mateEvalBefore,
       refutationPvUci: refutationPvUci,
       winPctDrop: 25.0,
       moveAccuracy: 20.0,
       classification: 'blunder',
     ),
     gameId: 1,
-    userColor: 'white',
+    userColor: ply.isOdd ? 'white' : 'black',
     opponentName: 'Carlsen',
     playedAt: 1732500000,
     openingName: 'Italian Game',
@@ -209,6 +226,70 @@ void main() {
       expect(noBaselineResult.verdict, PuzzleMoveVerdict.incorrect);
       expect(noBaselineResult.isGameBlunder, isFalse);
       expect(engine.evalCalls, 0);
+    });
+
+    test(
+        'does not accept a +12.0 non-mate move as alternateExcellent on a forced mate-in-2 puzzle',
+        () async {
+      // Forced M2 for White (mateEvalBefore = 2). Candidate d2d4 yields +1200 cp
+      // (~98.8% Win%, drop ~1.2% < 2.5%), but drops the forced mate -> must NOT
+      // be accepted as alternateExcellent.
+      final nonMateWinningEngine = _FixedEvalEngine(
+        1200,
+        pvUci: const ['e7e5'],
+      );
+      final winningNonMate = await evaluator.evaluateAttempt(
+        puzzle: _puzzle(cpEvalBefore: null, mateEvalBefore: 2),
+        playedUci: 'd2d4',
+        engine: nonMateWinningEngine,
+      );
+      expect(winningNonMate.verdict, PuzzleMoveVerdict.playableButWeaker);
+      expect(winningNonMate.isAccepted, isFalse);
+      expect(winningNonMate.refutationUci, 'e7e5');
+      expect(winningNonMate.refutationSan, 'e5');
+
+      // Another forced mate for White IS accepted as alternateExcellent.
+      final altMateEngine = _FixedEvalEngine(
+        null,
+        mateWhite: 2,
+        pvUci: const ['e7e5'],
+      );
+      final altMate = await evaluator.evaluateAttempt(
+        puzzle: _puzzle(cpEvalBefore: null, mateEvalBefore: 2),
+        playedUci: 'd2d4',
+        engine: altMateEngine,
+      );
+      expect(altMate.verdict, PuzzleMoveVerdict.alternateExcellent);
+      expect(altMate.isAccepted, isTrue);
+
+      // Dropping a forced mate to a small advantage (+150 cp) is incorrect.
+      final weakNonMateEngine = _FixedEvalEngine(150, pvUci: const ['d7d5']);
+      final weakNonMate = await evaluator.evaluateAttempt(
+        puzzle: _puzzle(cpEvalBefore: null, mateEvalBefore: 2),
+        playedUci: 'g1f3',
+        engine: weakNonMateEngine,
+      );
+      expect(weakNonMate.verdict, PuzzleMoveVerdict.incorrect);
+      expect(weakNonMate.isAccepted, isFalse);
+    });
+
+    test(
+        'falls back to evalAfter.bestMoveUci to populate refutationSan when pvUci is empty',
+        () async {
+      final engine = _FixedEvalEngine(
+        50,
+        pvUci: const <String>[],
+        bestMoveUci: 'e7e5',
+      );
+      final result = await evaluator.evaluateAttempt(
+        puzzle: _puzzle(cpEvalBefore: 250),
+        playedUci: 'h2h3',
+        engine: engine,
+      );
+
+      expect(result.verdict, PuzzleMoveVerdict.incorrect);
+      expect(result.refutationUci, 'e7e5');
+      expect(result.refutationSan, 'e5');
     });
   });
 }

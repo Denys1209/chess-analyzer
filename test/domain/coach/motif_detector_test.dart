@@ -924,5 +924,109 @@ void main() {
       expect(fact.secondaryTargetPiece, 'K');
       expect(fact.secondaryTargetSquare, 'e8');
     });
+
+    test('non-pawn pin filter excludes routine pawn alignments for creates_pin and allows_pin',
+        () {
+      // Italian Game: 3. Bc4 aligns with Black's f7 pawn in front of Ke8.
+      // Must NOT be mislabeled as creates_pin.
+      const italianBefore =
+          'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3';
+      const italianAfter =
+          'r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3';
+
+      final createdFact = detector.detect(
+        fenBefore: italianBefore,
+        fenAfter: italianAfter,
+        uciMove: 'f1c4',
+        sanMove: 'Bc4',
+        isWhiteMove: true,
+        classification: MoveClassification.best,
+        bestMoveUci: 'f1c4',
+        bestMoveSan: 'Bc4',
+      );
+      expect(createdFact.motif, isNot(MotifType.createsPin));
+
+      // Opponent plays ...Bc5 aligning with White's f2 pawn in front of Ke1.
+      // Must NOT be mislabeled as allows_pin.
+      const allowsBefore =
+          'r1bqk1nr/pppp1ppp/2n5/2b1p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 4 4';
+      const allowsAfter =
+          'r1bqk1nr/pppp1ppp/2n5/2b1p3/4P3/P4N2/1PPP1PPP/RNBQKB1R b KQkq - 0 4';
+
+      final allowedFact = detector.detect(
+        fenBefore: allowsBefore,
+        fenAfter: allowsAfter,
+        uciMove: 'a2a3',
+        sanMove: 'a3',
+        isWhiteMove: true,
+        classification: MoveClassification.inaccuracy,
+        bestMoveUci: 'f1c4',
+        bestMoveSan: 'Bc4',
+        refutationPvUci: const ['c5b6'],
+      );
+      expect(allowedFact.motif, isNot(MotifType.allowsPin));
+
+      // Explicit opponent ...Bc5 aligning with f2 pawn -> Ke1.
+      const allowsPawnPinBefore =
+          'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3';
+      const allowsPawnPinAfter =
+          'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/P4N2/1PPP1PPP/RNBQKB1R b KQkq - 0 3';
+      final allowedPawnPinFact = detector.detect(
+        fenBefore: allowsPawnPinBefore,
+        fenAfter: allowsPawnPinAfter,
+        uciMove: 'a2a3',
+        sanMove: 'a3',
+        isWhiteMove: true,
+        classification: MoveClassification.inaccuracy,
+        bestMoveUci: 'f1b5',
+        bestMoveSan: 'Bb5',
+        refutationPvUci: const ['f8c5'],
+      );
+      expect(allowedPawnPinFact.motif, isNot(MotifType.allowsPin));
+    });
+
+    test('safe forker check rejects suicidal fork onto a defended square', () {
+      // White plays Nc7+ attacking Ke8 and Ra8, but Black's Queen on d8
+      // captures the undefended knight on c7 for free (SEE loss = 3).
+      const fenBefore = 'r2qk2r/ppp2ppp/8/1N6/8/8/PPP2PPP/R3K2R w KQkq - 0 1';
+      const fenAfter = 'r2qk2r/ppN2ppp/8/8/8/8/PPP2PPP/R3K2R b KQkq - 1 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'b5c7',
+        sanMove: 'Nc7+',
+        isWhiteMove: true,
+        classification: MoveClassification.best,
+        bestMoveUci: 'b5c7',
+        bestMoveSan: 'Nc7+',
+      );
+
+      expect(fact.motif, isNot(MotifType.findsFork));
+    });
+
+    test(
+        'odd-length refutation PV ending on recapturable capture does not emit inflated material_swing',
+        () {
+      // White plays Nc3 (defended by b2 pawn). Truncated 1-ply refutation PV
+      // ['b4c3'] ends on Black's capture Bxc3 before White's recapture bxc3.
+      const fenBefore = '4k3/8/8/8/1b6/8/1PP5/1N2K3 w - - 0 1';
+      const fenAfter = '4k3/8/8/8/1b6/2N5/1PP5/4K3 b - - 1 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'b1c3',
+        sanMove: 'Nc3',
+        isWhiteMove: true,
+        classification: MoveClassification.inaccuracy,
+        bestMoveUci: 'e1d2',
+        bestMoveSan: 'Kd2',
+        refutationPvUci: const ['b4c3'],
+      );
+
+      expect(fact.motif, isNot(MotifType.materialSwing));
+      expect(fact.motif, MotifType.positionalFallback);
+    });
   });
 }
