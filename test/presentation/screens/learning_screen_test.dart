@@ -1,6 +1,8 @@
 import 'package:chess_analyzer/app.dart';
 import 'package:chess_analyzer/data/db/app_database.dart';
 import 'package:chess_analyzer/domain/coach/template_realizer.dart';
+import 'package:chess_analyzer/domain/engine/stockfish_isolate.dart';
+import 'package:chess_analyzer/domain/models/engine_eval.dart';
 import 'package:chess_analyzer/domain/models/motif_fact.dart';
 import 'package:chess_analyzer/presentation/providers/app_providers.dart';
 import 'package:chess_analyzer/presentation/screens/learning_screen.dart';
@@ -16,6 +18,45 @@ const String _startFen =
     'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const String _afterE4Fen =
     'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1';
+const String _afterA3Fen =
+    'rnbqkbnr/pppppppp/8/8/8/P7/1PPPPPPP/RNBQKBNR b KQkq - 0 1';
+
+class _MapEvalEngine implements ChessEngine {
+  _MapEvalEngine(this.cpByFenPrefix);
+
+  /// Maps a FEN substring (e.g. pawn placement) to White-perspective cp.
+  final Map<String, int> cpByFenPrefix;
+  int evalCalls = 0;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<EngineEval> evaluate(
+    String fen, {
+    int depth = 15,
+    int movetimeMs = 250,
+  }) async {
+    evalCalls++;
+    var cp = -500;
+    for (final entry in cpByFenPrefix.entries) {
+      if (fen.contains(entry.key)) {
+        cp = entry.value;
+        break;
+      }
+    }
+    return EngineEval(
+      bestMoveUci: 'e7e5',
+      primary: EngineLine(rank: 1, cpWhite: cp, pvUci: const ['e7e5']),
+    );
+  }
+
+  @override
+  void cancelCurrent() {}
+
+  @override
+  Future<void> dispose() async {}
+}
 
 TemplateRealizer _testRealizer() {
   return TemplateRealizer(const {
@@ -52,12 +93,16 @@ void main() {
     dbClosed = true;
   }
 
-  Widget buildLearningApp({String username = 'hikaru'}) {
+  Widget buildLearningApp({
+    String username = 'hikaru',
+    ChessEngine? engine,
+  }) {
     return ProviderScope(
       overrides: [
         appDatabaseProvider.overrideWithValue(db),
         activeUsernameProvider.overrideWith((ref) => username),
         templateRealizerProvider.overrideWith((ref) async => _testRealizer()),
+        if (engine != null) chessEngineProvider.overrideWithValue(engine),
       ],
       child: MaterialApp(
         theme: ChessAnalyzerApp.buildDarkTheme(),
@@ -358,6 +403,203 @@ void main() {
       expect(find.text('Solved (1)'), findsOneWidget);
       expect(find.byKey(const Key('puzzle_empty_state')), findsOneWidget);
       expect(find.textContaining('All puzzles solved!'), findsOneWidget);
+
+      await disposeAndCloseDb(tester);
+    });
+
+    testWidgets(
+        'auto-plays game mistake replay animation and supports Replay Mistake button',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://chess.com/game/replay',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Carlsen',
+          whiteRating: 3250,
+          blackRating: 3260,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 1732500000,
+          pgn: '1. a3 e5 1-0',
+        ),
+      ]);
+      final stored = (await db.getGamesForUser('hikaru')).single;
+
+      await db.saveGameAnalysis(
+        gameId: stored.id,
+        whiteAccuracy: 70.0,
+        blackAccuracy: 85.0,
+        moveEntries: [
+          MovesCompanion.insert(
+            gameId: stored.id,
+            ply: 1,
+            fenBefore: _startFen,
+            fenAfter: _afterA3Fen,
+            uciMove: 'a2a3',
+            sanMove: 'a3',
+            bestMoveUci: const Value('e2e4'),
+            bestMoveSan: const Value('e4'),
+            cpEvalBefore: const Value(100),
+            winPctDrop: 25.0,
+            moveAccuracy: 20.0,
+            classification: 'blunder',
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(buildLearningApp(username: 'hikaru'));
+      // Let DB stream emit + post-frame callback schedule the 180ms replay delay.
+      await tester.pump(const Duration(milliseconds: 50));
+      // Advance past the 180ms start delay into the 950ms replay window.
+      await tester.pump(const Duration(milliseconds: 220));
+
+      var board = tester.widget<ReviewBoard>(
+        find.byKey(const Key('puzzle_board')),
+      );
+      expect(board.fen, _afterA3Fen);
+      expect(board.lastMoveUci, 'a2a3');
+      expect(board.annotationSquare, 'a3');
+      expect(board.annotationSymbol, '??');
+      expect(board.interactive, isFalse);
+      expect(
+        find.text('In the game, you played a3...'),
+        findsOneWidget,
+      );
+
+      // Advance past the 950ms replay duration -> rewinds to fenBefore.
+      await tester.pump(const Duration(milliseconds: 1000));
+      board = tester.widget<ReviewBoard>(
+        find.byKey(const Key('puzzle_board')),
+      );
+      expect(board.fen, _startFen);
+      expect(board.annotationSquare, isNull);
+      expect(board.interactive, isTrue);
+
+      // Tap Replay Mistake button -> replays again on demand and rewinds cleanly.
+      await tester.ensureVisible(
+        find.byKey(const Key('puzzle_replay_mistake_button')),
+      );
+      await tester.tap(find.byKey(const Key('puzzle_replay_mistake_button')));
+      await tester.pump(const Duration(milliseconds: 220));
+
+      board = tester.widget<ReviewBoard>(
+        find.byKey(const Key('puzzle_board')),
+      );
+      expect(board.fen, _afterA3Fen);
+      expect(board.annotationSquare, 'a3');
+
+      await tester.pump(const Duration(milliseconds: 1000));
+      board = tester.widget<ReviewBoard>(
+        find.byKey(const Key('puzzle_board')),
+      );
+      expect(board.fen, _startFen);
+      expect(board.interactive, isTrue);
+
+      await disposeAndCloseDb(tester);
+    });
+
+    testWidgets(
+        'accepts alternative Excellent moves via local Stockfish and gives playable feedback for slightly weaker moves',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // After c2c4, board has '2P5' on rank 4 -> cp 70 (~2.7% drop -> playableButWeaker).
+      // After d2d4, board has '3P4' on rank 4 -> cp 95 (~0.4% drop -> alternateExcellent).
+      final fakeEngine = _MapEvalEngine({
+        '2P5': 70,
+        '3P4': 95,
+      });
+
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://chess.com/game/multi',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Carlsen',
+          whiteRating: 3250,
+          blackRating: 3260,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          playedAt: 1732500000,
+          pgn: '1. a3 e5 1-0',
+        ),
+      ]);
+      final stored = (await db.getGamesForUser('hikaru')).single;
+
+      await db.saveGameAnalysis(
+        gameId: stored.id,
+        whiteAccuracy: 72.0,
+        blackAccuracy: 84.0,
+        moveEntries: [
+          MovesCompanion.insert(
+            gameId: stored.id,
+            ply: 1,
+            fenBefore: _startFen,
+            fenAfter: _afterA3Fen,
+            uciMove: 'a2a3',
+            sanMove: 'a3',
+            bestMoveUci: const Value('e2e4'),
+            bestMoveSan: const Value('e4'),
+            cpEvalBefore: const Value(100),
+            winPctDrop: 25.0,
+            moveAccuracy: 20.0,
+            classification: 'blunder',
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        buildLearningApp(username: 'hikaru', engine: fakeEngine),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Play c2c4 (playable but slightly weaker) -> amber banner, still unsolved.
+      var board = tester.widget<ReviewBoard>(
+        find.byKey(const Key('puzzle_board')),
+      );
+      board.onMovePlayed?.call('c2c4');
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Playable, but there is an even stronger move — try again!'),
+        findsOneWidget,
+      );
+      expect(find.text('Solved: 0'), findsOneWidget);
+      expect(fakeEngine.evalCalls, 1);
+
+      // 2. Play d2d4 (alternative Excellent move, < 2.5% Win% drop) -> accepted & persisted!
+      board = tester.widget<ReviewBoard>(
+        find.byKey(const Key('puzzle_board')),
+      );
+      board.onMovePlayed?.call('d2d4');
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Great find! d4 is also an excellent move (Top engine choice: e4).',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Solved: 1'), findsOneWidget);
+      expect(fakeEngine.evalCalls, 2);
+
+      // Verify persistence in SQLite solved_puzzles.
+      final summary = await db.getInsightsSummary('hikaru');
+      expect(summary.solvedPuzzles.length, 1);
+      expect(summary.puzzles, isEmpty);
 
       await disposeAndCloseDb(tester);
     });

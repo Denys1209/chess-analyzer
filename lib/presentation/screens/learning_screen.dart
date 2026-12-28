@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../domain/coach/puzzle_evaluator.dart';
 import '../../domain/coach/template_realizer.dart';
 import '../../domain/engine/chess_rules.dart';
 import '../../domain/models/insights_models.dart';
@@ -17,8 +18,11 @@ import '../widgets/review_board.dart';
 
 enum _PuzzleStatus {
   waiting,
+  checking,
+  playable,
   incorrect,
   correct,
+  correctAlternate,
   revealed,
 }
 
@@ -28,7 +32,8 @@ enum _LearningTab {
 }
 
 /// Dedicated Learning screen hosting the Personal Mistake Puzzle Trainer with
-/// persistent SQLite-backed **To Solve** and **Solved** queues.
+/// persistent SQLite-backed **To Solve** and **Solved** queues, animated game
+/// mistake replays, and multi-solution engine verification.
 class LearningScreen extends ConsumerStatefulWidget {
   const LearningScreen({super.key});
 
@@ -37,52 +42,153 @@ class LearningScreen extends ConsumerStatefulWidget {
 }
 
 class _LearningScreenState extends ConsumerState<LearningScreen> {
+  static const PuzzleMoveEvaluator _evaluator = PuzzleMoveEvaluator();
+  static const Duration _mistakePreviewDuration = Duration(milliseconds: 950);
+
   _LearningTab _activeTab = _LearningTab.unsolved;
   int _currentPuzzleIndex = 0;
   int? _activePuzzleMoveId;
+  int? _autoReplayedMoveId;
   MistakePuzzle? _justSolvedPuzzle;
   _PuzzleStatus _puzzleStatus = _PuzzleStatus.waiting;
+  String? _acceptedAlternateSan;
   bool _showHint = false;
+  bool _isReplayingMistake = false;
   String? _puzzleBoardFen;
   String? _puzzleLastMoveUci;
   bool _isDraggingBoard = false;
+  Timer? _replayTimer;
+  Timer? _replayDelayTimer;
+  int _evalAttemptGeneration = 0;
 
   String _userKey(String username) => username.trim().toLowerCase();
 
+  @override
+  void dispose() {
+    _cancelReplayTimers();
+    super.dispose();
+  }
+
+  void _cancelReplayTimers() {
+    _replayDelayTimer?.cancel();
+    _replayDelayTimer = null;
+    _replayTimer?.cancel();
+    _replayTimer = null;
+  }
+
   void _resetPuzzleState() {
+    _cancelReplayTimers();
+    _evalAttemptGeneration++;
     _currentPuzzleIndex = 0;
     _activePuzzleMoveId = null;
+    _autoReplayedMoveId = null;
     _justSolvedPuzzle = null;
     _puzzleStatus = _PuzzleStatus.waiting;
+    _acceptedAlternateSan = null;
     _showHint = false;
+    _isReplayingMistake = false;
     _puzzleBoardFen = null;
     _puzzleLastMoveUci = null;
     _isDraggingBoard = false;
   }
 
-  void _handlePuzzleMovePlayed(
+  /// Briefly animates the move the user actually played in the game
+  /// (`fenBefore` -> `fenAfter` with mistake highlight/badge -> `fenBefore`)
+  /// so they immediately see what happened before finding a better move.
+  void _triggerMistakeReplay(
+    MistakePuzzle puzzle, {
+    bool immediate = false,
+  }) {
+    final moveUci = puzzle.move.uciMove.trim();
+    if (moveUci.length < 4 || puzzle.move.fenAfter == puzzle.move.fenBefore) {
+      return;
+    }
+    _cancelReplayTimers();
+    _autoReplayedMoveId = puzzle.move.id;
+
+    void showMistakeFrame() {
+      if (!mounted) return;
+      setState(() {
+        _activePuzzleMoveId = puzzle.move.id;
+        _isReplayingMistake = true;
+        _showHint = false;
+        _puzzleStatus = _PuzzleStatus.waiting;
+        _puzzleBoardFen = puzzle.move.fenAfter;
+        _puzzleLastMoveUci = moveUci;
+      });
+      _replayTimer = Timer(_mistakePreviewDuration, () {
+        if (!mounted || _activePuzzleMoveId != puzzle.move.id) return;
+        setState(() {
+          _isReplayingMistake = false;
+          _puzzleBoardFen = puzzle.move.fenBefore;
+          _puzzleLastMoveUci = null;
+        });
+      });
+    }
+
+    if (immediate) {
+      // Brief pause at fenBefore so chessground visibly slides the piece to fenAfter.
+      setState(() {
+        _activePuzzleMoveId = puzzle.move.id;
+        _isReplayingMistake = true;
+        _showHint = false;
+        _puzzleStatus = _PuzzleStatus.waiting;
+        _puzzleBoardFen = puzzle.move.fenBefore;
+        _puzzleLastMoveUci = null;
+      });
+      _replayDelayTimer = Timer(const Duration(milliseconds: 120), showMistakeFrame);
+    } else {
+      _replayDelayTimer = Timer(const Duration(milliseconds: 180), showMistakeFrame);
+    }
+  }
+
+  Future<void> _handlePuzzleMovePlayed(
     String activeUsername,
     MistakePuzzle puzzle,
     String playedUci,
-  ) {
+  ) async {
+    if (_isReplayingMistake) return;
     final isSame = _activePuzzleMoveId == puzzle.move.id;
     final currentStatus = isSame ? _puzzleStatus : _PuzzleStatus.waiting;
     if (currentStatus == _PuzzleStatus.correct ||
-        currentStatus == _PuzzleStatus.revealed) {
+        currentStatus == _PuzzleStatus.correctAlternate ||
+        currentStatus == _PuzzleStatus.revealed ||
+        currentStatus == _PuzzleStatus.checking) {
       return;
     }
 
-    final expected = (puzzle.move.bestMoveUci ?? '').trim().toLowerCase();
-    final actual = playedUci.trim().toLowerCase();
-    // Require exact UCI match (including 5-char promotion suffix like e7e8n).
-    final isMatch = expected.isNotEmpty && actual == expected;
+    _cancelReplayTimers();
+    final attemptGen = ++_evalAttemptGeneration;
 
-    if (isMatch) {
-      HapticFeedback.mediumImpact();
-      final afterFen = applyUciMoveRules(puzzle.move.fenBefore, expected) ??
-          puzzle.move.fenBefore;
-      // Persist permanently to SQLite so this puzzle moves to Solved and never
-      // reappears in the active To Solve queue (even across app restarts).
+    final actual = playedUci.trim().toLowerCase();
+    final expected = (puzzle.move.bestMoveUci ?? '').trim().toLowerCase();
+    final gameBlunder = puzzle.move.uciMove.trim().toLowerCase();
+    final needsAsyncEngineCheck = actual.isNotEmpty &&
+        actual != expected &&
+        actual != gameBlunder &&
+        (puzzle.move.cpEvalBefore != null ||
+            puzzle.move.mateEvalBefore != null) &&
+        !ref.read(analysisControllerProvider).isBusy;
+
+    if (needsAsyncEngineCheck && mounted) {
+      setState(() {
+        _activePuzzleMoveId = puzzle.move.id;
+        _puzzleStatus = _PuzzleStatus.checking;
+        _isDraggingBoard = false;
+      });
+    }
+
+    final result = await _evaluator.evaluateAttempt(
+      puzzle: puzzle,
+      playedUci: playedUci,
+      engine: needsAsyncEngineCheck ? ref.read(chessEngineProvider) : null,
+      canUseEngine: needsAsyncEngineCheck,
+    );
+
+    if (!mounted || attemptGen != _evalAttemptGeneration) return;
+
+    if (result.isAccepted) {
+      unawaited(HapticFeedback.mediumImpact());
       unawaited(
         ref.read(appDatabaseProvider).markPuzzleSolved(
               moveId: puzzle.move.id,
@@ -91,22 +197,34 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
       );
       setState(() {
         _activePuzzleMoveId = puzzle.move.id;
-        // Keep the just-solved puzzle visible until the user taps Next Puzzle
-        // so they can read the Coach Explanation before moving on.
         _justSolvedPuzzle = puzzle;
-        _puzzleStatus = _PuzzleStatus.correct;
+        _puzzleStatus = result.verdict == PuzzleMoveVerdict.alternateExcellent
+            ? _PuzzleStatus.correctAlternate
+            : _PuzzleStatus.correct;
+        _acceptedAlternateSan = result.playedSan;
         _showHint = false;
-        _puzzleBoardFen = afterFen;
-        _puzzleLastMoveUci = actual;
+        _isReplayingMistake = false;
+        _puzzleBoardFen = result.afterFen ?? puzzle.move.fenBefore;
+        _puzzleLastMoveUci = result.playedUci;
+        _isDraggingBoard = false;
+      });
+    } else if (result.verdict == PuzzleMoveVerdict.playableButWeaker) {
+      unawaited(HapticFeedback.lightImpact());
+      setState(() {
+        _activePuzzleMoveId = puzzle.move.id;
+        _puzzleStatus = _PuzzleStatus.playable;
+        _puzzleBoardFen = puzzle.move.fenBefore;
+        _puzzleLastMoveUci = null;
         _isDraggingBoard = false;
       });
     } else {
-      HapticFeedback.lightImpact();
+      unawaited(HapticFeedback.lightImpact());
       setState(() {
         _activePuzzleMoveId = puzzle.move.id;
         _puzzleStatus = _PuzzleStatus.incorrect;
         _puzzleBoardFen = puzzle.move.fenBefore;
         _puzzleLastMoveUci = null;
+        _isDraggingBoard = false;
       });
     }
   }
@@ -115,28 +233,34 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
     final isSame = _activePuzzleMoveId == puzzle.move.id;
     final currentStatus = isSame ? _puzzleStatus : _PuzzleStatus.waiting;
     if (currentStatus == _PuzzleStatus.correct ||
-        currentStatus == _PuzzleStatus.revealed) {
+        currentStatus == _PuzzleStatus.correctAlternate ||
+        currentStatus == _PuzzleStatus.revealed ||
+        currentStatus == _PuzzleStatus.checking) {
       return;
     }
-    HapticFeedback.selectionClick();
+    _cancelReplayTimers();
+    unawaited(HapticFeedback.selectionClick());
     setState(() {
       _activePuzzleMoveId = puzzle.move.id;
+      _isReplayingMistake = false;
       _puzzleStatus = _PuzzleStatus.waiting;
-      _puzzleBoardFen = isSame
-          ? (_puzzleBoardFen ?? puzzle.move.fenBefore)
-          : puzzle.move.fenBefore;
+      _puzzleBoardFen = puzzle.move.fenBefore;
+      _puzzleLastMoveUci = null;
       _showHint = true;
     });
   }
 
   void _revealPuzzleSolution(MistakePuzzle puzzle) {
-    HapticFeedback.selectionClick();
+    _cancelReplayTimers();
+    _evalAttemptGeneration++;
+    unawaited(HapticFeedback.selectionClick());
     final bestUci = puzzle.move.bestMoveUci?.trim() ?? '';
     final solvedFen = bestUci.length >= 4
         ? applyUciMoveRules(puzzle.move.fenBefore, bestUci)
         : null;
     setState(() {
       _activePuzzleMoveId = puzzle.move.id;
+      _isReplayingMistake = false;
       _puzzleStatus = _PuzzleStatus.revealed;
       _showHint = false;
       _puzzleBoardFen = solvedFen ?? puzzle.move.fenBefore;
@@ -146,10 +270,10 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   }
 
   void _advancePuzzle(List<MistakePuzzle> unsolvedPuzzles, int safeIndex) {
-    HapticFeedback.selectionClick();
+    _cancelReplayTimers();
+    _evalAttemptGeneration++;
+    unawaited(HapticFeedback.selectionClick());
     if (_justSolvedPuzzle != null) {
-      // The just-solved puzzle has already been removed from unsolvedPuzzles
-      // in SQLite, so keep the same index (clamped) to show the next unsolved one.
       final nextIndex = unsolvedPuzzles.isEmpty
           ? 0
           : safeIndex.clamp(0, unsolvedPuzzles.length - 1);
@@ -159,8 +283,11 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
         _justSolvedPuzzle = null;
         _currentPuzzleIndex = nextIndex;
         _activePuzzleMoveId = nextPuzzle?.move.id;
+        _autoReplayedMoveId = null;
         _puzzleStatus = _PuzzleStatus.waiting;
+        _acceptedAlternateSan = null;
         _showHint = false;
+        _isReplayingMistake = false;
         _puzzleBoardFen = nextPuzzle?.move.fenBefore;
         _puzzleLastMoveUci = null;
         _isDraggingBoard = false;
@@ -174,8 +301,11 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
     setState(() {
       _currentPuzzleIndex = nextIndex;
       _activePuzzleMoveId = nextPuzzle.move.id;
+      _autoReplayedMoveId = null;
       _puzzleStatus = _PuzzleStatus.waiting;
+      _acceptedAlternateSan = null;
       _showHint = false;
+      _isReplayingMistake = false;
       _puzzleBoardFen = nextPuzzle.move.fenBefore;
       _puzzleLastMoveUci = null;
       _isDraggingBoard = false;
@@ -183,6 +313,8 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   }
 
   Future<void> _practiceAgain(MistakePuzzle puzzle) async {
+    _cancelReplayTimers();
+    _evalAttemptGeneration++;
     unawaited(HapticFeedback.selectionClick());
     await ref.read(appDatabaseProvider).unmarkPuzzleSolved(puzzle.move.id);
     if (!mounted) return;
@@ -190,8 +322,11 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
       _activeTab = _LearningTab.unsolved;
       _justSolvedPuzzle = null;
       _activePuzzleMoveId = puzzle.move.id;
+      _autoReplayedMoveId = null;
       _puzzleStatus = _PuzzleStatus.waiting;
+      _acceptedAlternateSan = null;
       _showHint = false;
+      _isReplayingMistake = false;
       _puzzleBoardFen = puzzle.move.fenBefore;
       _puzzleLastMoveUci = null;
     });
@@ -308,15 +443,33 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
               final bool isSamePuzzle = currentPuzzle != null &&
                   _activePuzzleMoveId == currentPuzzle.move.id;
               final _PuzzleStatus effectiveStatus = _justSolvedPuzzle != null
-                  ? _PuzzleStatus.correct
+                  ? (_puzzleStatus == _PuzzleStatus.correctAlternate
+                      ? _PuzzleStatus.correctAlternate
+                      : _PuzzleStatus.correct)
                   : (isSamePuzzle ? _puzzleStatus : _PuzzleStatus.waiting);
               final bool effectiveShowHint =
                   _justSolvedPuzzle == null && isSamePuzzle && _showHint;
+              final bool effectiveIsReplaying =
+                  _justSolvedPuzzle == null && isSamePuzzle && _isReplayingMistake;
               final String? effectiveBoardFen = isSamePuzzle
                   ? (_puzzleBoardFen ?? currentPuzzle.move.fenBefore)
                   : currentPuzzle?.move.fenBefore;
               final String? effectiveLastMoveUci =
                   isSamePuzzle ? _puzzleLastMoveUci : null;
+
+              // Auto-play the game mistake animation once whenever a fresh
+              // unsolved puzzle appears on the To Solve tab.
+              if (_activeTab == _LearningTab.unsolved &&
+                  _justSolvedPuzzle == null &&
+                  currentPuzzle != null &&
+                  _autoReplayedMoveId != currentPuzzle.move.id) {
+                final puzzleToAnimate = currentPuzzle;
+                _autoReplayedMoveId = puzzleToAnimate.move.id;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted || _justSolvedPuzzle != null) return;
+                  _triggerMistakeReplay(puzzleToAnimate);
+                });
+              }
 
               return LayoutBuilder(
                 builder: (context, constraints) {
@@ -335,10 +488,12 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                         solvedCount: summary.solvedPuzzlesCount,
                         onSelect: (tab) {
                           if (tab == _activeTab) return;
-                          HapticFeedback.selectionClick();
+                          _cancelReplayTimers();
+                          unawaited(HapticFeedback.selectionClick());
                           setState(() {
                             _activeTab = tab;
                             _justSolvedPuzzle = null;
+                            _isReplayingMistake = false;
                           });
                         },
                       ),
@@ -349,7 +504,9 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                           currentIndex: safeIndex,
                           currentPuzzle: currentPuzzle,
                           isJustSolved: _justSolvedPuzzle != null,
+                          isReplayingMistake: effectiveIsReplaying,
                           status: effectiveStatus,
+                          acceptedAlternateSan: _acceptedAlternateSan,
                           showHint: effectiveShowHint,
                           boardFen: effectiveBoardFen,
                           lastMoveUci: effectiveLastMoveUci,
@@ -369,11 +526,24 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                           },
                           onMovePlayed: currentPuzzle == null
                               ? null
-                              : (uci) => _handlePuzzleMovePlayed(
-                                    activeUsername,
+                              : (uci) {
+                                  unawaited(
+                                    _handlePuzzleMovePlayed(
+                                      activeUsername,
+                                      currentPuzzle,
+                                      uci,
+                                    ),
+                                  );
+                                },
+                          onReplayMistake: currentPuzzle == null
+                              ? null
+                              : () {
+                                  unawaited(HapticFeedback.selectionClick());
+                                  _triggerMistakeReplay(
                                     currentPuzzle,
-                                    uci,
-                                  ),
+                                    immediate: true,
+                                  );
+                                },
                           onHint: currentPuzzle == null
                               ? null
                               : () => _showPuzzleHint(currentPuzzle),
@@ -383,10 +553,12 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                           onNextPuzzle: () =>
                               _advancePuzzle(unsolvedPuzzles, safeIndex),
                           onViewSolved: () {
-                            HapticFeedback.selectionClick();
+                            _cancelReplayTimers();
+                            unawaited(HapticFeedback.selectionClick());
                             setState(() {
                               _activeTab = _LearningTab.solved;
                               _justSolvedPuzzle = null;
+                              _isReplayingMistake = false;
                             });
                           },
                         )
@@ -774,7 +946,9 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
     required this.currentIndex,
     required this.currentPuzzle,
     required this.isJustSolved,
+    required this.isReplayingMistake,
     required this.status,
+    required this.acceptedAlternateSan,
     required this.showHint,
     required this.boardFen,
     required this.lastMoveUci,
@@ -785,6 +959,7 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
     required this.onBoardPointerDown,
     required this.onBoardPointerEnd,
     required this.onMovePlayed,
+    required this.onReplayMistake,
     required this.onHint,
     required this.onShowSolution,
     required this.onNextPuzzle,
@@ -795,7 +970,9 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
   final int currentIndex;
   final MistakePuzzle? currentPuzzle;
   final bool isJustSolved;
+  final bool isReplayingMistake;
   final _PuzzleStatus status;
+  final String? acceptedAlternateSan;
   final bool showHint;
   final String? boardFen;
   final String? lastMoveUci;
@@ -806,6 +983,7 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
   final VoidCallback onBoardPointerDown;
   final VoidCallback onBoardPointerEnd;
   final ValueChanged<String>? onMovePlayed;
+  final VoidCallback? onReplayMistake;
   final VoidCallback? onHint;
   final VoidCallback? onShowSolution;
   final VoidCallback onNextPuzzle;
@@ -950,17 +1128,35 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
                 final boardSize = math.max(220.0, maxBoardSize);
 
                 final isSolvedOrRevealed = status == _PuzzleStatus.correct ||
+                    status == _PuzzleStatus.correctAlternate ||
                     status == _PuzzleStatus.revealed;
-                final isInteractive = !isSolvedOrRevealed;
+                final isInteractive = !isSolvedOrRevealed &&
+                    !isReplayingMistake &&
+                    status != _PuzzleStatus.checking;
                 final bestUci = puzzle.move.bestMoveUci?.trim() ?? '';
                 final hintSq = (showHint &&
                         !isSolvedOrRevealed &&
+                        !isReplayingMistake &&
                         bestUci.length >= 2)
                     ? bestUci.substring(0, 2)
                     : null;
-                final validMoves = isSolvedOrRevealed
+                final validMoves = !isInteractive
                     ? const <String, Set<String>>{}
                     : legalMovesBySquareRules(puzzle.move.fenBefore);
+
+                // Show the mistake badge on destination square during replay.
+                final MoveClassification? replayBadgeCls = isReplayingMistake
+                    ? MoveClassification.fromDbValue(puzzle.move.classification)
+                    : null;
+                final String? replayBadgeSquare = (isReplayingMistake &&
+                        puzzle.move.uciMove.length >= 4)
+                    ? puzzle.move.uciMove.substring(2, 4)
+                    : null;
+                final Color? replayBadgeColor = replayBadgeCls == null
+                    ? null
+                    : (replayBadgeCls == MoveClassification.blunder
+                        ? const Color(0xFFEF4444)
+                        : const Color(0xFFF97316));
 
                 final boardWidget = Center(
                   child: Listener(
@@ -977,6 +1173,9 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
                       bestMoveUci: isSolvedOrRevealed && bestUci.length >= 4
                           ? bestUci
                           : null,
+                      annotationSquare: replayBadgeSquare,
+                      annotationSymbol: replayBadgeCls?.symbol,
+                      annotationColor: replayBadgeColor,
                       hintSquare: hintSq,
                       interactive: isInteractive,
                       validMoves: validMoves,
@@ -990,12 +1189,15 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
                 final detailsPanel = _PuzzleDetailsPanel(
                   puzzle: puzzle,
                   status: status,
+                  acceptedAlternateSan: acceptedAlternateSan,
+                  isReplayingMistake: isReplayingMistake,
                   showHint: showHint,
                   hintSquare: hintSq,
                   hasMorePuzzles:
                       isJustSolved ? true : puzzles.length > 1,
                   isLastSolved: isJustSolved && puzzles.isEmpty,
                   realizer: realizer,
+                  onReplayMistake: onReplayMistake,
                   onHint: onHint,
                   onShowSolution: onShowSolution,
                   onNextPuzzle: onNextPuzzle,
@@ -1032,11 +1234,14 @@ class _PuzzleDetailsPanel extends StatelessWidget {
   const _PuzzleDetailsPanel({
     required this.puzzle,
     required this.status,
+    required this.acceptedAlternateSan,
+    required this.isReplayingMistake,
     required this.showHint,
     required this.hintSquare,
     required this.hasMorePuzzles,
     required this.isLastSolved,
     required this.realizer,
+    required this.onReplayMistake,
     required this.onHint,
     required this.onShowSolution,
     required this.onNextPuzzle,
@@ -1044,11 +1249,14 @@ class _PuzzleDetailsPanel extends StatelessWidget {
 
   final MistakePuzzle puzzle;
   final _PuzzleStatus status;
+  final String? acceptedAlternateSan;
+  final bool isReplayingMistake;
   final bool showHint;
   final String? hintSquare;
   final bool hasMorePuzzles;
   final bool isLastSolved;
   final TemplateRealizer? realizer;
+  final VoidCallback? onReplayMistake;
   final VoidCallback? onHint;
   final VoidCallback? onShowSolution;
   final VoidCallback onNextPuzzle;
@@ -1063,44 +1271,76 @@ class _PuzzleDetailsPanel extends StatelessWidget {
             puzzle.openingName!.trim().isNotEmpty)
         ? ' · ${puzzle.openingName!.trim()}'
         : '';
-    final isSolvedOrRevealed =
-        status == _PuzzleStatus.correct || status == _PuzzleStatus.revealed;
+    final isSolvedOrRevealed = status == _PuzzleStatus.correct ||
+        status == _PuzzleStatus.correctAlternate ||
+        status == _PuzzleStatus.revealed;
     final bestLabel =
         puzzle.move.bestMoveSan ?? puzzle.move.bestMoveUci ?? 'best move';
 
     final (bannerText, bgColor, borderColor, textColor, icon) =
-        switch (status) {
-      _PuzzleStatus.correct => (
-          'Correct! You found the best move ($bestLabel).',
-          palette.emeraldDarkBg.withValues(alpha: 0.55),
-          palette.emerald,
-          palette.emeraldText,
-          Icons.check_circle_rounded,
-        ),
-      _PuzzleStatus.incorrect => (
-          'Not quite — try again!',
-          palette.errorDarkBg.withValues(alpha: 0.75),
-          palette.errorRose,
-          palette.errorText,
-          Icons.cancel_rounded,
-        ),
-      _PuzzleStatus.revealed => (
-          'Solution: $bestLabel',
-          palette.emeraldDarkBg.withValues(alpha: 0.5),
-          palette.emerald,
-          palette.emeraldText,
-          Icons.lightbulb_rounded,
-        ),
-      _PuzzleStatus.waiting => (
-          showHint && hintSquare != null
-              ? 'Hint: Move the piece on ${hintSquare!.toUpperCase()}.'
-              : 'Your turn as ${puzzle.userColor == 'black' ? 'Black' : 'White'} — find the best move instead of ${puzzle.move.sanMove}.',
-          palette.amberDarkBg.withValues(alpha: 0.5),
-          palette.amber,
-          palette.amberText,
-          showHint ? Icons.lightbulb_outline_rounded : Icons.touch_app_rounded,
-        ),
-    };
+        isReplayingMistake
+            ? (
+                'In the game, you played ${puzzle.move.sanMove}...',
+                palette.errorDarkBg.withValues(alpha: 0.65),
+                style.color,
+                palette.textPrimary,
+                Icons.history_rounded,
+              )
+            : switch (status) {
+                _PuzzleStatus.correct => (
+                    'Correct! You found the best move ($bestLabel).',
+                    palette.emeraldDarkBg.withValues(alpha: 0.55),
+                    palette.emerald,
+                    palette.emeraldText,
+                    Icons.check_circle_rounded,
+                  ),
+                _PuzzleStatus.correctAlternate => (
+                    'Great find! ${acceptedAlternateSan ?? 'Your move'} is also an excellent move (Top engine choice: $bestLabel).',
+                    palette.emeraldDarkBg.withValues(alpha: 0.55),
+                    palette.emerald,
+                    palette.emeraldText,
+                    Icons.check_circle_rounded,
+                  ),
+                _PuzzleStatus.checking => (
+                    'Checking your move with Stockfish...',
+                    palette.surface,
+                    palette.sky,
+                    palette.textSecondary,
+                    Icons.hourglass_top_rounded,
+                  ),
+                _PuzzleStatus.playable => (
+                    'Playable, but there is an even stronger move — try again!',
+                    palette.amberDarkBg.withValues(alpha: 0.55),
+                    palette.amber,
+                    palette.amberText,
+                    Icons.info_outline_rounded,
+                  ),
+                _PuzzleStatus.incorrect => (
+                    'Not quite — try again!',
+                    palette.errorDarkBg.withValues(alpha: 0.75),
+                    palette.errorRose,
+                    palette.errorText,
+                    Icons.cancel_rounded,
+                  ),
+                _PuzzleStatus.revealed => (
+                    'Solution: $bestLabel',
+                    palette.emeraldDarkBg.withValues(alpha: 0.5),
+                    palette.emerald,
+                    palette.emeraldText,
+                    Icons.lightbulb_rounded,
+                  ),
+                _PuzzleStatus.waiting => (
+                    showHint && hintSquare != null
+                        ? 'Hint: Move the piece on ${hintSquare!.toUpperCase()}.'
+                        : 'Your turn as ${puzzle.userColor == 'black' ? 'Black' : 'White'} — find a better move than ${puzzle.move.sanMove}.',
+                    palette.amberDarkBg.withValues(alpha: 0.5),
+                    palette.amber,
+                    palette.amberText,
+                    showHint
+                        ? Icons.lightbulb_outline_rounded
+                        : Icons.touch_app_rounded,
+                  ),
+              };
 
     final explanation = isSolvedOrRevealed
         ? CoachCard.renderExplanation(
@@ -1226,8 +1466,28 @@ class _PuzzleDetailsPanel extends StatelessWidget {
           children: [
             if (!isSolvedOrRevealed) ...[
               OutlinedButton.icon(
+                key: const Key('puzzle_replay_mistake_button'),
+                onPressed:
+                    status == _PuzzleStatus.checking ? null : onReplayMistake,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: palette.textSecondary,
+                  side: BorderSide(color: palette.border),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  minimumSize: const Size(48, 48),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(Icons.history_rounded, size: 16),
+                label: const Text(
+                  'Replay Mistake',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+              ),
+              OutlinedButton.icon(
                 key: const Key('puzzle_hint_button'),
-                onPressed: onHint,
+                onPressed: status == _PuzzleStatus.checking ? null : onHint,
                 style: OutlinedButton.styleFrom(
                   foregroundColor: palette.amberLight,
                   side: BorderSide(
@@ -1248,7 +1508,8 @@ class _PuzzleDetailsPanel extends StatelessWidget {
               ),
               OutlinedButton.icon(
                 key: const Key('puzzle_show_solution_button'),
-                onPressed: onShowSolution,
+                onPressed:
+                    status == _PuzzleStatus.checking ? null : onShowSolution,
                 style: OutlinedButton.styleFrom(
                   foregroundColor: palette.emeraldLight,
                   side: BorderSide(
