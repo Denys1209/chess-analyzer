@@ -1985,6 +1985,7 @@ class _NavigationControlsBar extends StatelessWidget {
 
     return Container(
       key: const Key('review_nav_controls'),
+      constraints: const BoxConstraints(minHeight: 52, maxHeight: 56),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(
         color: palette.surface,
@@ -2002,9 +2003,9 @@ class _NavigationControlsBar extends StatelessWidget {
                 key: const Key('nav_prev_mistake_button'),
                 borderRadius: BorderRadius.circular(10),
                 onTap: hasPrevMistake ? onPrevMistake : null,
-                child: ConstrainedBox(
-                  constraints:
-                      const BoxConstraints(minWidth: 44, minHeight: 44),
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -2040,9 +2041,9 @@ class _NavigationControlsBar extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
                 onTap: canBack ? onPrev : null,
                 onLongPress: canBack ? onFirst : null,
-                child: ConstrainedBox(
-                  constraints:
-                      const BoxConstraints(minWidth: 48, minHeight: 44),
+                child: SizedBox(
+                  width: 48,
+                  height: 44,
                   child: Center(
                     child: Icon(
                       Icons.chevron_left_rounded,
@@ -2055,18 +2056,17 @@ class _NavigationControlsBar extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: Center(
-              child: Text(
-                moveLabel,
-                key: const Key('nav_ply_counter'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: palette.textSubtle,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+            child: Text(
+              moveLabel,
+              key: const Key('nav_ply_counter'),
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: palette.textSubtle,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ),
@@ -2080,9 +2080,9 @@ class _NavigationControlsBar extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
                 onTap: canForward ? onNext : null,
                 onLongPress: canForward ? onLast : null,
-                child: ConstrainedBox(
-                  constraints:
-                      const BoxConstraints(minWidth: 48, minHeight: 44),
+                child: SizedBox(
+                  width: 48,
+                  height: 44,
                   child: Center(
                     child: Icon(
                       Icons.chevron_right_rounded,
@@ -2105,9 +2105,9 @@ class _NavigationControlsBar extends StatelessWidget {
                 key: const Key('nav_next_mistake_button'),
                 borderRadius: BorderRadius.circular(10),
                 onTap: hasNextMistake ? onNextMistake : null,
-                child: ConstrainedBox(
-                  constraints:
-                      const BoxConstraints(minWidth: 44, minHeight: 44),
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.center,

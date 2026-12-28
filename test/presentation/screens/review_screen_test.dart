@@ -534,7 +534,10 @@ void main() {
     // Nav bar is pinned in Scaffold.bottomNavigationBar on portrait mobile
     final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
     expect(scaffold.bottomNavigationBar, isNotNull);
-    expect(find.byKey(const Key('review_nav_controls')), findsOneWidget);
+    final navFinder = find.byKey(const Key('review_nav_controls'));
+    expect(navFinder, findsOneWidget);
+    // Regression guard: bottomNavigationBar must stay compact and never expand over the board!
+    expect(tester.getSize(navFinder).height, lessThan(80));
 
     // Landscape phone (844x390) - wide breakpoint, short height -> must not overflow!
     tester.view.physicalSize = const Size(844, 390);

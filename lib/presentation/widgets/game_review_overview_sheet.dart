@@ -1005,8 +1005,7 @@ class _CircularClassificationBadge extends StatelessWidget {
         const Color(0xFF022C22),
       MoveClassification.inaccuracy ||
       MoveClassification.mistake ||
-      MoveClassification.miss ||
-      MoveClassification.book =>
+      MoveClassification.miss =>
         const Color(0xFF0F172A),
       _ => style.foregroundColor,
     };

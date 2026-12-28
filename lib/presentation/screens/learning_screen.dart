@@ -2504,15 +2504,31 @@ class _PuzzleDetailsPanel extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 4),
-            Text(
-              'vs ${puzzle.opponentName}$openingPart · Played: ${puzzle.move.sanMove}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: palette.textMuted,
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'vs ${puzzle.opponentName}$openingPart',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: palette.textMuted,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Played: ${puzzle.move.sanMove}',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: palette.errorText,
+                  ),
+                ),
+              ],
             ),
           ],
         ),

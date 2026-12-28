@@ -212,7 +212,8 @@ void main() {
       expect(find.byKey(const Key('puzzle_context_header')), findsOneWidget);
       expect(find.text('?? Blunder'), findsOneWidget);
       expect(find.text('Move 1 · White to move'), findsOneWidget);
-      expect(find.text('vs Carlsen · Italian Game · Played: a3'), findsOneWidget);
+      expect(find.text('vs Carlsen · Italian Game'), findsOneWidget);
+      expect(find.text('Played: a3'), findsOneWidget);
       expect(find.byKey(const Key('puzzle_action_dock')), findsOneWidget);
       expect(find.text('Replay'), findsOneWidget);
       expect(find.text('Hint'), findsOneWidget);
@@ -233,7 +234,8 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Move 1 · White to move'), findsOneWidget);
-      expect(find.text('vs Carlsen · Italian Game · Played: a3'), findsOneWidget);
+      expect(find.text('vs Carlsen · Italian Game'), findsOneWidget);
+      expect(find.text('Played: a3'), findsOneWidget);
       expect(find.text('Solved (0)'), findsOneWidget);
 
       // 2a. Tap Hint (Step 1/2) -> conceptual clue from MotifFact without highlighting square.
@@ -838,20 +840,23 @@ void main() {
 
       // Default 'All' starts on the first puzzle (Blunder, Played: a3).
       expect(find.byKey(const Key('puzzle_filter_strip')), findsOneWidget);
-      expect(find.text('vs Carlsen · Played: a3'), findsOneWidget);
+      expect(find.text('vs Carlsen'), findsOneWidget);
+      expect(find.text('Played: a3'), findsOneWidget);
 
       // Tap 'Misses' -> shows the Miss puzzle (Played: h3).
       await tester.tap(find.byKey(const Key('puzzle_filter_misses')));
       await tester.pumpAndSettle();
       expect(find.text('✕ Miss'), findsOneWidget);
-      expect(find.text('vs Carlsen · Played: h3'), findsOneWidget);
+      expect(find.text('vs Carlsen'), findsOneWidget);
+      expect(find.text('Played: h3'), findsOneWidget);
 
       // Tap 'Biggest Drops' -> highest winPctDrop (42.0 -> h3) comes first!
       await tester.tap(find.byKey(const Key('puzzle_filter_biggestDrops')));
       await tester.pump(const Duration(milliseconds: 250));
       await tester.pump(const Duration(milliseconds: 950));
       await tester.pumpAndSettle();
-      expect(find.text('vs Carlsen · Played: h3'), findsOneWidget);
+      expect(find.text('vs Carlsen'), findsOneWidget);
+      expect(find.text('Played: h3'), findsOneWidget);
 
       // Solve the h3 puzzle (d2d4) -> moves to Solved tab.
       var board = tester.widget<ReviewBoard>(
@@ -872,7 +877,8 @@ void main() {
 
       // Must land directly on the exact h3 puzzle, NOT reset to puzzle 0 (a3)!
       expect(find.text('To Solve (2)'), findsOneWidget);
-      expect(find.text('vs Carlsen · Played: h3'), findsOneWidget);
+      expect(find.text('vs Carlsen'), findsOneWidget);
+      expect(find.text('Played: h3'), findsOneWidget);
 
       await disposeAndCloseDb(tester);
     });
@@ -1092,7 +1098,8 @@ void main() {
 
       expect(find.byKey(const Key('learning_active_drill_chip')), findsOneWidget);
       expect(find.text('Pattern: Hanging Pieces (1)'), findsOneWidget);
-      expect(find.text('vs Carlsen · Italian Game · Played: a3'), findsOneWidget);
+      expect(find.text('vs Carlsen · Italian Game'), findsOneWidget);
+      expect(find.text('Played: a3'), findsOneWidget);
 
       // Resting at fenBefore highlights prevMoveUci ('e7e5')!
       var board = tester.widget<ReviewBoard>(
@@ -1166,7 +1173,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('learning_active_drill_chip')), findsOneWidget);
       expect(find.text('Opening: B90 (1)'), findsOneWidget);
-      expect(find.text('vs Firouzja · Sicilian Defense · Played: h3'), findsOneWidget);
+      expect(find.text('vs Firouzja · Sicilian Defense'), findsOneWidget);
+      expect(find.text('Played: h3'), findsOneWidget);
 
       // Rebuild fresh LearningScreen (simulating app restart) -> Today: 1 / 5 persists from SQLite!
       await tester.pumpWidget(
