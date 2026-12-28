@@ -623,21 +623,124 @@ void main() {
       // Solved today count: only ply3 was solved today.
       expect(summary.solvedTodayCount, 1);
 
-      // prevMoveUci & spaced-repetition metadata populated on solvedPuzzles.
-      expect(summary.solvedPuzzles, hasLength(2));
-      final solvedPly3 =
-          summary.solvedPuzzles.firstWhere((p) => p.move.id == ply3.id);
+      // ply3 is scheduled in the future (+1d) -> stays in solvedPuzzles with prevMoveUci.
+      expect(summary.solvedPuzzles, hasLength(1));
+      final solvedPly3 = summary.solvedPuzzles.single;
+      expect(solvedPly3.move.id, ply3.id);
       expect(solvedPly3.prevMoveUci, 'c7c5');
       expect(solvedPly3.attempts, 1);
       expect(solvedPly3.hintsUsed, 0);
       expect(solvedPly3.streak, 1);
       expect(solvedPly3.nextReviewAt, nowSec + 86400);
 
-      final solvedPly51 =
-          summary.solvedPuzzles.firstWhere((p) => p.move.id == ply51.id);
-      expect(solvedPly51.prevMoveUci, isNull); // no ply 50 in DB
-      expect(solvedPly51.attempts, 2);
-      expect(solvedPly51.hintsUsed, 1);
+      // ply51 was solved 2 days ago (+1d = yesterday <= now) -> resurfaces in puzzles (To Solve)!
+      expect(summary.puzzles, hasLength(1));
+      final duePly51 = summary.puzzles.single;
+      expect(duePly51.move.id, ply51.id);
+      expect(duePly51.prevMoveUci, isNull); // no ply 50 in DB
+      expect(duePly51.attempts, 2);
+      expect(duePly51.hintsUsed, 1);
+      expect(duePly51.streak, 1);
+    });
+
+    test(
+        'resurfaces due spaced-repetition puzzles ahead of fresh backlog and splits material_swing / allows_skewer labels',
+        () async {
+      await db.insertGamesIgnoreDuplicates([
+        _game(
+          url: 'https://chess.com/game/sr_old',
+          userColor: 'white',
+          playedAt: 1000,
+        ),
+        _game(
+          url: 'https://chess.com/game/sr_new',
+          userColor: 'white',
+          playedAt: 2000,
+        ),
+      ]);
+
+      final games = await db.getGamesForUser('hikaru');
+      final older = games.firstWhere((g) => g.playedAt == 1000);
+      final newer = games.firstWhere((g) => g.playedAt == 2000);
+
+      await db.saveGameAnalysis(
+        gameId: older.id,
+        whiteAccuracy: 70.0,
+        blackAccuracy: 80.0,
+        moveEntries: [
+          _move(
+            gameId: older.id,
+            ply: 3,
+            classification: 'blunder',
+            bestMoveUci: 'g1f3',
+            motifFactsJson: '{"motif":"material_swing","materialDelta":-3}',
+          ),
+          _move(
+            gameId: older.id,
+            ply: 5,
+            classification: 'miss',
+            bestMoveUci: 'd2d4',
+            motifFactsJson: '{"motif":"material_swing","materialDelta":4}',
+          ),
+        ],
+      );
+      await db.saveGameAnalysis(
+        gameId: newer.id,
+        whiteAccuracy: 72.0,
+        blackAccuracy: 80.0,
+        moveEntries: [
+          _move(
+            gameId: newer.id,
+            ply: 3,
+            classification: 'blunder',
+            bestMoveUci: 'e2e4',
+            motifFactsJson: '{"motif":"allows_skewer"}',
+          ),
+        ],
+      );
+
+      final olderMoves = await db.getMovesForGame(older.id);
+      final newerMoves = await db.getMovesForGame(newer.id);
+      final dueMove = olderMoves.firstWhere((m) => m.ply == 3);
+      final futureMove = olderMoves.firstWhere((m) => m.ply == 5);
+      final freshNewerMove = newerMoves.single;
+
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      // Make older game's ply 3 due (solved 3 days ago -> next_review_at 2 days ago).
+      await db.recordPuzzleSolve(
+        moveId: dueMove.id,
+        attempts: 1,
+        hintsUsed: 0,
+        solvedAt: nowSec - 3 * 86400,
+      );
+      // Make older game's ply 5 scheduled in future (solved now -> +1 day).
+      await db.recordPuzzleSolve(
+        moveId: futureMove.id,
+        attempts: 1,
+        hintsUsed: 0,
+        solvedAt: nowSec,
+      );
+
+      final summary = await db.getInsightsSummary('hikaru');
+
+      // Due puzzle from older game sorts AHEAD of fresh backlog puzzle from newer game!
+      expect(summary.puzzles.map((p) => p.move.id).toList(), [
+        dueMove.id,
+        freshNewerMove.id,
+      ]);
+      expect(summary.puzzlesCount, 2);
+
+      // Only the future-scheduled puzzle is in solvedPuzzles.
+      expect(summary.solvedPuzzles.map((p) => p.move.id).toList(), [
+        futureMove.id,
+      ]);
+      expect(summary.solvedPuzzlesCount, 1);
+
+      // Motif labels: material_swing split cleanly & allows_skewer normalized.
+      final byMotif = {for (final s in summary.motifStats) s.motif: s};
+      expect(byMotif['material_loss']?.label, 'Material Loss');
+      expect(byMotif['missed_tactics']?.label, 'Missed Tactics');
+      expect(byMotif['allows_skewer']?.label, 'Allowed Skewers');
     });
   });
 }

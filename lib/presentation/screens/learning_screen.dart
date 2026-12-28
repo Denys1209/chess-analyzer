@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../data/db/app_database.dart';
 import '../../domain/coach/puzzle_evaluator.dart';
 import '../../domain/coach/template_realizer.dart';
 import '../../domain/engine/chess_rules.dart';
@@ -16,6 +17,7 @@ import '../theme/app_palette.dart';
 import '../widgets/classification_style.dart';
 import '../widgets/coach_card.dart';
 import '../widgets/review_board.dart';
+import 'review_screen.dart';
 
 enum _PuzzleStatus {
   waiting,
@@ -111,6 +113,55 @@ List<String> _parsePvTokens(String? raw) {
       .toList();
 }
 
+final RegExp _kSquarePattern = RegExp(r'^[a-h][1-8]$');
+
+Set<String>? _motifHighlightSquares(MistakePuzzle puzzle) {
+  final rawJson = puzzle.move.motifFactsJson;
+  if (rawJson == null || rawJson.trim().isEmpty) return null;
+  try {
+    final fact = MotifFact.fromJsonString(rawJson);
+    final squares = <String>{};
+    for (final candidate in [
+      fact.square,
+      fact.targetSquare,
+      fact.secondaryTargetSquare,
+    ]) {
+      final normalized = candidate?.trim().toLowerCase();
+      if (normalized != null && _kSquarePattern.hasMatch(normalized)) {
+        squares.add(normalized);
+      }
+    }
+    return squares.isEmpty ? null : squares;
+  } catch (_) {
+    return null;
+  }
+}
+
+bool _isDueReviewPuzzle(MistakePuzzle puzzle) {
+  final nextReview = puzzle.nextReviewAt;
+  if (puzzle.streak <= 0 || nextReview == null) return false;
+  final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  return nextReview <= nowSec;
+}
+
+String _formatSolvedSpacedRepStatus(MistakePuzzle puzzle) {
+  final nextReview = puzzle.nextReviewAt;
+  final streakPrefix = puzzle.streak > 0 ? 'Streak ${puzzle.streak}' : null;
+  if (nextReview == null) {
+    return streakPrefix ?? 'Mastered';
+  }
+  final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  final diffSec = nextReview - nowSec;
+  final String schedule;
+  if (diffSec <= 0) {
+    schedule = 'Due now';
+  } else {
+    final days = math.max(1, (diffSec / 86400).ceil());
+    schedule = 'Next review in ${days}d';
+  }
+  return streakPrefix != null ? '$streakPrefix · $schedule' : schedule;
+}
+
 /// Dedicated Learning screen hosting the Personal Mistake Puzzle Trainer with
 /// persistent SQLite-backed **To Solve** and **Solved** queues, animated game
 /// mistake replays, 2-step hints, refutation feedback, and post-solve PV lines.
@@ -145,8 +196,12 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   _PuzzleStatus _puzzleStatus = _PuzzleStatus.waiting;
   String? _acceptedAlternateSan;
   bool _lastAttemptWasGameBlunder = false;
+  bool _lastAttemptEngineBusy = false;
   String? _lastRefutationSan;
+  String? _lastRefutationUci;
   int _hintStep = 0;
+  int _attemptCount = 0;
+  int _hintsUsedCount = 0;
   _ReplayPhase _replayPhase = _ReplayPhase.none;
   String? _replayPunishmentSan;
   String? _puzzleBoardFen;
@@ -155,7 +210,6 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   List<_PuzzlePvStep> _pvSteps = const <_PuzzlePvStep>[];
   int _pvStepIndex = 0;
   bool _isDraggingBoard = false;
-  int _solvedTodayCount = 0;
   Timer? _replayTimer;
   Timer? _replayDelayTimer;
   Timer? _replayPunishmentTimer;
@@ -177,9 +231,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   @override
   void didUpdateWidget(covariant LearningScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!oldWidget.isActiveTab && widget.isActiveTab) {
-      _autoReplayedMoveId = null;
-    } else if (oldWidget.isActiveTab && !widget.isActiveTab) {
+    if (oldWidget.isActiveTab && !widget.isActiveTab) {
       _cancelReplayTimers();
       if (_replayPhase != _ReplayPhase.none) {
         _replayPhase = _ReplayPhase.none;
@@ -221,35 +273,97 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
     _puzzleStatus = _PuzzleStatus.waiting;
     _acceptedAlternateSan = null;
     _lastAttemptWasGameBlunder = false;
+    _lastAttemptEngineBusy = false;
     _lastRefutationSan = null;
+    _lastRefutationUci = null;
     _hintStep = 0;
+    _attemptCount = 0;
+    _hintsUsedCount = 0;
     _replayPhase = _ReplayPhase.none;
     _replayPunishmentSan = null;
     _puzzleBoardFen = null;
     _puzzleLastMoveUci = null;
     _clearPvState();
     _isDraggingBoard = false;
-    _solvedTodayCount = 0;
   }
 
-  List<MistakePuzzle> _applyFilter(List<MistakePuzzle> puzzles) {
+  void _resetForExternalDrillChange() {
+    _cancelReplayTimers();
+    _evalAttemptGeneration++;
+    setState(() {
+      _activeTab = _LearningTab.unsolved;
+      _activeFilter = _PuzzleFilter.all;
+      _currentPuzzleIndex = 0;
+      _pinnedPuzzleMoveId = null;
+      _justSolvedPuzzle = null;
+      _activePuzzleMoveId = null;
+      _autoReplayedMoveId = null;
+      _puzzleStatus = _PuzzleStatus.waiting;
+      _acceptedAlternateSan = null;
+      _lastAttemptWasGameBlunder = false;
+      _lastAttemptEngineBusy = false;
+      _lastRefutationSan = null;
+      _lastRefutationUci = null;
+      _hintStep = 0;
+      _attemptCount = 0;
+      _hintsUsedCount = 0;
+      _replayPhase = _ReplayPhase.none;
+      _replayPunishmentSan = null;
+      _puzzleBoardFen = null;
+      _puzzleLastMoveUci = null;
+      _clearPvState();
+      _isDraggingBoard = false;
+    });
+  }
+
+  List<MistakePuzzle> _applyFilter(
+    List<MistakePuzzle> puzzles, {
+    String? motifFilter,
+    String? ecoFilter,
+  }) {
+    var filtered = puzzles;
+    final normalizedMotif = motifFilter?.trim().toLowerCase();
+    if (normalizedMotif != null && normalizedMotif.isNotEmpty) {
+      filtered = filtered.where((p) {
+        final raw = p.move.motifFactsJson;
+        if (raw == null || raw.trim().isEmpty) return false;
+        final keys = AppDatabase.extractMotifKeys(raw);
+        if (normalizedMotif == 'material_swing') {
+          return keys.contains('material_loss') ||
+              keys.contains('missed_tactics') ||
+              keys.contains('material_swing');
+        }
+        return keys.contains(normalizedMotif);
+      }).toList();
+    }
+
+    final normalizedEco = ecoFilter?.trim().toUpperCase();
+    if (normalizedEco != null && normalizedEco.isNotEmpty) {
+      filtered = filtered.where((p) {
+        final puzzleEco = (p.ecoCode != null && p.ecoCode!.trim().isNotEmpty)
+            ? p.ecoCode!.trim().toUpperCase()
+            : 'UNKNOWN';
+        return puzzleEco == normalizedEco;
+      }).toList();
+    }
+
     return switch (_activeFilter) {
-      _PuzzleFilter.all => puzzles,
-      _PuzzleFilter.blunders => puzzles
+      _PuzzleFilter.all => filtered,
+      _PuzzleFilter.blunders => filtered
           .where(
             (p) =>
                 MoveClassification.fromDbValue(p.move.classification) ==
                 MoveClassification.blunder,
           )
           .toList(),
-      _PuzzleFilter.misses => puzzles
+      _PuzzleFilter.misses => filtered
           .where(
             (p) =>
                 MoveClassification.fromDbValue(p.move.classification) ==
                 MoveClassification.miss,
           )
           .toList(),
-      _PuzzleFilter.biggestDrops => List<MistakePuzzle>.of(puzzles)
+      _PuzzleFilter.biggestDrops => List<MistakePuzzle>.of(filtered)
         ..sort((a, b) => b.move.winPctDrop.compareTo(a.move.winPctDrop)),
     };
   }
@@ -269,8 +383,12 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
       _puzzleStatus = _PuzzleStatus.waiting;
       _acceptedAlternateSan = null;
       _lastAttemptWasGameBlunder = false;
+      _lastAttemptEngineBusy = false;
       _lastRefutationSan = null;
+      _lastRefutationUci = null;
       _hintStep = 0;
+      _attemptCount = 0;
+      _hintsUsedCount = 0;
       _replayPhase = _ReplayPhase.none;
       _replayPunishmentSan = null;
       _puzzleBoardFen = null;
@@ -278,6 +396,13 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
       _clearPvState();
       _isDraggingBoard = false;
     });
+  }
+
+  void _clearDrillFilters() {
+    unawaited(HapticFeedback.selectionClick());
+    ref.read(learningMotifFilterProvider.notifier).state = null;
+    ref.read(learningEcoFilterProvider.notifier).state = null;
+    _resetForExternalDrillChange();
   }
 
   /// Briefly animates the move the user actually played in the game
@@ -319,7 +444,9 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
         _replayPunishmentSan = null;
         _hintStep = 0;
         _lastAttemptWasGameBlunder = false;
+        _lastAttemptEngineBusy = false;
         _lastRefutationSan = null;
+        _lastRefutationUci = null;
         _puzzleStatus = _PuzzleStatus.waiting;
         _puzzleBoardFen = puzzle.move.fenAfter;
         _puzzleLastMoveUci = moveUci;
@@ -350,7 +477,9 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
         _replayPunishmentSan = null;
         _hintStep = 0;
         _lastAttemptWasGameBlunder = false;
+        _lastAttemptEngineBusy = false;
         _lastRefutationSan = null;
+        _lastRefutationUci = null;
         _puzzleStatus = _PuzzleStatus.waiting;
         _puzzleBoardFen = puzzle.move.fenBefore;
         _puzzleLastMoveUci = null;
@@ -381,20 +510,25 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
 
     _cancelReplayTimers();
     final attemptGen = ++_evalAttemptGeneration;
+    final attemptsForSolve = (isSame ? _attemptCount : 0) + 1;
+    final hintsForSolve = isSame ? _hintsUsedCount : 0;
 
     final actual = playedUci.trim().toLowerCase();
     final expected = (puzzle.move.bestMoveUci ?? '').trim().toLowerCase();
     final gameBlunder = puzzle.move.uciMove.trim().toLowerCase();
-    final needsAsyncEngineCheck = actual.isNotEmpty &&
+    final engineBusy = ref.read(analysisControllerProvider).isBusy;
+    final wantsAsyncEngineCheck = actual.isNotEmpty &&
         actual != expected &&
         actual != gameBlunder &&
         (puzzle.move.cpEvalBefore != null ||
-            puzzle.move.mateEvalBefore != null) &&
-        !ref.read(analysisControllerProvider).isBusy;
+            puzzle.move.mateEvalBefore != null);
+    final needsAsyncEngineCheck = wantsAsyncEngineCheck && !engineBusy;
 
     if (needsAsyncEngineCheck && mounted) {
       setState(() {
         _activePuzzleMoveId = puzzle.move.id;
+        _attemptCount = attemptsForSolve;
+        _hintsUsedCount = hintsForSolve;
         _puzzleStatus = _PuzzleStatus.checking;
         _isDraggingBoard = false;
       });
@@ -412,8 +546,10 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
     if (result.isAccepted) {
       unawaited(HapticFeedback.mediumImpact());
       unawaited(
-        ref.read(appDatabaseProvider).markPuzzleSolved(
+        ref.read(appDatabaseProvider).recordPuzzleSolve(
               moveId: puzzle.move.id,
+              attempts: attemptsForSolve,
+              hintsUsed: hintsForSolve,
               username: activeUsername,
             ),
       );
@@ -421,14 +557,17 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
         _activePuzzleMoveId = puzzle.move.id;
         _pinnedPuzzleMoveId = null;
         _justSolvedPuzzle = puzzle;
-        _solvedTodayCount++;
         _puzzleStatus = result.verdict == PuzzleMoveVerdict.alternateExcellent
             ? _PuzzleStatus.correctAlternate
             : _PuzzleStatus.correct;
         _acceptedAlternateSan = result.playedSan;
         _lastAttemptWasGameBlunder = false;
+        _lastAttemptEngineBusy = false;
         _lastRefutationSan = null;
+        _lastRefutationUci = null;
         _hintStep = 0;
+        _attemptCount = 0;
+        _hintsUsedCount = 0;
         _replayPhase = _ReplayPhase.none;
         _replayPunishmentSan = null;
         _puzzleBoardFen = result.afterFen ?? puzzle.move.fenBefore;
@@ -440,9 +579,13 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
       unawaited(HapticFeedback.lightImpact());
       setState(() {
         _activePuzzleMoveId = puzzle.move.id;
+        _attemptCount = attemptsForSolve;
+        _hintsUsedCount = hintsForSolve;
         _puzzleStatus = _PuzzleStatus.playable;
         _lastAttemptWasGameBlunder = false;
+        _lastAttemptEngineBusy = false;
         _lastRefutationSan = result.refutationSan;
+        _lastRefutationUci = result.refutationUci;
         _puzzleBoardFen = puzzle.move.fenBefore;
         _puzzleLastMoveUci = null;
         _isDraggingBoard = false;
@@ -451,9 +594,13 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
       unawaited(HapticFeedback.lightImpact());
       setState(() {
         _activePuzzleMoveId = puzzle.move.id;
+        _attemptCount = attemptsForSolve;
+        _hintsUsedCount = hintsForSolve;
         _puzzleStatus = _PuzzleStatus.incorrect;
         _lastAttemptWasGameBlunder = result.isGameBlunder;
+        _lastAttemptEngineBusy = wantsAsyncEngineCheck && engineBusy;
         _lastRefutationSan = result.refutationSan;
+        _lastRefutationUci = result.refutationUci;
         _puzzleBoardFen = puzzle.move.fenBefore;
         _puzzleLastMoveUci = null;
         _isDraggingBoard = false;
@@ -478,11 +625,15 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
         (hasConceptualHint && currentHintStep == 0) ? 1 : 2;
     setState(() {
       _activePuzzleMoveId = puzzle.move.id;
+      _attemptCount = isSame ? _attemptCount : 0;
+      _hintsUsedCount = (isSame ? _hintsUsedCount : 0) + 1;
       _replayPhase = _ReplayPhase.none;
       _replayPunishmentSan = null;
       _puzzleStatus = _PuzzleStatus.waiting;
       _lastAttemptWasGameBlunder = false;
+      _lastAttemptEngineBusy = false;
       _lastRefutationSan = null;
+      _lastRefutationUci = null;
       _puzzleBoardFen = puzzle.move.fenBefore;
       _puzzleLastMoveUci = null;
       _hintStep = nextHintStep;
@@ -503,13 +654,56 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
       _replayPunishmentSan = null;
       _puzzleStatus = _PuzzleStatus.revealed;
       _lastAttemptWasGameBlunder = false;
+      _lastAttemptEngineBusy = false;
       _lastRefutationSan = null;
+      _lastRefutationUci = null;
       _hintStep = 0;
       _puzzleBoardFen = solvedFen ?? puzzle.move.fenBefore;
       _puzzleLastMoveUci = bestUci.length >= 4 ? bestUci : null;
       _clearPvState();
       _isDraggingBoard = false;
     });
+  }
+
+  void _retryCurrentPuzzle(MistakePuzzle puzzle) {
+    _cancelReplayTimers();
+    _evalAttemptGeneration++;
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      _activePuzzleMoveId = puzzle.move.id;
+      _autoReplayedMoveId = puzzle.move.id;
+      _justSolvedPuzzle = null;
+      _replayPhase = _ReplayPhase.none;
+      _replayPunishmentSan = null;
+      _puzzleStatus = _PuzzleStatus.waiting;
+      _acceptedAlternateSan = null;
+      _lastAttemptWasGameBlunder = false;
+      _lastAttemptEngineBusy = false;
+      _lastRefutationSan = null;
+      _lastRefutationUci = null;
+      _hintStep = 0;
+      _attemptCount = 0;
+      _hintsUsedCount = 0;
+      _puzzleBoardFen = puzzle.move.fenBefore;
+      _puzzleLastMoveUci = null;
+      _clearPvState();
+      _isDraggingBoard = false;
+    });
+  }
+
+  Future<void> _openGameAtMove(MistakePuzzle puzzle) async {
+    final db = ref.read(appDatabaseProvider);
+    final game = await db.getGameById(puzzle.gameId);
+    if (game != null && mounted) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ReviewScreen(
+            game: game,
+            initialPly: puzzle.move.ply,
+          ),
+        ),
+      );
+    }
   }
 
   void _togglePvLine(MistakePuzzle puzzle, _PvLineMode mode) {
@@ -599,8 +793,12 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
         _puzzleStatus = _PuzzleStatus.waiting;
         _acceptedAlternateSan = null;
         _lastAttemptWasGameBlunder = false;
+        _lastAttemptEngineBusy = false;
         _lastRefutationSan = null;
+        _lastRefutationUci = null;
         _hintStep = 0;
+        _attemptCount = 0;
+        _hintsUsedCount = 0;
         _replayPhase = _ReplayPhase.none;
         _replayPunishmentSan = null;
         _puzzleBoardFen = nextPuzzle?.move.fenBefore;
@@ -622,8 +820,12 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
       _puzzleStatus = _PuzzleStatus.waiting;
       _acceptedAlternateSan = null;
       _lastAttemptWasGameBlunder = false;
+      _lastAttemptEngineBusy = false;
       _lastRefutationSan = null;
+      _lastRefutationUci = null;
       _hintStep = 0;
+      _attemptCount = 0;
+      _hintsUsedCount = 0;
       _replayPhase = _ReplayPhase.none;
       _replayPunishmentSan = null;
       _puzzleBoardFen = nextPuzzle.move.fenBefore;
@@ -637,7 +839,9 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
     _cancelReplayTimers();
     _evalAttemptGeneration++;
     unawaited(HapticFeedback.selectionClick());
-    await ref.read(appDatabaseProvider).unmarkPuzzleSolved(puzzle.move.id);
+    ref.read(learningMotifFilterProvider.notifier).state = null;
+    ref.read(learningEcoFilterProvider.notifier).state = null;
+    await ref.read(appDatabaseProvider).requeuePuzzleKeepStreak(puzzle.move.id);
     if (!mounted) return;
     setState(() {
       _activeTab = _LearningTab.unsolved;
@@ -649,8 +853,12 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
       _puzzleStatus = _PuzzleStatus.waiting;
       _acceptedAlternateSan = null;
       _lastAttemptWasGameBlunder = false;
+      _lastAttemptEngineBusy = false;
       _lastRefutationSan = null;
+      _lastRefutationUci = null;
       _hintStep = 0;
+      _attemptCount = 0;
+      _hintsUsedCount = 0;
       _replayPhase = _ReplayPhase.none;
       _replayPunishmentSan = null;
       _puzzleBoardFen = puzzle.move.fenBefore;
@@ -668,12 +876,25 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
         setState(_resetPuzzleState);
       }
     });
+    ref.listen<String?>(learningMotifFilterProvider, (previous, next) {
+      if (previous != next) {
+        _resetForExternalDrillChange();
+      }
+    });
+    ref.listen<String?>(learningEcoFilterProvider, (previous, next) {
+      if (previous != next) {
+        _resetForExternalDrillChange();
+      }
+    });
 
     final activeUsername = ref.watch(activeUsernameProvider);
     final summaryAsync = ref.watch(insightsSummaryProvider);
+    final motifFilter = ref.watch(learningMotifFilterProvider);
+    final ecoFilter = ref.watch(learningEcoFilterProvider);
     final realizer = ref.watch(templateRealizerProvider).valueOrNull;
-    final hasLoadedData = summaryAsync.valueOrNull != null &&
-        !summaryAsync.valueOrNull!.isEmpty;
+    final loadedSummary = summaryAsync.valueOrNull;
+    final hasLoadedData = loadedSummary != null && !loadedSummary.isEmpty;
+    final solvedTodayCount = loadedSummary?.solvedTodayCount ?? 0;
 
     return Scaffold(
       appBar: AppBar(
@@ -727,7 +948,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                     ),
                   ),
                   child: Text(
-                    'Today: $_solvedTodayCount / $_dailyGoal',
+                    'Today: $solvedTodayCount / $_dailyGoal',
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
@@ -791,8 +1012,15 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
               }
 
               final unsolvedPuzzles = summary.puzzles;
-              final filteredPuzzles = _applyFilter(unsolvedPuzzles);
+              final filteredPuzzles = _applyFilter(
+                unsolvedPuzzles,
+                motifFilter: motifFilter,
+                ecoFilter: ecoFilter,
+              );
               final solvedPuzzles = summary.solvedPuzzles;
+              final hasActiveDrillFilter =
+                  (motifFilter != null && motifFilter.trim().isNotEmpty) ||
+                      (ecoFilter != null && ecoFilter.trim().isNotEmpty);
 
               int safeIndex = filteredPuzzles.isEmpty
                   ? 0
@@ -834,14 +1062,39 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                   (isSamePuzzle
                       ? (_puzzleBoardFen ?? currentPuzzle.move.fenBefore)
                       : currentPuzzle?.move.fenBefore);
+              final String? restingLastMoveUci = (currentPuzzle != null &&
+                      (effectiveBoardFen == null ||
+                          effectiveBoardFen == currentPuzzle.move.fenBefore))
+                  ? currentPuzzle.prevMoveUci
+                  : null;
               final String? effectiveLastMoveUci = activePvStep != null
-                  ? activePvStep.uciMove
-                  : (isSamePuzzle ? _puzzleLastMoveUci : null);
+                  ? (activePvStep.uciMove ?? restingLastMoveUci)
+                  : (isSamePuzzle
+                      ? (_puzzleLastMoveUci ?? restingLastMoveUci)
+                      : restingLastMoveUci);
 
               final isSolvedOrRevealed =
                   effectiveStatus == _PuzzleStatus.correct ||
                       effectiveStatus == _PuzzleStatus.correctAlternate ||
                       effectiveStatus == _PuzzleStatus.revealed;
+
+              String? effectiveThreatArrowUci;
+              if (isPvActive && _pvMode == _PvLineMode.refutation) {
+                if (_pvStepIndex == 1 && _pvSteps.length > 2) {
+                  effectiveThreatArrowUci = _pvSteps[2].uciMove;
+                } else if (_pvStepIndex >= 2) {
+                  effectiveThreatArrowUci = activePvStep?.uciMove;
+                }
+              } else if (!isSolvedOrRevealed &&
+                  effectiveReplayPhase == _ReplayPhase.none &&
+                  isSamePuzzle &&
+                  (effectiveStatus == _PuzzleStatus.incorrect ||
+                      effectiveStatus == _PuzzleStatus.playable) &&
+                  _lastRefutationUci != null &&
+                  _lastRefutationUci!.length >= 4) {
+                effectiveThreatArrowUci = _lastRefutationUci;
+              }
+
               final isInteractive = currentPuzzle != null &&
                   !isSolvedOrRevealed &&
                   effectiveReplayPhase == _ReplayPhase.none &&
@@ -851,18 +1104,28 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                   : const <String, Set<String>>{};
 
               // Auto-play the game mistake animation once whenever a fresh
-              // unsolved puzzle appears on the active Learning tab.
+              // unsolved puzzle appears in waiting state with no hint active.
               if (widget.isActiveTab &&
                   _activeTab == _LearningTab.unsolved &&
                   _justSolvedPuzzle == null &&
                   currentPuzzle != null &&
-                  _autoReplayedMoveId != currentPuzzle.move.id) {
+                  _autoReplayedMoveId != currentPuzzle.move.id &&
+                  effectiveStatus == _PuzzleStatus.waiting &&
+                  effectiveHintStep == 0) {
                 final puzzleToAnimate = currentPuzzle;
                 _autoReplayedMoveId = puzzleToAnimate.move.id;
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (!mounted ||
                       !widget.isActiveTab ||
                       _justSolvedPuzzle != null) {
+                    return;
+                  }
+                  final stillSame =
+                      _activePuzzleMoveId == null ||
+                          _activePuzzleMoveId == puzzleToAnimate.move.id;
+                  if (stillSame &&
+                      (_puzzleStatus != _PuzzleStatus.waiting ||
+                          _hintStep != 0)) {
                     return;
                   }
                   _triggerMistakeReplay(puzzleToAnimate);
@@ -881,8 +1144,8 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                         ? const NeverScrollableScrollPhysics()
                         : null,
                     padding: isCompact
-                        ? const EdgeInsets.fromLTRB(0, 8, 0, 20)
-                        : const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                        ? const EdgeInsets.fromLTRB(0, 8, 0, 16)
+                        : const EdgeInsets.fromLTRB(16, 12, 16, 24),
                     children: [
                       Padding(
                         padding:
@@ -906,6 +1169,20 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                         ),
                       ),
                       if (_activeTab == _LearningTab.unsolved &&
+                          hasActiveDrillFilter) ...[
+                        const SizedBox(height: 8),
+                        Padding(
+                          padding:
+                              EdgeInsets.symmetric(horizontal: horizontalInset),
+                          child: _ActiveDrillFilterBar(
+                            motifFilter: motifFilter,
+                            ecoFilter: ecoFilter,
+                            matchCount: filteredPuzzles.length,
+                            onClear: _clearDrillFilters,
+                          ),
+                        ),
+                      ],
+                      if (_activeTab == _LearningTab.unsolved &&
                           unsolvedPuzzles.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Padding(
@@ -917,7 +1194,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                           ),
                         ),
                       ],
-                      SizedBox(height: isCompact ? 8 : 12),
+                      SizedBox(height: isCompact ? 10 : 12),
                       if (_activeTab == _LearningTab.unsolved)
                         _PersonalPuzzleTrainerSection(
                           puzzles: filteredPuzzles,
@@ -929,8 +1206,11 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                           acceptedAlternateSan: _acceptedAlternateSan,
                           lastAttemptWasGameBlunder:
                               isSamePuzzle && _lastAttemptWasGameBlunder,
+                          lastAttemptEngineBusy:
+                              isSamePuzzle && _lastAttemptEngineBusy,
                           lastRefutationSan:
                               isSamePuzzle ? _lastRefutationSan : null,
+                          threatArrowUci: effectiveThreatArrowUci,
                           hintStep: effectiveHintStep,
                           boardFen: effectiveBoardFen,
                           lastMoveUci: effectiveLastMoveUci,
@@ -943,6 +1223,8 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                           solvedCount: summary.solvedPuzzlesCount,
                           isFilteredEmpty: currentPuzzle == null &&
                               unsolvedPuzzles.isNotEmpty,
+                          hasActiveDrillFilter: hasActiveDrillFilter,
+                          availableHeight: constraints.maxHeight,
                           isCompact: isCompact,
                           isWide: isWide,
                           realizer: realizer,
@@ -982,6 +1264,12 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                           onShowSolution: currentPuzzle == null
                               ? null
                               : () => _revealPuzzleSolution(currentPuzzle),
+                          onTryAgain: currentPuzzle == null
+                              ? null
+                              : () => _retryCurrentPuzzle(currentPuzzle),
+                          onOpenGame: currentPuzzle == null
+                              ? null
+                              : () => unawaited(_openGameAtMove(currentPuzzle)),
                           onToggleBestLine: currentPuzzle == null
                               ? null
                               : () => _togglePvLine(
@@ -998,7 +1286,10 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                           onPvNext: () => _stepPv(1),
                           onNextPuzzle: () =>
                               _advancePuzzle(filteredPuzzles, safeIndex),
-                          onClearFilter: () => _selectFilter(_PuzzleFilter.all),
+                          onClearFilter: () {
+                            _clearDrillFilters();
+                            _selectFilter(_PuzzleFilter.all);
+                          },
                           onViewSolved: () {
                             _cancelReplayTimers();
                             unawaited(HapticFeedback.selectionClick());
@@ -1019,6 +1310,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                             solvedPuzzles: solvedPuzzles,
                             realizer: realizer,
                             onPracticeAgain: _practiceAgain,
+                            onOpenGame: (p) => unawaited(_openGameAtMove(p)),
                           ),
                         ),
                     ],
@@ -1029,6 +1321,84 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ActiveDrillFilterBar extends StatelessWidget {
+  const _ActiveDrillFilterBar({
+    required this.motifFilter,
+    required this.ecoFilter,
+    required this.matchCount,
+    required this.onClear,
+  });
+
+  final String? motifFilter;
+  final String? ecoFilter;
+  final int matchCount;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final label = (motifFilter != null && motifFilter!.trim().isNotEmpty)
+        ? 'Pattern: ${AppDatabase.formatMotifLabel(motifFilter!)}'
+        : 'Opening: ${ecoFilter!.trim()}';
+
+    return Row(
+      children: [
+        Flexible(
+          child: Material(
+            color: palette.emerald.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(999),
+            child: InkWell(
+              key: const Key('learning_active_drill_chip'),
+              onTap: onClear,
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 40),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: palette.emerald.withValues(alpha: 0.55),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.filter_alt_rounded,
+                      size: 16,
+                      color: palette.emeraldLight,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        '$label ($matchCount)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: palette.emeraldText,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Icon(
+                      Icons.close_rounded,
+                      size: 16,
+                      color: palette.emeraldLight,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1045,22 +1415,32 @@ class _PuzzleFilterStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    return SingleChildScrollView(
-      key: const Key('puzzle_filter_strip'),
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (var i = 0; i < _PuzzleFilter.values.length; i++) ...[
-            if (i > 0) const SizedBox(width: 6),
-            _FilterChipPill(
-              key: Key('puzzle_filter_${_PuzzleFilter.values[i].name}'),
-              label: _PuzzleFilter.values[i].label,
-              selected: activeFilter == _PuzzleFilter.values[i],
-              palette: palette,
-              onTap: () => onSelect(_PuzzleFilter.values[i]),
-            ),
+    return ShaderMask(
+      shaderCallback: (bounds) => const LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [Colors.white, Colors.white, Colors.transparent],
+        stops: [0.0, 0.9, 1.0],
+      ).createShader(bounds),
+      blendMode: BlendMode.dstIn,
+      child: SingleChildScrollView(
+        key: const Key('puzzle_filter_strip'),
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.only(right: 16),
+        child: Row(
+          children: [
+            for (var i = 0; i < _PuzzleFilter.values.length; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              _FilterChipPill(
+                key: Key('puzzle_filter_${_PuzzleFilter.values[i].name}'),
+                label: _PuzzleFilter.values[i].label,
+                selected: activeFilter == _PuzzleFilter.values[i],
+                palette: palette,
+                onTap: () => onSelect(_PuzzleFilter.values[i]),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1086,7 +1466,9 @@ class _FilterChipPill extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(999),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        constraints: const BoxConstraints(minHeight: 40),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
         decoration: BoxDecoration(
           color: selected
               ? palette.emerald.withValues(alpha: 0.18)
@@ -1101,7 +1483,7 @@ class _FilterChipPill extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 12,
+            fontSize: 12.5,
             fontWeight: FontWeight.w600,
             color: selected ? palette.emeraldLight : palette.textSubtle,
           ),
@@ -1182,7 +1564,7 @@ class _TabPill extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(9),
       child: Container(
-        height: 40,
+        height: 44,
         decoration: BoxDecoration(
           color: selected
               ? palette.emerald.withValues(alpha: 0.18)
@@ -1225,11 +1607,13 @@ class _SolvedPuzzlesList extends StatelessWidget {
     required this.solvedPuzzles,
     required this.realizer,
     required this.onPracticeAgain,
+    required this.onOpenGame,
   });
 
   final List<MistakePuzzle> solvedPuzzles;
   final TemplateRealizer? realizer;
   final ValueChanged<MistakePuzzle> onPracticeAgain;
+  final ValueChanged<MistakePuzzle> onOpenGame;
 
   @override
   Widget build(BuildContext context) {
@@ -1283,6 +1667,7 @@ class _SolvedPuzzlesList extends StatelessWidget {
             puzzle: puzzle,
             realizer: realizer,
             onPracticeAgain: () => onPracticeAgain(puzzle),
+            onOpenGame: () => onOpenGame(puzzle),
           ),
           const SizedBox(height: 10),
         ],
@@ -1296,11 +1681,13 @@ class _SolvedPuzzleCard extends StatelessWidget {
     required this.puzzle,
     required this.realizer,
     required this.onPracticeAgain,
+    required this.onOpenGame,
   });
 
   final MistakePuzzle puzzle;
   final TemplateRealizer? realizer;
   final VoidCallback onPracticeAgain;
+  final VoidCallback onOpenGame;
 
   @override
   Widget build(BuildContext context) {
@@ -1319,6 +1706,7 @@ class _SolvedPuzzleCard extends StatelessWidget {
       gameId: puzzle.gameId,
       templateRealizer: realizer,
     );
+    final reviewStatus = _formatSolvedSpacedRepStatus(puzzle);
 
     return Container(
       key: Key('solved_puzzle_card_${puzzle.move.id}'),
@@ -1368,14 +1756,38 @@ class _SolvedPuzzleCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            'Played ${puzzle.move.sanMove} → Best move: $bestLabel',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: palette.emeraldLight,
-            ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Played ${puzzle.move.sanMove} → Best move: $bestLabel',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: palette.emeraldLight,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                key: Key('solved_review_status_${puzzle.move.id}'),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: palette.background,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: palette.border),
+                ),
+                child: Text(
+                  reviewStatus,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: palette.textSubtle,
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 6),
           Text(
@@ -1387,22 +1799,39 @@ class _SolvedPuzzleCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              key: Key('unsolve_puzzle_${puzzle.move.id}'),
-              onPressed: onPracticeAgain,
-              style: TextButton.styleFrom(
-                foregroundColor: palette.textSubtle,
-                minimumSize: const Size(48, 44),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton.icon(
+                key: Key('solved_open_game_${puzzle.move.id}'),
+                onPressed: onOpenGame,
+                style: TextButton.styleFrom(
+                  foregroundColor: palette.emeraldLight,
+                  minimumSize: const Size(48, 44),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                label: const Text(
+                  'Open Game →',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
               ),
-              icon: const Icon(Icons.replay_rounded, size: 16),
-              label: const Text(
-                'Practice Again',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              const SizedBox(width: 6),
+              TextButton.icon(
+                key: Key('unsolve_puzzle_${puzzle.move.id}'),
+                onPressed: onPracticeAgain,
+                style: TextButton.styleFrom(
+                  foregroundColor: palette.textSubtle,
+                  minimumSize: const Size(48, 44),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(Icons.replay_rounded, size: 16),
+                label: const Text(
+                  'Practice Again',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
               ),
-            ),
+            ],
           ),
         ],
       ),
@@ -1481,7 +1910,9 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
     required this.status,
     required this.acceptedAlternateSan,
     required this.lastAttemptWasGameBlunder,
+    required this.lastAttemptEngineBusy,
     required this.lastRefutationSan,
+    required this.threatArrowUci,
     required this.hintStep,
     required this.boardFen,
     required this.lastMoveUci,
@@ -1493,6 +1924,8 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
     required this.unsolvedCount,
     required this.solvedCount,
     required this.isFilteredEmpty,
+    required this.hasActiveDrillFilter,
+    required this.availableHeight,
     required this.isCompact,
     required this.isWide,
     required this.realizer,
@@ -1502,6 +1935,8 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
     required this.onReplayMistake,
     required this.onHint,
     required this.onShowSolution,
+    required this.onTryAgain,
+    required this.onOpenGame,
     required this.onToggleBestLine,
     required this.onToggleRefutationLine,
     required this.onPvPrev,
@@ -1519,7 +1954,9 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
   final _PuzzleStatus status;
   final String? acceptedAlternateSan;
   final bool lastAttemptWasGameBlunder;
+  final bool lastAttemptEngineBusy;
   final String? lastRefutationSan;
+  final String? threatArrowUci;
   final int hintStep;
   final String? boardFen;
   final String? lastMoveUci;
@@ -1531,6 +1968,8 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
   final int unsolvedCount;
   final int solvedCount;
   final bool isFilteredEmpty;
+  final bool hasActiveDrillFilter;
+  final double availableHeight;
   final bool isCompact;
   final bool isWide;
   final TemplateRealizer? realizer;
@@ -1540,6 +1979,8 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
   final VoidCallback? onReplayMistake;
   final VoidCallback? onHint;
   final VoidCallback? onShowSolution;
+  final VoidCallback? onTryAgain;
+  final VoidCallback? onOpenGame;
   final VoidCallback? onToggleBestLine;
   final VoidCallback? onToggleRefutationLine;
   final VoidCallback onPvPrev;
@@ -1604,10 +2045,25 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
       content = LayoutBuilder(
         builder: (context, constraints) {
           final puzzle = currentPuzzle!;
-          final maxBoardSize = isWide
+          final double maxBoardWidth = isWide
               ? math.min(460.0, constraints.maxWidth * 0.48)
-              : math.min(480.0, constraints.maxWidth);
-          final boardSize = math.max(220.0, maxBoardSize);
+              : math.min(
+                  480.0,
+                  isCompact ? constraints.maxWidth - 24.0 : constraints.maxWidth,
+                );
+          final double maxBoardHeight;
+          if (isWide) {
+            maxBoardHeight = availableHeight.isFinite
+                ? math.max(220.0, availableHeight - 160.0)
+                : 460.0;
+          } else {
+            final reservedChrome = hasActiveDrillFilter ? 360.0 : 312.0;
+            maxBoardHeight = availableHeight.isFinite
+                ? math.max(220.0, availableHeight - reservedChrome)
+                : maxBoardWidth;
+          }
+          final boardSize =
+              math.max(220.0, math.min(maxBoardWidth, maxBoardHeight));
 
           final isReplayingMistake = replayPhase != _ReplayPhase.none;
           final isSolvedOrRevealed = status == _PuzzleStatus.correct ||
@@ -1623,6 +2079,9 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
                   bestUci.length >= 2)
               ? bestUci.substring(0, 2)
               : null;
+          final motifSquares = isSolvedOrRevealed && pvMode == _PvLineMode.none
+              ? _motifHighlightSquares(puzzle)
+              : null;
 
           // Show the mistake badge on destination square during blunder frame.
           final bool showBlunderBadge = replayPhase == _ReplayPhase.blunder;
@@ -1637,32 +2096,37 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
               ? null
               : ClassificationStyle.of(replayBadgeCls).color;
 
-          final boardWidget = Center(
-            child: Listener(
-              onPointerDown:
-                  isInteractive ? (_) => onBoardPointerDown() : null,
-              onPointerUp: (_) => onBoardPointerEnd(),
-              onPointerCancel: (_) => onBoardPointerEnd(),
-              child: ReviewBoard(
-                key: const Key('puzzle_board'),
-                size: boardSize,
-                fen: boardFen ?? puzzle.move.fenBefore,
-                whiteAtBottom: puzzle.userColor.toLowerCase() != 'black',
-                lastMoveUci: lastMoveUci,
-                bestMoveUci: isSolvedOrRevealed &&
-                        pvMode == _PvLineMode.none &&
-                        bestUci.length >= 4
-                    ? bestUci
-                    : null,
-                annotationSquare: replayBadgeSquare,
-                annotationSymbol: replayBadgeCls?.symbol,
-                annotationColor: replayBadgeColor,
-                hintSquare: hintSq,
-                interactive: isInteractive,
-                validMoves: validMoves,
-                onMovePlayed: onMovePlayed,
-                semanticsLabel:
-                    'Personal mistake puzzle board, $unsolvedCount unsolved, $solvedCount solved',
+          final boardWidget = Padding(
+            padding: EdgeInsets.symmetric(horizontal: isCompact ? 12 : 0),
+            child: Center(
+              child: Listener(
+                onPointerDown:
+                    isInteractive ? (_) => onBoardPointerDown() : null,
+                onPointerUp: (_) => onBoardPointerEnd(),
+                onPointerCancel: (_) => onBoardPointerEnd(),
+                child: ReviewBoard(
+                  key: const Key('puzzle_board'),
+                  size: boardSize,
+                  fen: boardFen ?? puzzle.move.fenBefore,
+                  whiteAtBottom: puzzle.userColor.toLowerCase() != 'black',
+                  lastMoveUci: lastMoveUci,
+                  bestMoveUci: isSolvedOrRevealed &&
+                          pvMode == _PvLineMode.none &&
+                          bestUci.length >= 4
+                      ? bestUci
+                      : null,
+                  threatArrowUci: threatArrowUci,
+                  highlightSquares: motifSquares,
+                  annotationSquare: replayBadgeSquare,
+                  annotationSymbol: replayBadgeCls?.symbol,
+                  annotationColor: replayBadgeColor,
+                  hintSquare: hintSq,
+                  interactive: isInteractive,
+                  validMoves: validMoves,
+                  onMovePlayed: onMovePlayed,
+                  semanticsLabel:
+                      'Personal mistake puzzle board, $unsolvedCount unsolved, $solvedCount solved',
+                ),
               ),
             ),
           );
@@ -1674,6 +2138,7 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
               status: status,
               acceptedAlternateSan: acceptedAlternateSan,
               lastAttemptWasGameBlunder: lastAttemptWasGameBlunder,
+              lastAttemptEngineBusy: lastAttemptEngineBusy,
               lastRefutationSan: lastRefutationSan,
               replayPhase: replayPhase,
               replayPunishmentSan: replayPunishmentSan,
@@ -1689,6 +2154,8 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
               onReplayMistake: onReplayMistake,
               onHint: onHint,
               onShowSolution: onShowSolution,
+              onTryAgain: onTryAgain,
+              onOpenGame: onOpenGame,
               onToggleBestLine: onToggleBestLine,
               onToggleRefutationLine: onToggleRefutationLine,
               onPvPrev: onPvPrev,
@@ -1712,7 +2179,7 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               boardWidget,
-              SizedBox(height: isCompact ? 10 : 14),
+              const SizedBox(height: 10),
               detailsPanel,
             ],
           );
@@ -1746,6 +2213,7 @@ class _PuzzleDetailsPanel extends StatelessWidget {
     required this.status,
     required this.acceptedAlternateSan,
     required this.lastAttemptWasGameBlunder,
+    required this.lastAttemptEngineBusy,
     required this.lastRefutationSan,
     required this.replayPhase,
     required this.replayPunishmentSan,
@@ -1761,6 +2229,8 @@ class _PuzzleDetailsPanel extends StatelessWidget {
     required this.onReplayMistake,
     required this.onHint,
     required this.onShowSolution,
+    required this.onTryAgain,
+    required this.onOpenGame,
     required this.onToggleBestLine,
     required this.onToggleRefutationLine,
     required this.onPvPrev,
@@ -1772,6 +2242,7 @@ class _PuzzleDetailsPanel extends StatelessWidget {
   final _PuzzleStatus status;
   final String? acceptedAlternateSan;
   final bool lastAttemptWasGameBlunder;
+  final bool lastAttemptEngineBusy;
   final String? lastRefutationSan;
   final _ReplayPhase replayPhase;
   final String? replayPunishmentSan;
@@ -1787,6 +2258,8 @@ class _PuzzleDetailsPanel extends StatelessWidget {
   final VoidCallback? onReplayMistake;
   final VoidCallback? onHint;
   final VoidCallback? onShowSolution;
+  final VoidCallback? onTryAgain;
+  final VoidCallback? onOpenGame;
   final VoidCallback? onToggleBestLine;
   final VoidCallback? onToggleRefutationLine;
   final VoidCallback onPvPrev;
@@ -1799,6 +2272,9 @@ class _PuzzleDetailsPanel extends StatelessWidget {
         return "That's the blunder you played (${puzzle.move.sanMove}) — $lastRefutationSan punishes it. Try a different idea.";
       }
       return "That's the blunder you played (${puzzle.move.sanMove}) — try a different idea.";
+    }
+    if (lastAttemptEngineBusy) {
+      return 'Stockfish busy with background review — only the top move can be checked right now.';
     }
     if (lastRefutationSan != null && lastRefutationSan!.isNotEmpty) {
       return 'Not quite — $lastRefutationSan punishes that. Try again!';
@@ -1933,21 +2409,53 @@ class _PuzzleDetailsPanel extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: style.color,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    '${style.symbol} ${style.label}',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                      color: style.foregroundColor,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: style.color,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '${style.symbol} ${style.label}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: style.foregroundColor,
+                        ),
+                      ),
                     ),
-                  ),
+                    if (_isDueReviewPuzzle(puzzle)) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        key: const Key('puzzle_due_review_badge'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: palette.sky.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: palette.sky.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Text(
+                          'Due Review · Streak ${puzzle.streak}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: palette.sky,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(width: 8),
                 Flexible(
@@ -2123,35 +2631,95 @@ class _PuzzleDetailsPanel extends StatelessWidget {
             ],
           )
         else
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              key: const Key('puzzle_next_button'),
-              onPressed: hasMorePuzzles ? onNextPuzzle : null,
-              style: FilledButton.styleFrom(
-                backgroundColor: palette.emerald,
-                foregroundColor: palette.background,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
+          Column(
+            children: [
+              Row(
+                children: [
+                  if (status == _PuzzleStatus.revealed) ...[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const Key('puzzle_try_again_button'),
+                        onPressed: onTryAgain,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: palette.amberLight,
+                          side: BorderSide(
+                            color: palette.amber.withValues(alpha: 0.55),
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 12,
+                          ),
+                          minimumSize: const Size(48, 48),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: const Text(
+                          'Try Again',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: FilledButton.icon(
+                      key: const Key('puzzle_next_button'),
+                      onPressed: hasMorePuzzles ? onNextPuzzle : null,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: palette.emerald,
+                        foregroundColor: palette.background,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        minimumSize: const Size(48, 48),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: Icon(
+                        isLastSolved
+                            ? Icons.done_all_rounded
+                            : Icons.arrow_forward_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        isLastSolved ? 'Finish' : 'Next Puzzle',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  key: const Key('puzzle_open_game_button'),
+                  onPressed: onOpenGame,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: palette.emeraldLight,
+                    side: BorderSide(
+                      color: palette.emerald.withValues(alpha: 0.45),
+                    ),
+                    minimumSize: const Size(48, 44),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                  label: const Text(
+                    'Open Game →',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
-                minimumSize: const Size(48, 48),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              icon: Icon(
-                isLastSolved
-                    ? Icons.done_all_rounded
-                    : Icons.arrow_forward_rounded,
-                size: 18,
-              ),
-              label: Text(
-                isLastSolved ? 'Finish' : 'Next Puzzle',
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
+            ],
           ),
       ],
     );
@@ -2353,7 +2921,7 @@ class _PvModePill extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
       child: Container(
-        height: 36,
+        height: 42,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           color: selected
