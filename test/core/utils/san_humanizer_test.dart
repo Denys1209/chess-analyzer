@@ -18,11 +18,18 @@ void main() {
   });
 
   group('SanHumanizer.humanizeSan', () {
-    test('humanizes standard piece and pawn moves', () {
+    test('humanizes standard piece and pawn moves with disambiguation', () {
       expect(SanHumanizer.humanizeSan('Nf3'), 'knight to f3');
-      expect(SanHumanizer.humanizeSan('Nbd2'), 'knight to d2');
+      expect(SanHumanizer.humanizeSan('Rad1'), 'a-rook to d1');
+      expect(SanHumanizer.humanizeSan('Nbd2'), 'b-knight to d2');
       expect(SanHumanizer.humanizeSan('e4'), 'pawn to e4');
-      expect(SanHumanizer.humanizeSan('R1e3'), 'rook to e3');
+      expect(SanHumanizer.humanizeSan('R1d2'), '1st-rank rook to d2');
+      expect(SanHumanizer.humanizeSan('R1e3'), '1st-rank rook to e3');
+      expect(SanHumanizer.humanizeSan('R2xd2'), '2nd-rank rook takes on d2');
+      expect(SanHumanizer.humanizeSan('R3f3'), '3rd-rank rook to f3');
+      expect(SanHumanizer.humanizeSan('R4d4'), '4th-rank rook to d4');
+      expect(SanHumanizer.humanizeSan('Qh4e1'), 'queen on h4 to e1');
+      expect(SanHumanizer.humanizeSan('Qh4xe1+'), 'queen on h4 takes on e1 with check');
     });
 
     test('humanizes captures, checks, and checkmates', () {
@@ -34,20 +41,20 @@ void main() {
         SanHumanizer.humanizeSan('Qxh7#'),
         'queen takes on h7 with checkmate',
       );
-      expect(SanHumanizer.humanizeSan('exd5'), 'pawn takes on d5');
+      expect(SanHumanizer.humanizeSan('exd5'), 'e-pawn takes on d5');
       expect(
         SanHumanizer.humanizeSan('Nf6+!'),
         'knight to f6 with check',
       );
     });
 
-    test('humanizes kingside and queenside castling', () {
-      expect(SanHumanizer.humanizeSan('O-O'), 'castles kingside');
-      expect(SanHumanizer.humanizeSan('O-O-O'), 'castles queenside');
-      expect(SanHumanizer.humanizeSan('0-0+'), 'castles kingside with check');
+    test('humanizes kingside and queenside castling as gerunds', () {
+      expect(SanHumanizer.humanizeSan('O-O'), 'castling kingside');
+      expect(SanHumanizer.humanizeSan('O-O-O'), 'castling queenside');
+      expect(SanHumanizer.humanizeSan('0-0+'), 'castling kingside with check');
       expect(
         SanHumanizer.humanizeSan('O-O-O#'),
-        'castles queenside with checkmate',
+        'castling queenside with checkmate',
       );
     });
 
@@ -62,7 +69,7 @@ void main() {
       );
       expect(
         SanHumanizer.humanizeSan('exd8=Q+'),
-        'pawn takes on d8 and promotes to queen with check',
+        'e-pawn takes on d8 and promotes to queen with check',
       );
     });
 

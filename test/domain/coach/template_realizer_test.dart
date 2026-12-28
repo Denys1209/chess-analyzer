@@ -87,6 +87,7 @@ void main() {
               materialDelta: 3,
               playedSan: 'Ne5',
               bestSan: 'Nd5',
+              refutationSan: 'Nxh5',
               positionalTag: PositionalTags.castled,
               openingName: 'Sicilian Defense',
               ecoCode: 'B20',
@@ -542,6 +543,7 @@ void main() {
                   materialDelta: delta,
                   playedSan: 'Ne5',
                   bestSan: 'Nd5',
+                  refutationSan: delta < 0 ? 'Nxh5' : null,
                   positionalTag: PositionalTags.castled,
                   openingName: 'Sicilian Defense',
                   ecoCode: 'B20',
@@ -569,6 +571,271 @@ void main() {
           }
         }
       }
+    });
+
+    test('rewrites second-person pronouns cleanly when isUserMove is false', () {
+      const blunderFact = MotifFact(
+        motif: MotifType.hangsPiece,
+        piece: 'Q',
+        square: 'h5',
+        materialDelta: -9,
+        playedSan: 'Qh5',
+        bestSan: 'Nc3',
+        refutationSan: 'Nxh5',
+      );
+
+      // User move keeps second-person phrasing.
+      final userText = realizer.realize(
+        classification: MoveClassification.blunder,
+        fact: blunderFact,
+        gameId: 0,
+        ply: 0,
+        isUserMove: true,
+      );
+      expect(userText.toLowerCase(), contains('your queen'));
+
+      // Opponent move rewrites "your" -> "their" and never says "your queen".
+      final oppText = realizer.realize(
+        classification: MoveClassification.blunder,
+        fact: blunderFact,
+        gameId: 0,
+        ply: 0,
+        isUserMove: false,
+        moverLabel: 'Black',
+      );
+      expect(oppText.toLowerCase(), contains('their queen'));
+      expect(oppText.toLowerCase(), isNot(contains('your')));
+
+      // Capitalized "You" rewrites to moverLabel (or "Opponent" when omitted).
+      final custom = TemplateRealizer.fromJsonString('''
+      {
+        "blunder:default": [
+          "You hung your piece, which keeps you in trouble; after the trade, you lose material."
+        ]
+      }
+      ''');
+      final withLabel = custom.realize(
+        classification: MoveClassification.blunder,
+        fact: blunderFact,
+        gameId: 0,
+        ply: 0,
+        isUserMove: false,
+        moverLabel: 'White',
+      );
+      expect(
+        withLabel,
+        'White hung their piece, which keeps them in trouble; after the trade, they lose material.',
+      );
+
+      final withDefaultActor = custom.realize(
+        classification: MoveClassification.blunder,
+        fact: blunderFact,
+        gameId: 0,
+        ply: 0,
+        isUserMove: false,
+      );
+      expect(withDefaultActor, startsWith('Opponent hung their piece'));
+
+      // Verify NO bundled template leaks "you" or "your" when isUserMove == false.
+      final secondPersonWord = RegExp(r'\b(you|your)\b', caseSensitive: false);
+      for (final cls in MoveClassification.values) {
+        for (final motif in MotifType.values) {
+          for (var ply = 0; ply < 3; ply++) {
+            final rendered = realizer.realize(
+              classification: cls,
+              fact: MotifFact(
+                motif: motif,
+                piece: 'R',
+                square: 'e1',
+                targetPiece: 'K',
+                targetSquare: 'e8',
+                secondaryTargetPiece: 'Q',
+                secondaryTargetSquare: 'd8',
+                mateIn: 2,
+                materialDelta: -3,
+                playedSan: 'Re1',
+                bestSan: 'Rd1',
+                refutationSan: 'Rd8',
+                positionalTag: PositionalTags.castled,
+              ),
+              gameId: 1,
+              ply: ply,
+              isUserMove: false,
+              moverLabel: 'Black',
+            );
+            expect(
+              secondPersonWord.hasMatch(rendered),
+              isFalse,
+              reason: 'Second-person pronoun leaked for $cls:$motif -> $rendered',
+            );
+          }
+        }
+      }
+    });
+
+    test('renders {refutation} slot with humanized SAN and safe fallback', () {
+      final custom = TemplateRealizer.fromJsonString('''
+      {
+        "blunder:hangs_piece": [
+          "Blunder! {played} runs into {refutation} ({refutationSan})."
+        ]
+      }
+      ''');
+
+      final withRef = custom.realize(
+        classification: MoveClassification.blunder,
+        fact: const MotifFact(
+          motif: MotifType.hangsPiece,
+          piece: 'Q',
+          square: 'h5',
+          playedSan: 'Qh5',
+          refutationSan: 'Nxh5',
+        ),
+        gameId: 0,
+        ply: 0,
+      );
+      expect(
+        withRef,
+        'Blunder! queen to h5 runs into knight takes on h5 (Nxh5).',
+      );
+
+      final withoutRef = custom.realize(
+        classification: MoveClassification.blunder,
+        fact: const MotifFact(
+          motif: MotifType.hangsPiece,
+          piece: 'Q',
+          square: 'h5',
+          playedSan: 'Qh5',
+        ),
+        gameId: 0,
+        ply: 0,
+      );
+      expect(withoutRef, contains("the opponent's reply"));
+      expect(withoutRef.contains('{'), isFalse);
+    });
+
+    test('renders all new motifs and castling gerund grammar cleanly', () {
+      final newMotifCases = <(MoveClassification, MotifFact, String)>[
+        (
+          MoveClassification.miss,
+          const MotifFact(
+            motif: MotifType.missedFreePiece,
+            piece: 'N',
+            square: 'e5',
+            targetPiece: 'N',
+            targetSquare: 'e5',
+            materialDelta: 3,
+            playedSan: 'a3',
+            bestSan: 'Rxe5',
+          ),
+          'knight',
+        ),
+        (
+          MoveClassification.best,
+          const MotifFact(
+            motif: MotifType.findsSkewer,
+            piece: 'R',
+            square: 'e1',
+            targetPiece: 'K',
+            targetSquare: 'e5',
+            secondaryTargetPiece: 'Q',
+            secondaryTargetSquare: 'e8',
+            playedSan: 'Re1+',
+            bestSan: 'Re1+',
+          ),
+          'skewer',
+        ),
+        (
+          MoveClassification.blunder,
+          const MotifFact(
+            motif: MotifType.allowsSkewer,
+            piece: 'R',
+            square: 'b8',
+            targetPiece: 'K',
+            targetSquare: 'b4',
+            secondaryTargetPiece: 'R',
+            secondaryTargetSquare: 'b1',
+            playedSan: 'a3',
+            bestSan: 'Kc3',
+            refutationSan: 'Rb8+',
+          ),
+          'skewer',
+        ),
+        (
+          MoveClassification.miss,
+          const MotifFact(
+            motif: MotifType.missedSkewer,
+            piece: 'R',
+            square: 'e1',
+            targetPiece: 'K',
+            targetSquare: 'e5',
+            secondaryTargetPiece: 'Q',
+            secondaryTargetSquare: 'e8',
+            playedSan: 'a3',
+            bestSan: 'Re1+',
+          ),
+          'skewer',
+        ),
+        (
+          MoveClassification.mistake,
+          const MotifFact(
+            motif: MotifType.missedPin,
+            piece: 'B',
+            square: 'b5',
+            targetPiece: 'N',
+            targetSquare: 'c6',
+            secondaryTargetPiece: 'K',
+            secondaryTargetSquare: 'e8',
+            playedSan: 'a3',
+            bestSan: 'Bb5',
+          ),
+          'pin',
+        ),
+        (
+          MoveClassification.blunder,
+          const MotifFact(
+            motif: MotifType.backRankMate,
+            piece: 'R',
+            square: 'd1',
+            mateIn: 1,
+            playedSan: 'a3',
+            bestSan: 'g3',
+            refutationSan: 'Rd1#',
+          ),
+          'back',
+        ),
+      ];
+
+      for (final (cls, fact, expectedKeyword) in newMotifCases) {
+        final rendered = realizer.realize(
+          classification: cls,
+          fact: fact,
+          gameId: 0,
+          ply: 0,
+        );
+        expect(rendered, isNotEmpty);
+        expect(rendered.contains('{'), isFalse);
+        expect(
+          rendered.toLowerCase(),
+          contains(expectedKeyword),
+          reason: 'Expected "$expectedKeyword" in $cls:${fact.motif.value} -> $rendered',
+        );
+      }
+
+      // Castling renders as gerund ("castling kingside"), never "castles kingside".
+      final castleText = realizer.realize(
+        classification: MoveClassification.best,
+        fact: const MotifFact(
+          motif: MotifType.positionalFallback,
+          playedSan: 'O-O',
+          bestSan: 'O-O',
+          positionalTag: PositionalTags.castled,
+        ),
+        gameId: 0,
+        ply: 0,
+      );
+      expect(castleText.toLowerCase(), contains('castling kingside'));
+      expect(castleText.toLowerCase(), isNot(contains('castles kingside')));
     });
   });
 }

@@ -4,13 +4,19 @@ import 'dart:convert';
 enum MotifType {
   book('book'),
   allowsMate('allows_mate'),
+  backRankMate('back_rank_mate'),
   missedMate('missed_mate'),
   hangsPiece('hangs_piece'),
+  missedFreePiece('missed_free_piece'),
   allowsFork('allows_fork'),
   missedFork('missed_fork'),
   findsFork('finds_fork'),
+  allowsSkewer('allows_skewer'),
+  findsSkewer('finds_skewer'),
+  missedSkewer('missed_skewer'),
   allowsPin('allows_pin'),
   createsPin('creates_pin'),
+  missedPin('missed_pin'),
   findsDiscoveredAttack('finds_discovered_attack'),
   allowsDiscoveredAttack('allows_discovered_attack'),
   missedDiscoveredAttack('missed_discovered_attack'),
@@ -23,6 +29,9 @@ enum MotifType {
 
   /// Stable snake_case identifier used in JSON persistence and template keys.
   final String value;
+
+  /// Alias for [value] matching other domain enum persistence helpers.
+  String get dbValue => value;
 
   /// Parses a persisted snake_case [raw] string into a [MotifType].
   ///
@@ -70,6 +79,7 @@ class MotifFact {
     this.materialDelta,
     this.playedSan,
     this.bestSan,
+    this.refutationSan,
     this.positionalTag,
     this.openingName,
     this.ecoCode,
@@ -86,9 +96,33 @@ class MotifFact {
   final int? materialDelta;
   final String? playedSan;
   final String? bestSan;
+  final String? refutationSan;
   final String? positionalTag;
   final String? openingName;
   final String? ecoCode;
+
+  /// Returns a copy of this [MotifFact] with selected fields replaced.
+  MotifFact copyWith({
+    String? refutationSan,
+  }) {
+    return MotifFact(
+      motif: motif,
+      piece: piece,
+      square: square,
+      targetPiece: targetPiece,
+      targetSquare: targetSquare,
+      secondaryTargetPiece: secondaryTargetPiece,
+      secondaryTargetSquare: secondaryTargetSquare,
+      mateIn: mateIn,
+      materialDelta: materialDelta,
+      playedSan: playedSan,
+      bestSan: bestSan,
+      refutationSan: refutationSan ?? this.refutationSan,
+      positionalTag: positionalTag,
+      openingName: openingName,
+      ecoCode: ecoCode,
+    );
+  }
 
   /// Serializes this [MotifFact] to a JSON-compatible map, omitting null fields.
   Map<String, dynamic> toJson() {
@@ -106,6 +140,7 @@ class MotifFact {
       if (materialDelta != null) 'materialDelta': materialDelta,
       if (playedSan != null) 'playedSan': playedSan,
       if (bestSan != null) 'bestSan': bestSan,
+      if (refutationSan != null) 'refutationSan': refutationSan,
       if (positionalTag != null) 'positionalTag': positionalTag,
       if (openingName != null) 'openingName': openingName,
       if (ecoCode != null) 'ecoCode': ecoCode,
@@ -126,6 +161,7 @@ class MotifFact {
       materialDelta: (json['materialDelta'] as num?)?.toInt(),
       playedSan: json['playedSan'] as String?,
       bestSan: json['bestSan'] as String?,
+      refutationSan: json['refutationSan'] as String?,
       positionalTag: json['positionalTag'] as String?,
       openingName: json['openingName'] as String?,
       ecoCode: json['ecoCode'] as String?,
@@ -159,6 +195,7 @@ class MotifFact {
         other.materialDelta == materialDelta &&
         other.playedSan == playedSan &&
         other.bestSan == bestSan &&
+        other.refutationSan == refutationSan &&
         other.positionalTag == positionalTag &&
         other.openingName == openingName &&
         other.ecoCode == ecoCode;
@@ -177,6 +214,7 @@ class MotifFact {
         materialDelta,
         playedSan,
         bestSan,
+        refutationSan,
         positionalTag,
         openingName,
         ecoCode,

@@ -709,5 +709,220 @@ void main() {
 
       expect(fact.motif, isNot(MotifType.findsDiscoveredAttack));
     });
+
+    test('populates refutationSan from refutation PV first move', () {
+      // 1. e4 e5 2. Qh5?? allows 2... Nxh5.
+      const fenBefore =
+          'rnbqkb1r/pppp1ppp/5n2/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 2 3';
+      const fenAfter =
+          'rnbqkb1r/pppp1ppp/5n2/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 3 3';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'd1h5',
+        sanMove: 'Qh5',
+        isWhiteMove: true,
+        classification: MoveClassification.blunder,
+        bestMoveUci: 'b1c3',
+        bestMoveSan: 'Nc3',
+        refutationPvUci: const ['f6h5'],
+      );
+
+      expect(fact.motif, MotifType.hangsPiece);
+      expect(fact.refutationSan, 'Nxh5');
+
+      // JSON round-trip preserves refutationSan and omits it when absent.
+      final decoded = MotifFact.fromJson(fact.toJson());
+      expect(decoded.refutationSan, 'Nxh5');
+      expect(decoded, equals(fact));
+
+      final legacyRow = MotifFact.fromJson(const <String, dynamic>{
+        'motif': 'hangs_piece',
+        'piece': 'Q',
+        'square': 'h5',
+      });
+      expect(legacyRow.refutationSan, isNull);
+    });
+
+    test('detects back_rank_mate when played move delivers back-rank checkmate',
+        () {
+      // White plays Qe8# mating Black's king on g8 boxed in by f7/g7/h7 pawns.
+      const fenBefore = '6k1/5ppp/8/8/8/8/5PPP/4Q1K1 w - - 0 1';
+      const fenAfter = '4Q1k1/5ppp/8/8/8/8/5PPP/6K1 b - - 1 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'e1e8',
+        sanMove: 'Qe8#',
+        isWhiteMove: true,
+        classification: MoveClassification.best,
+        bestMoveUci: 'e1e8',
+        bestMoveSan: 'Qe8#',
+      );
+
+      expect(fact.motif, MotifType.backRankMate);
+      expect(fact.piece, 'Q');
+      expect(fact.square, 'e8');
+      expect(fact.mateIn, 1);
+    });
+
+    test('detects back_rank_mate when blunder allows forced back-rank checkmate',
+        () {
+      // White's king on g1 is boxed in by pawns on f2/g2/h2; a3?? allows ...Rd1#.
+      const fenBefore = '3r2k1/5ppp/8/8/8/8/P4PPP/6K1 w - - 0 1';
+      const fenAfter = '3r2k1/5ppp/8/8/8/P7/5PPP/6K1 b - - 0 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'a2a3',
+        sanMove: 'a3',
+        isWhiteMove: true,
+        classification: MoveClassification.blunder,
+        bestMoveUci: 'g2g3',
+        bestMoveSan: 'g3',
+        mateEvalAfter: -1,
+        bestPvUci: const ['g2g3'],
+        refutationPvUci: const ['d8d1'],
+      );
+
+      expect(fact.motif, MotifType.backRankMate);
+      expect(fact.piece, 'R');
+      expect(fact.square, 'd1');
+      expect(fact.mateIn, 1);
+      expect(fact.refutationSan, 'Rd1#');
+    });
+
+    test('detects missed_free_piece when blunder/miss ignores undefended piece',
+        () {
+      // Black's knight on e5 is completely undefended; White plays a3 (miss)
+      // instead of capturing it with Rxe5.
+      const fenBefore = '6k1/5ppp/8/4n3/8/8/P4PPP/4R1K1 w - - 0 1';
+      const fenAfter = '6k1/5ppp/8/4n3/8/P7/5PPP/4R1K1 b - - 0 1';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'a2a3',
+        sanMove: 'a3',
+        isWhiteMove: true,
+        classification: MoveClassification.miss,
+        bestMoveUci: 'e1e5',
+        bestMoveSan: 'Rxe5',
+        bestPvUci: const ['e1e5', 'g8f8'],
+        refutationPvUci: const ['e5c6'],
+      );
+
+      expect(fact.motif, MotifType.missedFreePiece);
+      expect(fact.targetPiece, 'N');
+      expect(fact.targetSquare, 'e5');
+      expect(fact.materialDelta, 3);
+      expect(fact.bestSan, 'Rxe5');
+      expect(fact.refutationSan, 'Nc6');
+    });
+
+    test('detects finds_skewer, allows_skewer, and missed_skewer', () {
+      // finds_skewer: White plays Re1+ skewering Black's King on e5 to Black's Queen on e8.
+      const findsBefore = '4q3/8/8/4k3/8/8/8/R5K1 w - - 0 1';
+      const findsAfter = '4q3/8/8/4k3/8/8/8/4R1K1 b - - 1 1';
+
+      final findsFact = detector.detect(
+        fenBefore: findsBefore,
+        fenAfter: findsAfter,
+        uciMove: 'a1e1',
+        sanMove: 'Re1+',
+        isWhiteMove: true,
+        classification: MoveClassification.best,
+        bestMoveUci: 'a1e1',
+        bestMoveSan: 'Re1+',
+      );
+      expect(findsFact.motif, MotifType.findsSkewer);
+      expect(findsFact.piece, 'R');
+      expect(findsFact.square, 'e1');
+      expect(findsFact.targetPiece, 'K');
+      expect(findsFact.targetSquare, 'e5');
+      expect(findsFact.secondaryTargetPiece, 'Q');
+      expect(findsFact.secondaryTargetSquare, 'e8');
+
+      // allows_skewer: White plays a3?? allowing ...Rb8+ skewering White's King on b4 to Rook on b1.
+      const allowsBefore = 'r5k1/8/8/8/1K6/8/P7/1R6 w - - 0 1';
+      const allowsAfter = 'r5k1/8/8/8/1K6/P7/8/1R6 b - - 0 1';
+
+      final allowsFact = detector.detect(
+        fenBefore: allowsBefore,
+        fenAfter: allowsAfter,
+        uciMove: 'a2a3',
+        sanMove: 'a3',
+        isWhiteMove: true,
+        classification: MoveClassification.blunder,
+        bestMoveUci: 'b4c3',
+        bestMoveSan: 'Kc3',
+        bestPvUci: const ['b4c3'],
+        refutationPvUci: const ['a8b8', 'b4c3', 'b8b1'],
+      );
+      expect(allowsFact.motif, MotifType.allowsSkewer);
+      expect(allowsFact.piece, 'R');
+      expect(allowsFact.square, 'b8');
+      expect(allowsFact.targetPiece, 'K');
+      expect(allowsFact.targetSquare, 'b4');
+      expect(allowsFact.secondaryTargetPiece, 'R');
+      expect(allowsFact.secondaryTargetSquare, 'b1');
+      expect(allowsFact.refutationSan, 'Rb8+');
+
+      // missed_skewer: White plays a3 (miss) instead of Re1+ skewering Ke5 to Qe8.
+      const missedBefore = '4q3/8/8/4k3/8/8/P7/R5K1 w - - 0 1';
+      const missedAfter = '4q3/8/8/4k3/8/P7/8/R5K1 b - - 0 1';
+
+      final missedFact = detector.detect(
+        fenBefore: missedBefore,
+        fenAfter: missedAfter,
+        uciMove: 'a2a3',
+        sanMove: 'a3',
+        isWhiteMove: true,
+        classification: MoveClassification.miss,
+        bestMoveUci: 'a1e1',
+        bestMoveSan: 'Re1+',
+        bestPvUci: const ['a1e1', 'e5f6', 'e1e8'],
+        refutationPvUci: const ['e5f6'],
+      );
+      expect(missedFact.motif, MotifType.missedSkewer);
+      expect(missedFact.piece, 'R');
+      expect(missedFact.square, 'e1');
+      expect(missedFact.targetPiece, 'K');
+      expect(missedFact.targetSquare, 'e5');
+      expect(missedFact.secondaryTargetPiece, 'Q');
+      expect(missedFact.secondaryTargetSquare, 'e8');
+    });
+
+    test('detects missed_pin on the best-move timeline', () {
+      // White plays a3 (miss) instead of Bb5 pinning Black's knight on c6 to King on e8.
+      const fenBefore =
+          'r1bqkbnr/ppp2ppp/2np4/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 4';
+      const fenAfter =
+          'r1bqkbnr/ppp2ppp/2np4/4p3/4P3/P4N2/1PPP1PPP/RNBQKB1R b KQkq - 0 4';
+
+      final fact = detector.detect(
+        fenBefore: fenBefore,
+        fenAfter: fenAfter,
+        uciMove: 'a2a3',
+        sanMove: 'a3',
+        isWhiteMove: true,
+        classification: MoveClassification.mistake,
+        bestMoveUci: 'f1b5',
+        bestMoveSan: 'Bb5',
+        bestPvUci: const ['f1b5', 'c8d7'],
+        refutationPvUci: const ['g8f6'],
+      );
+
+      expect(fact.motif, MotifType.missedPin);
+      expect(fact.piece, 'B');
+      expect(fact.square, 'b5');
+      expect(fact.targetPiece, 'N');
+      expect(fact.targetSquare, 'c6');
+      expect(fact.secondaryTargetPiece, 'K');
+      expect(fact.secondaryTargetSquare, 'e8');
+    });
   });
 }

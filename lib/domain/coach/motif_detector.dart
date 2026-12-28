@@ -51,6 +51,24 @@ class _PinMatch {
   final int rearSq;
 }
 
+class _SkewerMatch {
+  const _SkewerMatch({
+    required this.slider,
+    required this.sliderSq,
+    required this.frontPiece,
+    required this.frontSq,
+    required this.rearPiece,
+    required this.rearSq,
+  });
+
+  final MotifPiece slider;
+  final int sliderSq;
+  final MotifPiece frontPiece;
+  final int frontSq;
+  final MotifPiece rearPiece;
+  final int rearSq;
+}
+
 class _DiscoveredMatch {
   const _DiscoveredMatch({
     required this.slider,
@@ -122,6 +140,8 @@ class MotifDetector {
 
     final playedMove = boardBefore.applyUci(uciMove);
     final refutationSteps = _simulateTimeline(boardAfter, refutationPvUci);
+    final refutationSan =
+        refutationSteps.isNotEmpty ? _formatMoveSan(refutationSteps.first) : null;
     final effectiveBestPv = bestPvUci.isNotEmpty
         ? bestPvUci
         : (bestMoveUci != null && bestMoveUci.isNotEmpty
@@ -131,11 +151,15 @@ class MotifDetector {
 
     final isBadMove = _isBadClassification(classification);
 
-    // 1. Priority 1: allows_mate / missed_mate
+    MotifFact withRefutation(MotifFact fact) =>
+        refutationSan == null ? fact : fact.copyWith(refutationSan: refutationSan);
+
+    // 1. Priority 1: back_rank_mate / allows_mate / missed_mate
     final mateFact = _detectMate(
       isWhiteMove: isWhiteMove,
       isBadMove: isBadMove,
       boardAfter: boardAfter,
+      playedMove: playedMove,
       uciMove: uciMove,
       bestMoveUci: bestMoveUci,
       mateEvalBefore: mateEvalBefore,
@@ -145,7 +169,7 @@ class MotifDetector {
       sanMove: sanMove,
       bestMoveSan: bestMoveSan,
     );
-    if (mateFact != null) return mateFact;
+    if (mateFact != null) return withRefutation(mateFact);
 
     // 2. Priority 2: hangs_piece
     if (isBadMove) {
@@ -158,7 +182,7 @@ class MotifDetector {
         sanMove: sanMove,
         bestMoveSan: bestMoveSan,
       );
-      if (hangsFact != null) return hangsFact;
+      if (hangsFact != null) return withRefutation(hangsFact);
     }
 
     // 3. Priority 3: allows_fork / missed_fork / finds_fork
@@ -174,21 +198,39 @@ class MotifDetector {
       sanMove: sanMove,
       bestMoveSan: bestMoveSan,
     );
-    if (forkFact != null) return forkFact;
+    if (forkFact != null) return withRefutation(forkFact);
 
-    // 4. Priority 4: allows_pin / creates_pin
+    // 4. Priority 4: allows_pin / creates_pin / missed_pin
     final pinFact = _detectPins(
       boardAfter: boardAfter,
       playedMove: playedMove,
       refutationSteps: refutationSteps,
+      bestSteps: bestSteps,
       isWhiteMove: isWhiteMove,
       isBadMove: isBadMove,
+      uciMove: uciMove,
+      bestMoveUci: bestMoveUci,
       sanMove: sanMove,
       bestMoveSan: bestMoveSan,
     );
-    if (pinFact != null) return pinFact;
+    if (pinFact != null) return withRefutation(pinFact);
 
-    // 5. Priority 5: finds_discovered_attack / allows_discovered_attack / missed_discovered_attack
+    // 5. Priority 5: finds_skewer / allows_skewer / missed_skewer
+    final skewerFact = _detectSkewers(
+      boardAfter: boardAfter,
+      playedMove: playedMove,
+      refutationSteps: refutationSteps,
+      bestSteps: bestSteps,
+      isWhiteMove: isWhiteMove,
+      isBadMove: isBadMove,
+      uciMove: uciMove,
+      bestMoveUci: bestMoveUci,
+      sanMove: sanMove,
+      bestMoveSan: bestMoveSan,
+    );
+    if (skewerFact != null) return withRefutation(skewerFact);
+
+    // 6. Priority 6: finds_discovered_attack / allows_discovered_attack / missed_discovered_attack
     final discoveredFact = _detectDiscoveredAttacks(
       boardBefore: boardBefore,
       boardAfter: boardAfter,
@@ -202,9 +244,9 @@ class MotifDetector {
       sanMove: sanMove,
       bestMoveSan: bestMoveSan,
     );
-    if (discoveredFact != null) return discoveredFact;
+    if (discoveredFact != null) return withRefutation(discoveredFact);
 
-    // 6. Priority 6: trapped_piece
+    // 7. Priority 7: trapped_piece
     final trappedFact = _detectTrappedPieces(
       boardBefore: boardBefore,
       boardAfter: boardAfter,
@@ -214,9 +256,23 @@ class MotifDetector {
       sanMove: sanMove,
       bestMoveSan: bestMoveSan,
     );
-    if (trappedFact != null) return trappedFact;
+    if (trappedFact != null) return withRefutation(trappedFact);
 
-    // 7. Priority 7: material_swing
+    // 8. Priority 8: missed_free_piece
+    final missedFreeFact = _detectMissedFreePiece(
+      boardBefore: boardBefore,
+      playedMove: playedMove,
+      bestSteps: bestSteps,
+      isWhiteMove: isWhiteMove,
+      classification: classification,
+      uciMove: uciMove,
+      bestMoveUci: bestMoveUci,
+      sanMove: sanMove,
+      bestMoveSan: bestMoveSan,
+    );
+    if (missedFreeFact != null) return withRefutation(missedFreeFact);
+
+    // 9. Priority 9: material_swing
     final swingFact = _detectMaterialSwing(
       boardBefore: boardBefore,
       boardAfter: boardAfter,
@@ -229,16 +285,18 @@ class MotifDetector {
       sanMove: sanMove,
       bestMoveSan: bestMoveSan,
     );
-    if (swingFact != null) return swingFact;
+    if (swingFact != null) return withRefutation(swingFact);
 
-    // 8. Priority 8: positional_fallback
-    return _detectPositionalFallback(
-      boardBefore: boardBefore,
-      boardAfter: boardAfter,
-      playedMove: playedMove,
-      isWhiteMove: isWhiteMove,
-      sanMove: sanMove,
-      bestMoveSan: bestMoveSan,
+    // 10. Priority 10: positional_fallback
+    return withRefutation(
+      _detectPositionalFallback(
+        boardBefore: boardBefore,
+        boardAfter: boardAfter,
+        playedMove: playedMove,
+        isWhiteMove: isWhiteMove,
+        sanMove: sanMove,
+        bestMoveSan: bestMoveSan,
+      ),
     );
   }
 
@@ -276,12 +334,13 @@ class MotifDetector {
   }
 
   // ---------------------------------------------------------------------------
-  // 1. allows_mate / missed_mate
+  // 1. back_rank_mate / allows_mate / missed_mate
   // ---------------------------------------------------------------------------
   MotifFact? _detectMate({
     required bool isWhiteMove,
     required bool isBadMove,
     required MotifBoard boardAfter,
+    required AppliedMotifMove? playedMove,
     required String uciMove,
     required String? bestMoveUci,
     required int? mateEvalBefore,
@@ -291,8 +350,21 @@ class MotifDetector {
     required String sanMove,
     required String? bestMoveSan,
   }) {
-    // If the played move itself delivered checkmate, it never allows or misses mate.
+    // If the played move itself delivered checkmate, check for back-rank mate;
+    // otherwise it never allows or misses mate.
     if (boardAfter.isCheckmate) {
+      if (_isBackRankMate(boardAfter, matedKingIsWhite: !isWhiteMove)) {
+        return MotifFact(
+          motif: MotifType.backRankMate,
+          piece: playedMove?.movedPiece.upperRole,
+          square: playedMove != null
+              ? MotifBoard.squareName(playedMove.toSq)
+              : null,
+          mateIn: 1,
+          playedSan: sanMove,
+          bestSan: bestMoveSan,
+        );
+      }
       return null;
     }
 
@@ -311,6 +383,30 @@ class MotifDetector {
         mateEvalBefore == null ? null : (isWhiteMove ? mateEvalBefore : -mateEvalBefore);
     final moverMateAfter =
         mateEvalAfter == null ? null : (isWhiteMove ? mateEvalAfter : -mateEvalAfter);
+
+    // Check if refutation timeline delivers a back-rank checkmate first so
+    // back_rank_mate takes precedence over generic allows_mate.
+    for (var i = 0; i < refutationSteps.length; i += 2) {
+      final step = refutationSteps[i];
+      if (step.boardAfter.isCheckmate &&
+          _isBackRankMate(step.boardAfter, matedKingIsWhite: isWhiteMove)) {
+        final mateIn = (i ~/ 2) + 1;
+        final createdOrWorsened = moverMateBefore == null ||
+            moverMateBefore >= 0 ||
+            (moverMateBefore.abs() - mateIn) >= 2;
+        if (createdOrWorsened) {
+          return MotifFact(
+            motif: MotifType.backRankMate,
+            piece: step.move.movedPiece.upperRole,
+            square: MotifBoard.squareName(step.move.toSq),
+            mateIn: mateIn,
+            playedSan: sanMove,
+            bestSan: bestMoveSan,
+          );
+        }
+        break;
+      }
+    }
 
     // Opponent now has forced mate after the played move. Only emit allows_mate
     // if the move created a forced mate or made an existing mate substantially
@@ -377,6 +473,33 @@ class MotifDetector {
     }
 
     return null;
+  }
+
+  /// Returns `true` when [board] is checkmate with the mated king on rank 1
+  /// (White) or rank 8 (Black) and boxed in by its own pawns on rank 2/7.
+  bool _isBackRankMate(MotifBoard board, {required bool matedKingIsWhite}) {
+    if (!board.isCheckmate) return false;
+    final kingSq = board.kingSquare(isWhite: matedKingIsWhite);
+    if (kingSq == null) return false;
+
+    final kingRank = kingSq ~/ 8;
+    final backRank = matedKingIsWhite ? 0 : 7;
+    if (kingRank != backRank) return false;
+
+    final shieldRank = matedKingIsWhite ? 1 : 6;
+    final kingFile = kingSq % 8;
+
+    for (var df = -1; df <= 1; df++) {
+      final f = kingFile + df;
+      if (f < 0 || f > 7) continue;
+      final shieldPiece = board.pieceAt(shieldRank * 8 + f);
+      if (shieldPiece == null ||
+          shieldPiece.isWhite != matedKingIsWhite ||
+          shieldPiece.role != 'p') {
+        return false;
+      }
+    }
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -611,14 +734,17 @@ class MotifDetector {
   }
 
   // ---------------------------------------------------------------------------
-  // 4. allows_pin / creates_pin
+  // 4. allows_pin / creates_pin / missed_pin
   // ---------------------------------------------------------------------------
   MotifFact? _detectPins({
     required MotifBoard boardAfter,
     required AppliedMotifMove? playedMove,
     required List<_TimelineStep> refutationSteps,
+    required List<_TimelineStep> bestSteps,
     required bool isWhiteMove,
     required bool isBadMove,
+    required String uciMove,
+    required String? bestMoveUci,
     required String sanMove,
     required String? bestMoveSan,
   }) {
@@ -663,6 +789,32 @@ class MotifDetector {
             playedSan: sanMove,
             bestSan: bestMoveSan,
           );
+        }
+      }
+
+      if (bestMoveUci == null || bestMoveUci != uciMove) {
+        for (var i = 0; i < bestSteps.length; i += 2) {
+          final step = bestSteps[i];
+          final missed = _findPinBySlider(
+            step.boardAfter,
+            sliderSq: step.move.toSq,
+            sliderIsWhite: isWhiteMove,
+          );
+          if (missed != null &&
+              (missed.pinnedPiece.role != 'p' ||
+                  missed.rearPiece.role == 'k')) {
+            return MotifFact(
+              motif: MotifType.missedPin,
+              piece: missed.slider.upperRole,
+              square: MotifBoard.squareName(missed.sliderSq),
+              targetPiece: missed.pinnedPiece.upperRole,
+              targetSquare: MotifBoard.squareName(missed.pinnedSq),
+              secondaryTargetPiece: missed.rearPiece.upperRole,
+              secondaryTargetSquare: MotifBoard.squareName(missed.rearSq),
+              playedSan: sanMove,
+              bestSan: bestMoveSan,
+            );
+          }
         }
       }
     }
@@ -726,7 +878,152 @@ class MotifDetector {
   }
 
   // ---------------------------------------------------------------------------
-  // 5. finds_discovered_attack / allows_discovered_attack / missed_discovered_attack
+  // 5. finds_skewer / allows_skewer / missed_skewer
+  // ---------------------------------------------------------------------------
+  MotifFact? _detectSkewers({
+    required MotifBoard boardAfter,
+    required AppliedMotifMove? playedMove,
+    required List<_TimelineStep> refutationSteps,
+    required List<_TimelineStep> bestSteps,
+    required bool isWhiteMove,
+    required bool isBadMove,
+    required String uciMove,
+    required String? bestMoveUci,
+    required String sanMove,
+    required String? bestMoveSan,
+  }) {
+    if (!isBadMove && playedMove != null) {
+      final found = _findSkewerBySlider(
+        boardAfter,
+        sliderSq: playedMove.toSq,
+        sliderIsWhite: isWhiteMove,
+      );
+      if (found != null) {
+        return MotifFact(
+          motif: MotifType.findsSkewer,
+          piece: found.slider.upperRole,
+          square: MotifBoard.squareName(found.sliderSq),
+          targetPiece: found.frontPiece.upperRole,
+          targetSquare: MotifBoard.squareName(found.frontSq),
+          secondaryTargetPiece: found.rearPiece.upperRole,
+          secondaryTargetSquare: MotifBoard.squareName(found.rearSq),
+          playedSan: sanMove,
+          bestSan: bestMoveSan,
+        );
+      }
+    }
+
+    if (isBadMove) {
+      for (var i = 0; i < refutationSteps.length; i += 2) {
+        final step = refutationSteps[i];
+        final oppSkewer = _findSkewerBySlider(
+          step.boardAfter,
+          sliderSq: step.move.toSq,
+          sliderIsWhite: !isWhiteMove,
+        );
+        if (oppSkewer != null) {
+          return MotifFact(
+            motif: MotifType.allowsSkewer,
+            piece: oppSkewer.slider.upperRole,
+            square: MotifBoard.squareName(oppSkewer.sliderSq),
+            targetPiece: oppSkewer.frontPiece.upperRole,
+            targetSquare: MotifBoard.squareName(oppSkewer.frontSq),
+            secondaryTargetPiece: oppSkewer.rearPiece.upperRole,
+            secondaryTargetSquare: MotifBoard.squareName(oppSkewer.rearSq),
+            playedSan: sanMove,
+            bestSan: bestMoveSan,
+          );
+        }
+      }
+
+      if (bestMoveUci == null || bestMoveUci != uciMove) {
+        for (var i = 0; i < bestSteps.length; i += 2) {
+          final step = bestSteps[i];
+          final missed = _findSkewerBySlider(
+            step.boardAfter,
+            sliderSq: step.move.toSq,
+            sliderIsWhite: isWhiteMove,
+          );
+          if (missed != null) {
+            return MotifFact(
+              motif: MotifType.missedSkewer,
+              piece: missed.slider.upperRole,
+              square: MotifBoard.squareName(missed.sliderSq),
+              targetPiece: missed.frontPiece.upperRole,
+              targetSquare: MotifBoard.squareName(missed.frontSq),
+              secondaryTargetPiece: missed.rearPiece.upperRole,
+              secondaryTargetSquare: MotifBoard.squareName(missed.rearSq),
+              playedSan: sanMove,
+              bestSan: bestMoveSan,
+            );
+          }
+        }
+      }
+    }
+
+    return null;
+  }
+
+  _SkewerMatch? _findSkewerBySlider(
+    MotifBoard board, {
+    required int sliderSq,
+    required bool sliderIsWhite,
+  }) {
+    final slider = board.pieceAt(sliderSq);
+    if (slider == null || slider.isWhite != sliderIsWhite) return null;
+    final dirs = _sliderDirections(slider.role);
+    if (dirs.isEmpty) return null;
+
+    final startR = sliderSq ~/ 8;
+    final startF = sliderSq % 8;
+
+    for (final d in dirs) {
+      int? firstSq;
+      MotifPiece? firstPiece;
+      var r = startR + d[0];
+      var f = startF + d[1];
+
+      while (r >= 0 && r <= 7 && f >= 0 && f <= 7) {
+        final sq = r * 8 + f;
+        final p = board.pieceAt(sq);
+        if (p != null) {
+          if (firstPiece == null) {
+            if (p.isWhite == sliderIsWhite) {
+              break;
+            }
+            firstSq = sq;
+            firstPiece = p;
+          } else {
+            if (p.isWhite != sliderIsWhite && p.role != 'k') {
+              final firstVal = firstPiece.role == 'k'
+                  ? 100
+                  : PieceValues.ofSymbol(firstPiece.role);
+              final rearVal = PieceValues.ofSymbol(p.role);
+              if ((firstPiece.role == 'k' || firstVal > rearVal) &&
+                  rearVal >= PieceValues.knight) {
+                return _SkewerMatch(
+                  slider: slider,
+                  sliderSq: sliderSq,
+                  frontPiece: firstPiece,
+                  frontSq: firstSq!,
+                  rearPiece: p,
+                  rearSq: sq,
+                );
+              }
+            }
+            break;
+          }
+        }
+        r += d[0];
+        f += d[1];
+      }
+    }
+
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6. finds_discovered_attack / allows_discovered_attack / missed_discovered_attack
   // ---------------------------------------------------------------------------
   MotifFact? _detectDiscoveredAttacks({
     required MotifBoard boardBefore,
@@ -1039,7 +1336,90 @@ class MotifDetector {
   }
 
   // ---------------------------------------------------------------------------
-  // 7. material_swing
+  // 8. missed_free_piece
+  // ---------------------------------------------------------------------------
+  MotifFact? _detectMissedFreePiece({
+    required MotifBoard boardBefore,
+    required AppliedMotifMove? playedMove,
+    required List<_TimelineStep> bestSteps,
+    required bool isWhiteMove,
+    required MoveClassification classification,
+    required String uciMove,
+    required String? bestMoveUci,
+    required String sanMove,
+    required String? bestMoveSan,
+  }) {
+    final isMissableClassification =
+        classification == MoveClassification.blunder ||
+            classification == MoveClassification.mistake ||
+            classification == MoveClassification.miss;
+    if (!isMissableClassification || bestSteps.isEmpty) return null;
+    if (bestMoveUci != null && bestMoveUci == uciMove) return null;
+
+    final bestFirst = bestSteps.first;
+    final captured = bestFirst.move.capturedPiece;
+    if (captured == null || captured.isWhite == isWhiteMove) return null;
+
+    final targetSq = bestFirst.move.toSq;
+    // If the player still captured on the same square with another piece,
+    // they did not ignore the free piece.
+    if (playedMove != null && playedMove.toSq == targetSq) return null;
+
+    final isEnPassant = bestFirst.move.movedPiece.role == 'p' &&
+        captured.role == 'p' &&
+        boardBefore.pieceAt(targetSq) == null;
+    final capturedSq = isEnPassant
+        ? (isWhiteMove ? targetSq - 8 : targetSq + 8)
+        : targetSq;
+
+    if (isEnPassant) {
+      final epSeeLoss = bestFirst.boardAfter.staticExchangeLoss(
+        targetSq,
+        defenderIsWhite: isWhiteMove,
+      );
+      final epGain = 1 - epSeeLoss;
+      if (epGain >= 1) {
+        return MotifFact(
+          motif: MotifType.missedFreePiece,
+          piece: captured.upperRole,
+          square: MotifBoard.squareName(capturedSq),
+          targetPiece: captured.upperRole,
+          targetSquare: MotifBoard.squareName(capturedSq),
+          materialDelta: epGain,
+          playedSan: sanMove,
+          bestSan: bestMoveSan,
+        );
+      }
+      return null;
+    }
+
+    final isUndefended =
+        boardBefore.attackersOf(capturedSq, byWhite: !isWhiteMove).isEmpty;
+    final seeGain = boardBefore.staticExchangeLoss(
+      capturedSq,
+      defenderIsWhite: !isWhiteMove,
+    );
+
+    if (isUndefended || seeGain >= 1) {
+      final gain =
+          seeGain >= 1 ? seeGain : PieceValues.ofSymbol(captured.role);
+      return MotifFact(
+        motif: MotifType.missedFreePiece,
+        piece: captured.upperRole,
+        square: MotifBoard.squareName(capturedSq),
+        targetPiece: captured.upperRole,
+        targetSquare: MotifBoard.squareName(capturedSq),
+        materialDelta: gain,
+        playedSan: sanMove,
+        bestSan: bestMoveSan,
+      );
+    }
+
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 9. material_swing
   // ---------------------------------------------------------------------------
   MotifFact? _detectMaterialSwing({
     required MotifBoard boardBefore,
@@ -1162,6 +1542,70 @@ class MotifDetector {
       }
     }
     return false;
+  }
+
+  /// Converts an applied [_TimelineStep] into Standard Algebraic Notation (SAN).
+  String _formatMoveSan(_TimelineStep step) {
+    final move = step.move;
+    final boardBefore = step.boardBefore;
+    final boardAfter = step.boardAfter;
+
+    final suffix = boardAfter.isCheckmate
+        ? '#'
+        : (boardAfter.isInCheck(isWhite: !move.movedPiece.isWhite) ? '+' : '');
+
+    if (move.isCastling) {
+      final fromFile = move.fromSq % 8;
+      final toFile = move.toSq % 8;
+      final castle = toFile > fromFile ? 'O-O' : 'O-O-O';
+      return '$castle$suffix';
+    }
+
+    final dest = MotifBoard.squareName(move.toSq);
+    final isCapture = move.capturedPiece != null;
+    final fromFileChar = String.fromCharCode('a'.codeUnitAt(0) + (move.fromSq % 8));
+    final fromRankChar = '${(move.fromSq ~/ 8) + 1}';
+
+    final buffer = StringBuffer();
+    if (move.movedPiece.role == 'p') {
+      if (isCapture) {
+        buffer.write(fromFileChar);
+      }
+    } else {
+      buffer.write(move.movedPiece.upperRole);
+      final ambiguous = <int>[];
+      for (final entry in boardBefore.pieces) {
+        final sq = entry.$1;
+        final piece = entry.$2;
+        if (sq == move.fromSq) continue;
+        if (piece.isWhite == move.movedPiece.isWhite &&
+            piece.role == move.movedPiece.role &&
+            boardBefore.legalDestinationsFrom(sq).contains(move.toSq)) {
+          ambiguous.add(sq);
+        }
+      }
+      if (ambiguous.isNotEmpty) {
+        final sameFile = ambiguous.any((sq) => (sq % 8) == (move.fromSq % 8));
+        final sameRank = ambiguous.any((sq) => (sq ~/ 8) == (move.fromSq ~/ 8));
+        if (!sameFile) {
+          buffer.write(fromFileChar);
+        } else if (!sameRank) {
+          buffer.write(fromRankChar);
+        } else {
+          buffer.write('$fromFileChar$fromRankChar');
+        }
+      }
+    }
+
+    if (isCapture) {
+      buffer.write('x');
+    }
+    buffer.write(dest);
+    if (move.promotionRole != null && move.promotionRole!.isNotEmpty) {
+      buffer.write('=${move.promotionRole!.toUpperCase()}');
+    }
+    buffer.write(suffix);
+    return buffer.toString();
   }
 
   static List<List<int>> _sliderDirections(String role) {
