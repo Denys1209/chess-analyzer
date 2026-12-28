@@ -58,6 +58,7 @@ Widget buildPlatformReviewBoard({
   String? threatArrowUci,
   String? hintSquare,
   Set<String>? highlightSquares,
+  Color? highlightSquaresColor,
   String? annotationSymbol,
   Color? annotationColor,
   String? annotationSquare,
@@ -117,12 +118,13 @@ Widget buildPlatformReviewBoard({
     );
   }
   if (highlightSquares != null) {
+    final ringColor = highlightSquaresColor ?? const Color(0xCC10B981);
     for (final rawSquare in highlightSquares) {
       final sq = rawSquare.trim().toLowerCase();
       if (sq.length == 2) {
         shapeSet.add(
           cg.Circle(
-            color: const Color(0xCC10B981),
+            color: ringColor,
             orig: sq,
           ),
         );

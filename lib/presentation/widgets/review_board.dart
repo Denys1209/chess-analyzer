@@ -20,6 +20,7 @@ class ReviewBoard extends StatelessWidget {
     this.threatArrowUci,
     this.hintSquare,
     this.highlightSquares,
+    this.highlightSquaresColor,
     this.annotationSymbol,
     this.annotationColor,
     this.annotationSquare,
@@ -37,6 +38,7 @@ class ReviewBoard extends StatelessWidget {
   final String? threatArrowUci;
   final String? hintSquare;
   final Set<String>? highlightSquares;
+  final Color? highlightSquaresColor;
   final String? annotationSymbol;
   final Color? annotationColor;
   final String? annotationSquare;
@@ -79,6 +81,7 @@ class ReviewBoard extends StatelessWidget {
           threatArrowUci: threatArrowUci,
           hintSquare: hintSquare,
           highlightSquares: highlightSquares,
+          highlightSquaresColor: highlightSquaresColor,
           annotationSymbol: annotationSymbol,
           annotationColor: annotationColor,
           annotationSquare: annotationSquare,

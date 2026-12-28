@@ -12,6 +12,7 @@ Widget buildPlatformReviewBoard({
   String? threatArrowUci,
   String? hintSquare,
   Set<String>? highlightSquares,
+  Color? highlightSquaresColor,
   String? annotationSymbol,
   Color? annotationColor,
   String? annotationSquare,
@@ -28,6 +29,7 @@ Widget buildPlatformReviewBoard({
     threatArrowUci: threatArrowUci,
     hintSquare: hintSquare,
     highlightSquares: highlightSquares,
+    highlightSquaresColor: highlightSquaresColor,
     annotationSymbol: annotationSymbol,
     annotationColor: annotationColor,
     annotationSquare: annotationSquare,
@@ -47,6 +49,7 @@ class _WebReviewBoard extends StatefulWidget {
     this.threatArrowUci,
     this.hintSquare,
     this.highlightSquares,
+    this.highlightSquaresColor,
     this.annotationSymbol,
     this.annotationColor,
     this.annotationSquare,
@@ -63,6 +66,7 @@ class _WebReviewBoard extends StatefulWidget {
   final String? threatArrowUci;
   final String? hintSquare;
   final Set<String>? highlightSquares;
+  final Color? highlightSquaresColor;
   final String? annotationSymbol;
   final Color? annotationColor;
   final String? annotationSquare;

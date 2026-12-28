@@ -2148,6 +2148,12 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
                       : null,
                   threatArrowUci: threatArrowUci,
                   highlightSquares: motifSquares,
+                  highlightSquaresColor: MoveClassification.fromDbValue(
+                            puzzle.move.classification,
+                          ) ==
+                          MoveClassification.blunder
+                      ? const Color(0xCCEF4444)
+                      : const Color(0xCCF97316),
                   annotationSquare: replayBadgeSquare,
                   annotationSymbol: replayBadgeCls?.symbol,
                   annotationColor: replayBadgeColor,

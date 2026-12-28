@@ -182,6 +182,19 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
 
   static final RegExp _squarePattern = RegExp(r'^[a-h][1-8]$');
 
+  static Color _motifHighlightColor(Move? move) {
+    if (move == null) return const Color(0xCC10B981);
+    final cls = MoveClassification.fromDbValue(move.classification);
+    return switch (cls) {
+      MoveClassification.blunder => const Color(0xCCEF4444),
+      MoveClassification.miss ||
+      MoveClassification.mistake =>
+        const Color(0xCCF97316),
+      MoveClassification.inaccuracy => const Color(0xCCF59E0B),
+      _ => const Color(0xCC10B981),
+    };
+  }
+
   static Set<String>? _extractMotifHighlightSquares(Move? move) {
     final raw = move?.motifFactsJson?.trim();
     if (raw == null || raw.isEmpty) return null;
@@ -1255,6 +1268,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                           bestMoveUci: bestMoveArrowUci,
                                           threatArrowUci: threatArrowUci,
                                           highlightSquares: highlightSquares,
+                                          highlightSquaresColor:
+                                              _motifHighlightColor(currentMove),
                                           annotationSymbol: annotationSymbol,
                                           annotationColor: annotationColor,
                                           annotationSquare: annotationSquare,
@@ -1354,6 +1369,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                     bestMoveUci: bestMoveArrowUci,
                                     threatArrowUci: threatArrowUci,
                                     highlightSquares: highlightSquares,
+                                    highlightSquaresColor:
+                                        _motifHighlightColor(currentMove),
                                     annotationSymbol: annotationSymbol,
                                     annotationColor: annotationColor,
                                     annotationSquare: annotationSquare,
