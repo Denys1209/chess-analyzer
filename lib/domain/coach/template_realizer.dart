@@ -69,11 +69,17 @@ class TemplateRealizer {
   Iterable<String> get keys => _templates.keys;
 
   /// Renders a natural plain-English coach sentence for the given move.
+  ///
+  /// When [isUserMove] is `false`, second-person phrasing (`"You"`, `"your"`,
+  /// `"you"`) is rewritten to third-person perspective using [moverLabel]
+  /// (e.g. `"White"`, `"Black"`, or `"Opponent"` when omitted).
   String realize({
     required MoveClassification classification,
     required MotifFact fact,
     required int gameId,
     required int ply,
+    bool isUserMove = true,
+    String? moverLabel,
   }) {
     final variants = _resolveVariants(classification, fact);
     final index = (gameId * 31 + ply).abs() % variants.length;
@@ -88,6 +94,9 @@ class TemplateRealizer {
     // Guarantee zero raw `{slot}` placeholders ever leak into user-facing text.
     rendered = rendered.replaceAll(_unfilledSlotPattern, '').trim();
     rendered = rendered.replaceAll(RegExp(r'\s{2,}'), ' ');
+    if (!isUserMove) {
+      rendered = _applyOpponentPerspective(rendered, moverLabel: moverLabel);
+    }
     return _capitalizeFirst(rendered);
   }
 
@@ -137,11 +146,15 @@ class TemplateRealizer {
   Map<String, String> _buildSlots(MotifFact fact) {
     final playedRaw = fact.playedSan?.trim() ?? '';
     final bestRaw = fact.bestSan?.trim() ?? '';
+    final refutationRaw = fact.refutationSan?.trim() ?? '';
     final playedHuman =
         playedRaw.isNotEmpty ? SanHumanizer.humanizeSan(playedRaw) : 'this move';
     final bestHuman = bestRaw.isNotEmpty
         ? SanHumanizer.humanizeSan(bestRaw)
         : 'a stronger alternative';
+    final refutationHuman = refutationRaw.isNotEmpty
+        ? SanHumanizer.humanizeSan(refutationRaw)
+        : "the opponent's reply";
 
     final opening = _formatOpening(fact.openingName, fact.ecoCode);
     final material = _formatMaterial(fact.materialDelta);
@@ -152,6 +165,8 @@ class TemplateRealizer {
       'playedSan': playedRaw.isNotEmpty ? playedRaw : 'this move',
       'best': bestHuman,
       'bestSan': bestRaw.isNotEmpty ? bestRaw : 'the best move',
+      'refutation': refutationHuman,
+      'refutationSan': refutationRaw.isNotEmpty ? refutationRaw : 'the reply',
       'piece': fact.piece != null && fact.piece!.isNotEmpty
           ? SanHumanizer.pieceName(fact.piece!)
           : 'piece',
@@ -215,6 +230,27 @@ class TemplateRealizer {
       default:
         return 'adjusting piece placement';
     }
+  }
+
+  String _applyOpponentPerspective(String text, {String? moverLabel}) {
+    final actor = (moverLabel != null && moverLabel.trim().isNotEmpty)
+        ? moverLabel.trim()
+        : 'Opponent';
+
+    var result = text;
+    // Object-position "you" after common verbs and prepositions -> "them".
+    result = result.replaceAllMapped(
+      RegExp(
+        r'\b(keeps|kept|against|for|to|with|gives|gave|lets|let|leaves|left|puts|put|makes|made)\s+you\b',
+        caseSensitive: false,
+      ),
+      (m) => '${m.group(1)} them',
+    );
+    result = result.replaceAll(RegExp(r'\bYour\b'), 'Their');
+    result = result.replaceAll(RegExp(r'\byour\b'), 'their');
+    result = result.replaceAll(RegExp(r'\bYou\b'), actor);
+    result = result.replaceAll(RegExp(r'\byou\b'), 'they');
+    return result;
   }
 
   String _capitalizeFirst(String text) {

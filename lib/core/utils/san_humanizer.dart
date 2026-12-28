@@ -43,10 +43,10 @@ abstract final class SanHumanizer {
     }
 
     if (raw == 'O-O' || raw == '0-0') {
-      return 'castles kingside$suffix';
+      return 'castling kingside$suffix';
     }
     if (raw == 'O-O-O' || raw == '0-0-0') {
-      return 'castles queenside$suffix';
+      return 'castling queenside$suffix';
     }
 
     // Parse optional pawn promotion (e.g. `e8=Q`, `exd8=N`).
@@ -66,23 +66,60 @@ abstract final class SanHumanizer {
     final dest = body.substring(body.length - 2);
     final prefix = body.substring(0, body.length - 2);
 
-    String piece = 'pawn';
-    if (prefix.isNotEmpty && 'KQRBN'.contains(prefix[0])) {
-      piece = pieceName(prefix[0]);
-    }
+    final subject = _formatSubject(prefix);
 
     if (promoPiece != null) {
       if (isCapture) {
-        return '$piece takes on $dest and promotes to $promoPiece$suffix';
+        return '$subject takes on $dest and promotes to $promoPiece$suffix';
       }
-      return '$piece promotes to $promoPiece on $dest$suffix';
+      return '$subject promotes to $promoPiece on $dest$suffix';
     }
 
     if (isCapture) {
-      return '$piece takes on $dest$suffix';
+      return '$subject takes on $dest$suffix';
     }
 
-    return '$piece to $dest$suffix';
+    return '$subject to $dest$suffix';
+  }
+
+  static String _formatSubject(String prefix) {
+    if (prefix.isEmpty) return 'pawn';
+
+    if ('KQRBN'.contains(prefix[0])) {
+      final piece = pieceName(prefix[0]);
+      final disambig = prefix.substring(1);
+      if (disambig.isEmpty) return piece;
+
+      if (disambig.length == 1) {
+        if ('abcdefgh'.contains(disambig)) {
+          return '$disambig-$piece';
+        }
+        if ('12345678'.contains(disambig)) {
+          return '${_ordinalRank(disambig)}-rank $piece';
+        }
+      }
+
+      return '$piece on $disambig';
+    }
+
+    if (prefix.length == 1 && 'abcdefgh'.contains(prefix)) {
+      return '$prefix-pawn';
+    }
+
+    return 'pawn';
+  }
+
+  static String _ordinalRank(String rank) {
+    switch (rank) {
+      case '1':
+        return '1st';
+      case '2':
+        return '2nd';
+      case '3':
+        return '3rd';
+      default:
+        return '${rank}th';
+    }
   }
 
   /// Converts a forced mate distance (e.g. `2` or `-2`) into `"checkmate in 2"`.

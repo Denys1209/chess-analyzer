@@ -10,6 +10,16 @@
     "Sharp eye! Playing {played} lands a decisive {piece} fork on {square}.",
     "You found the critical tactic: {played} attacks both the {targetPiece} and the {secondaryTargetPiece} at once."
   ],
+  "great:finds_skewer": [
+    "Great move! {played} lands a decisive {piece} skewer on {square}, driving the {targetPiece} away to expose the {secondaryTargetPiece} on {secondaryTargetSquare}.",
+    "Sharp eye! Putting your {piece} on {square} skewers the {targetPiece} on {targetSquare} in front of the {secondaryTargetPiece}.",
+    "You spotted the winning tactic: {played} lines up a crushing skewer through the {targetPiece} onto the {secondaryTargetPiece}."
+  ],
+  "great:back_rank_mate": [
+    "Great move! {played} delivers a clinical back-rank checkmate while the opponent's king is trapped behind its own pawns.",
+    "Decisive finish! {played} punishes the weak back rank for immediate checkmate.",
+    "You found the knockout blow: {played} seals a classic back-rank checkmate."
+  ],
   "great:creates_pin": [
     "Great find! {played} is the key move, pinning the {targetPiece} on {targetSquare} to the {secondaryTargetPiece} on {secondaryTargetSquare}.",
     "Nice precision! Putting your {piece} on {square} creates a punishing pin against the {targetPiece}.",
@@ -49,6 +59,16 @@
     "Best move! {played} forks the {targetPiece} on {targetSquare} and the {secondaryTargetPiece} on {secondaryTargetSquare}.",
     "Spot on! Your {piece} on {square} attacks both the {targetPiece} and the {secondaryTargetPiece}.",
     "Exactly right: {played} lands a clean double attack on {targetSquare} and {secondaryTargetSquare}."
+  ],
+  "best:finds_skewer": [
+    "Best move! {played} skewers the {targetPiece} on {targetSquare} to win the {secondaryTargetPiece} behind it on {secondaryTargetSquare}.",
+    "Accurate tactic: your {piece} on {square} attacks the {targetPiece} and lines up the {secondaryTargetPiece} behind it.",
+    "Top choice! {played} forces the {targetPiece} to move and exposes the {secondaryTargetPiece} on {secondaryTargetSquare}."
+  ],
+  "best:back_rank_mate": [
+    "Best move! {played} delivers a textbook back-rank checkmate with the enemy king boxed in by its pawns.",
+    "Checkmate on the back rank! {played} finishes the game immediately.",
+    "Clinical finish: {played} exploits the trapped king on the back rank for checkmate."
   ],
   "best:creates_pin": [
     "Best move! {played} pins the {targetPiece} on {targetSquare} against the {secondaryTargetPiece} on {secondaryTargetSquare}.",
@@ -120,6 +140,16 @@
     "After {played}, the opponent can pin your {targetPiece} to your {secondaryTargetPiece} from {square}. {best} was steadier.",
     "This walks into a pin on {targetSquare}; {best} kept your pieces free."
   ],
+  "inaccuracy:missed_pin": [
+    "Inaccuracy: {played} passes up a useful pin. {best} would have pinned the {targetPiece} on {targetSquare} to the {secondaryTargetPiece}.",
+    "You had a sharper bind available: {best} placed your {piece} on {square} to tie down the {targetPiece}.",
+    "A missed positional squeeze—{best} pinned the {targetPiece} against the {secondaryTargetPiece} instead of {played}."
+  ],
+  "inaccuracy:allows_skewer": [
+    "Inaccuracy: {played} lets the opponent's {piece} land on {square} and skewer your {targetPiece} against the {secondaryTargetPiece}. {best} prevented it.",
+    "Careful along that line: after {played}, {refutation} sets up a skewer hitting your {targetPiece} and {secondaryTargetPiece}. {best} was cleaner.",
+    "This allows a skewer from {square} through your {targetPiece} onto the {secondaryTargetPiece}; {best} kept your pieces safe."
+  ],
   "inaccuracy:allows_discovered_attack": [
     "Inaccuracy: {played} allows a tricky discovered attack from the {piece} on {square} onto your {targetPiece} at {targetSquare}. {best} was safer.",
     "Watch the hidden line: after {played}, the opponent can uncover their {piece} on {square} against your {targetPiece}. {best} prevented it.",
@@ -147,8 +177,13 @@
   ],
   "mistake:allows_mate": [
     "Mistake: {played} walks into a forced {mate}. Playing {best} kept your king alive.",
-    "Danger! After {played}, your opponent has {mate}. {best} was needed to defend.",
+    "Danger! After {played}, {refutation} starts a forced {mate}. {best} was needed to defend.",
     "Costly slip: {played} opens the door to {mate} instead of defending with {best}."
+  ],
+  "mistake:back_rank_mate": [
+    "Mistake: {played} leaves the back rank fatally exposed to {refutation} and a forced {mate}. {best} was needed to defend.",
+    "Watch the back rank! After {played}, your king is boxed in behind its pawns and faces {mate} via {refutation}. {best} kept you safe.",
+    "Costly oversight on the back rank: {played} allows {mate} starting with {refutation} instead of playing {best}."
   ],
   "mistake:missed_mate": [
     "Mistake: {played} lets a forced {mate} slip away. {best} finished the game on the spot.",
@@ -156,9 +191,14 @@
     "A big missed chance: {best} led to {mate} instead of {played}."
   ],
   "mistake:hangs_piece": [
-    "Mistake: {played} leaves your {piece} on {square} hanging, costing {material}. {best} kept it safe.",
+    "Mistake: {played} leaves your {piece} on {square} hanging to {refutation}, costing {material}. {best} kept it safe.",
     "Ouch—{played} drops the {piece} on {square} for {material}. {best} was much better.",
-    "This hangs your {piece} on {square}. Playing {best} avoided losing {material}."
+    "This hangs your {piece} on {square} against {refutation}. Playing {best} avoided losing {material}."
+  ],
+  "mistake:missed_free_piece": [
+    "Mistake: {played} overlooks a free {targetPiece} on {targetSquare}. {best} won {material} cleanly.",
+    "You passed up free material! {best} captured the {targetPiece} on {targetSquare} instead of playing {played}.",
+    "A costly miss: the enemy {targetPiece} on {targetSquare} was there for the taking with {best}."
   ],
   "mistake:allows_fork": [
     "Mistake: {played} walks into a {piece} fork on {square}, hitting your {targetPiece} on {targetSquare} and {secondaryTargetPiece} on {secondaryTargetSquare}. {best} stopped it.",
@@ -174,6 +214,21 @@
     "Mistake: {played} walks into a strong pin on your {targetPiece} at {targetSquare} in front of your {secondaryTargetPiece}. {best} avoided it.",
     "After {played}, the opponent's {piece} on {square} pins your {targetPiece} to the {secondaryTargetPiece}. {best} was much safer.",
     "This hands over a nasty pin on {targetSquare}; {best} kept your setup intact."
+  ],
+  "mistake:missed_pin": [
+    "Mistake: {played} misses a strong pin on the {targetPiece} at {targetSquare} against the {secondaryTargetPiece}. {best} was much stronger.",
+    "You overlooked a binding tactic—{best} pinned the {targetPiece} on {targetSquare} in front of the {secondaryTargetPiece}.",
+    "A missed tactical bind: {best} tied down the {targetPiece} from {square} instead of {played}."
+  ],
+  "mistake:allows_skewer": [
+    "Mistake: {played} allows a painful {piece} skewer on {square} via {refutation}, hitting your {targetPiece} and {secondaryTargetPiece}. {best} prevented it.",
+    "Careful! After {played}, {refutation} skewers your {targetPiece} on {targetSquare} to expose the {secondaryTargetPiece} on {secondaryTargetSquare}. {best} was safer.",
+    "This lines up your {targetPiece} and {secondaryTargetPiece} for a skewer from {square}; {best} avoided the tactic."
+  ],
+  "mistake:missed_skewer": [
+    "Mistake: {played} misses a winning {piece} skewer on {square} through the {targetPiece} onto the {secondaryTargetPiece}. {best} was much stronger.",
+    "You overlooked a skewer here—{best} forced the {targetPiece} off {targetSquare} to win the {secondaryTargetPiece} behind it.",
+    "A missed tactical shot: {best} launched a decisive skewer on {square} instead of {played}."
   ],
   "mistake:allows_discovered_attack": [
     "Mistake: {played} allows a dangerous discovered attack from the {piece} on {square} against your {targetPiece} on {targetSquare}. {best} avoided the trouble.",
@@ -211,9 +266,14 @@
     "This costs {material} once the dust settles; {best} held the position together."
   ],
   "blunder:allows_mate": [
-    "Blunder! {played} allows a forced {mate}. {best} was essential to stay in the game.",
-    "Fatal oversight: after {played}, your opponent can force {mate}. {best} was the defense.",
+    "Blunder! {played} allows {refutation} and a forced {mate}. {best} was essential to stay in the game.",
+    "Fatal oversight: after {played}, your opponent can force {mate} with {refutation}. {best} was the defense.",
     "Game-ending slip—{played} walks straight into {mate} instead of playing {best}."
+  ],
+  "blunder:back_rank_mate": [
+    "Blunder! {played} leaves the back rank wide open to {refutation} and a forced {mate}. {best} was essential to defend.",
+    "Back-rank disaster: after {played}, your king is trapped behind its pawns against {refutation} for {mate}. {best} saved the game.",
+    "Fatal back-rank slip—{played} walks straight into {mate} via {refutation} instead of playing {best}."
   ],
   "blunder:missed_mate": [
     "Blunder! {played} throws away a forced {mate}. {best} would have sealed the win.",
@@ -221,12 +281,17 @@
     "You had {mate} with {best}, but {played} lets the winning attack vanish."
   ],
   "blunder:hangs_piece": [
-    "Blunder! {played} hangs your {piece} on {square}, losing {material}. {best} kept your position intact.",
-    "Huge slip: {played} leaves the {piece} on {square} undefended for {material}. {best} was far better.",
+    "Blunder! {played} hangs your {piece} on {square} to {refutation}, losing {material}. {best} kept your position intact.",
+    "Huge slip: {played} leaves the {piece} on {square} undefended against {refutation} for {material}. {best} was far better.",
     "Ouch! {played} gives away your {piece} on {square}. Playing {best} avoided the blunder."
   ],
+  "blunder:missed_free_piece": [
+    "Blunder! {played} completely ignores a free {targetPiece} on {targetSquare}. {best} picked up {material} on the spot.",
+    "Huge missed capture: {best} won the undefended {targetPiece} on {targetSquare}, whereas {played} lets it survive.",
+    "You had a free {targetPiece} on {targetSquare} with {best}, but {played} passed up {material}."
+  ],
   "blunder:allows_fork": [
-    "Blunder! {played} allows a crushing {piece} fork on {square} against your {targetPiece} on {targetSquare} and {secondaryTargetPiece} on {secondaryTargetSquare}. {best} prevented it.",
+    "Blunder! {played} allows {refutation}, a crushing {piece} fork on {square} against your {targetPiece} on {targetSquare} and {secondaryTargetPiece} on {secondaryTargetSquare}. {best} prevented it.",
     "Disaster on {square}: {played} lets the enemy {piece} fork your {targetPiece} and {secondaryTargetPiece}. {best} was much safer.",
     "This walks straight into a fork on {square} hitting your {targetPiece} and {secondaryTargetPiece}; {best} kept you safe."
   ],
@@ -239,6 +304,21 @@
     "Blunder! {played} walks straight into a devastating pin on your {targetPiece} at {targetSquare} against the {secondaryTargetPiece}. {best} was needed.",
     "Severe bind: after {played}, the enemy {piece} on {square} pins your {targetPiece} to your {secondaryTargetPiece}. {best} avoided it.",
     "This hands your opponent a winning pin on {targetSquare}; {best} was far safer."
+  ],
+  "blunder:missed_pin": [
+    "Blunder! {played} misses a devastating pin with {best}, locking the {targetPiece} on {targetSquare} to the {secondaryTargetPiece}.",
+    "Big tactical miss: {best} pinned the {targetPiece} against the {secondaryTargetPiece} from {square}, while {played} lets the chance slip.",
+    "You had a crushing pin on {targetSquare} with {best} instead of {played}."
+  ],
+  "blunder:allows_skewer": [
+    "Blunder! {played} walks into {refutation}, a devastating {piece} skewer on {square} through your {targetPiece} onto the {secondaryTargetPiece}. {best} prevented it.",
+    "Disaster along the line: after {played}, {refutation} forces your {targetPiece} off {targetSquare} and wins the {secondaryTargetPiece}. {best} was required.",
+    "This allows a crushing skewer from {square} against your {targetPiece} and {secondaryTargetPiece}; {best} kept everything safe."
+  ],
+  "blunder:missed_skewer": [
+    "Blunder! {played} misses a winning {piece} skewer on {square} through the {targetPiece} onto the {secondaryTargetPiece}. {best} was decisive.",
+    "Big tactical miss: {best} skewered the {targetPiece} on {targetSquare} to win the {secondaryTargetPiece}, whereas {played} lets it slip.",
+    "You had a crushing skewer with {best} lining up the {targetPiece} and {secondaryTargetPiece}."
   ],
   "blunder:allows_discovered_attack": [
     "Blunder! {played} walks into a crushing discovered attack from the {piece} on {square} against your {targetPiece} on {targetSquare}. {best} stopped it.",
@@ -284,6 +364,21 @@
     "Missed tactic! {best} would have launched a {piece} fork on {square} against the {targetPiece} and {secondaryTargetPiece}.",
     "You let your opponent off the hook—{best} forked the {targetPiece} on {targetSquare} and {secondaryTargetPiece} on {secondaryTargetSquare}.",
     "A golden chance slipped by: {best} hit both the {targetPiece} and {secondaryTargetPiece} with a fork."
+  ],
+  "miss:missed_free_piece": [
+    "Missed capture! {best} won a free {targetPiece} on {targetSquare} for {material}, while {played} let it escape.",
+    "You had free material right there: {best} took the {targetPiece} on {targetSquare} instead of {played}.",
+    "A golden chance slipped by—the {targetPiece} on {targetSquare} was hanging for {best}."
+  ],
+  "miss:missed_pin": [
+    "Missed tactic! {best} would have pinned the {targetPiece} on {targetSquare} to the {secondaryTargetPiece} on {secondaryTargetSquare}.",
+    "You let your opponent off the hook—{best} placed your {piece} on {square} for a crushing pin.",
+    "A golden bind slipped by: {best} tied down the {targetPiece} against the {secondaryTargetPiece}."
+  ],
+  "miss:missed_skewer": [
+    "Missed tactic! {best} would have launched a {piece} skewer on {square} through the {targetPiece} onto the {secondaryTargetPiece}.",
+    "You let your opponent escape—{best} skewered the {targetPiece} on {targetSquare} to win the {secondaryTargetPiece}.",
+    "A golden chance slipped by: {best} lined up a winning skewer from {square}."
   ],
   "miss:missed_discovered_attack": [
     "Missed tactic! {best} would have uncovered a discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}.",
@@ -350,6 +445,11 @@
     "Watch out—{played} walks into {mate} instead of playing {best}.",
     "This opens the door to {mate}; {best} kept the king safe."
   ],
+  "default:back_rank_mate": [
+    "{played} decides the game via a back-rank checkmate with the king trapped behind its own pawns.",
+    "A classic back-rank mate shapes the position around {played}.",
+    "The vulnerable back rank is decisive here after {played}."
+  ],
   "default:missed_mate": [
     "{played} misses a forced {mate} that started with {best}.",
     "You had {mate} available with {best} instead of {played}.",
@@ -359,6 +459,11 @@
     "{played} leaves the {piece} on {square} undefended. {best} was safer.",
     "Careful: {played} hangs the {piece} on {square} for {material}.",
     "This drops the {piece} on {square}; {best} kept it protected."
+  ],
+  "default:missed_free_piece": [
+    "{played} misses a free {targetPiece} on {targetSquare} that {best} could have captured.",
+    "{best} won the hanging {targetPiece} on {targetSquare} for {material}.",
+    "A free {targetPiece} on {targetSquare} was available with {best}."
   ],
   "default:allows_fork": [
     "{played} allows a {piece} fork on {square} against the {targetPiece} and {secondaryTargetPiece}.",
@@ -384,6 +489,26 @@
     "{played} pins the {targetPiece} on {targetSquare} against the {secondaryTargetPiece} on {secondaryTargetSquare}.",
     "Putting your {piece} on {square} locks down the {targetPiece}.",
     "Strong pressure: {played} ties the {targetPiece} to the {secondaryTargetPiece}."
+  ],
+  "default:missed_pin": [
+    "{played} overlooks a strong pin on the {targetPiece} at {targetSquare} against the {secondaryTargetPiece}.",
+    "{best} would have pinned the {targetPiece} to the {secondaryTargetPiece} from {square}.",
+    "A strong pin on {targetSquare} was available with {best}."
+  ],
+  "default:finds_skewer": [
+    "{played} lands a strong {piece} skewer on {square} through the {targetPiece} onto the {secondaryTargetPiece}.",
+    "Nice tactic! {played} forces the {targetPiece} on {targetSquare} to move and exposes the {secondaryTargetPiece} on {secondaryTargetSquare}.",
+    "Your {piece} on {square} skewers the {targetPiece} against the {secondaryTargetPiece}."
+  ],
+  "default:allows_skewer": [
+    "{played} allows a {piece} skewer on {square} through the {targetPiece} onto the {secondaryTargetPiece}.",
+    "After {played}, {refutation} skewers the {targetPiece} on {targetSquare} against the {secondaryTargetPiece}.",
+    "{best} prevented the {piece} skewer on {square}."
+  ],
+  "default:missed_skewer": [
+    "{played} overlooks a {piece} skewer on {square} through the {targetPiece} onto the {secondaryTargetPiece}.",
+    "{best} would have skewered the {targetPiece} on {targetSquare} to win the {secondaryTargetPiece}.",
+    "A skewer from {square} was available with {best}."
   ],
   "default:finds_discovered_attack": [
     "{played} unleashes a discovered attack from your {piece} on {square} against the {targetPiece} on {targetSquare}.",
