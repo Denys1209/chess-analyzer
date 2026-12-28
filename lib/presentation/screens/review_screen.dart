@@ -10,6 +10,7 @@ import '../../domain/coach/puzzle_evaluator.dart';
 import '../../domain/coach/template_realizer.dart';
 import '../../domain/engine/chess_rules.dart';
 import '../../domain/models/insights_models.dart';
+import '../../domain/models/motif_fact.dart';
 import '../../domain/models/move_classification.dart';
 import '../providers/app_providers.dart';
 import '../theme/app_palette.dart';
@@ -33,6 +34,24 @@ class _PvStep {
   final String fen;
   final String? uciMove;
   final String? sanMove;
+}
+
+class _ExploreSnapshot {
+  const _ExploreSnapshot({
+    required this.fen,
+    this.lastMoveUci,
+    this.cpWhite,
+    this.mateWhite,
+    this.bestReplyUci,
+    this.bestReplySan,
+  });
+
+  final String fen;
+  final String? lastMoveUci;
+  final int? cpWhite;
+  final int? mateWhite;
+  final String? bestReplyUci;
+  final String? bestReplySan;
 }
 
 /// Interactive game review screen with chessboard, animated eval bar,
@@ -84,6 +103,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   String? _retryBoardFen;
   String? _retryLastMoveUci;
   String? _retryAlternateSan;
+  bool _retryIsGameBlunder = false;
+  String? _retryRefutationSan;
+  int _retryAttemptsCount = 0;
+  int _retryHintsUsed = 0;
   int _retryAttemptGeneration = 0;
 
   // Quiz mode state (hides arrows & explanations on unretried user mistakes)
@@ -101,6 +124,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   bool _isExploreThinking = false;
   int _exploreEvalGeneration = 0;
   final List<String> _exploreLineSans = <String>[];
+  final List<_ExploreSnapshot> _exploreHistory = <_ExploreSnapshot>[];
 
   // Memoized legal moves for the current interactive FEN so pointer-down
   // scroll-lock setState does not re-parse the FEN on every touch.
@@ -156,6 +180,30 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     _currentPly = math.max(0, widget.initialPly ?? 0);
   }
 
+  static final RegExp _squarePattern = RegExp(r'^[a-h][1-8]$');
+
+  static Set<String>? _extractMotifHighlightSquares(Move? move) {
+    final raw = move?.motifFactsJson?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final fact = MotifFact.fromJsonString(raw);
+      final squares = <String>{};
+      for (final candidate in <String?>[
+        fact.square,
+        fact.targetSquare,
+        fact.secondaryTargetSquare,
+      ]) {
+        final sq = candidate?.trim().toLowerCase();
+        if (sq != null && _squarePattern.hasMatch(sq)) {
+          squares.add(sq);
+        }
+      }
+      return squares.isEmpty ? null : squares;
+    } catch (_) {
+      return null;
+    }
+  }
+
   void _clearSpecialModes() {
     _isShowingBestLine = false;
     _pvSteps = const <_PvStep>[];
@@ -168,6 +216,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     _retryBoardFen = null;
     _retryLastMoveUci = null;
     _retryAlternateSan = null;
+    _retryIsGameBlunder = false;
+    _retryRefutationSan = null;
+    _retryAttemptsCount = 0;
+    _retryHintsUsed = 0;
     _retryAttemptGeneration++;
     _isExploring = false;
     _exploreFen = null;
@@ -179,6 +231,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     _isExploreThinking = false;
     _exploreEvalGeneration++;
     _exploreLineSans.clear();
+    _exploreHistory.clear();
     _isDraggingBoard = false;
   }
 
@@ -205,9 +258,23 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     });
   }
 
+  void _selectReviewMode() {
+    if (!_quizMode && !_isExploring) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _quizMode = false;
+      _clearSpecialModes();
+    });
+  }
+
   void _toggleQuizMode() {
     HapticFeedback.selectionClick();
     setState(() {
+      if (_isExploring) {
+        _clearSpecialModes();
+        _quizMode = true;
+        return;
+      }
       _quizMode = !_quizMode;
       if (_quizMode) {
         _isShowingBestLine = false;
@@ -229,6 +296,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       return;
     }
     setState(() {
+      _quizMode = false;
       _clearSpecialModes();
       _isExploring = true;
       _exploreFen = baseFen;
@@ -239,6 +307,27 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       _exploreBestReplySan = null;
       _isExploreThinking = false;
       _exploreLineSans.clear();
+      _exploreHistory.clear();
+    });
+  }
+
+  void _exploreUndo() {
+    if (!_isExploring || _exploreHistory.isEmpty) return;
+    HapticFeedback.selectionClick();
+    final previous = _exploreHistory.removeLast();
+    setState(() {
+      _exploreEvalGeneration++;
+      if (_exploreLineSans.isNotEmpty) {
+        _exploreLineSans.removeLast();
+      }
+      _exploreFen = previous.fen;
+      _exploreLastMoveUci = previous.lastMoveUci;
+      _exploreCpWhite = previous.cpWhite;
+      _exploreMateWhite = previous.mateWhite;
+      _exploreBestReplyUci = previous.bestReplyUci;
+      _exploreBestReplySan = previous.bestReplySan;
+      _isExploreThinking = false;
+      _isDraggingBoard = false;
     });
   }
 
@@ -254,6 +343,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       _exploreBestReplySan = null;
       _isExploreThinking = false;
       _exploreLineSans.clear();
+      _exploreHistory.clear();
       _isDraggingBoard = false;
     });
   }
@@ -265,19 +355,30 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final nextFen = applyUciMoveRules(fromFen, playedUci);
     if (nextFen == null) return;
 
+    final snapshot = _ExploreSnapshot(
+      fen: fromFen,
+      lastMoveUci: _exploreLastMoveUci,
+      cpWhite: _exploreCpWhite,
+      mateWhite: _exploreMateWhite,
+      bestReplyUci: _exploreBestReplyUci,
+      bestReplySan: _exploreBestReplySan,
+    );
+
     final gen = ++_exploreEvalGeneration;
+    final isBusy = ref.read(analysisControllerProvider).isBusy;
     unawaited(HapticFeedback.selectionClick());
     setState(() {
+      _exploreHistory.add(snapshot);
       _exploreFen = nextFen;
       _exploreLastMoveUci = playedUci;
       _exploreLineSans.add(san);
       _exploreBestReplyUci = null;
       _exploreBestReplySan = null;
-      _isExploreThinking = !ref.read(analysisControllerProvider).isBusy;
+      _isExploreThinking = !isBusy;
       _isDraggingBoard = false;
     });
 
-    if (ref.read(analysisControllerProvider).isBusy) return;
+    if (isBusy) return;
 
     try {
       final engine = ref.read(chessEngineProvider);
@@ -409,6 +510,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       _retryBoardFen = move.fenBefore;
       _retryLastMoveUci = null;
       _retryAlternateSan = null;
+      _retryIsGameBlunder = false;
+      _retryRefutationSan = null;
+      _retryAttemptsCount = 0;
+      _retryHintsUsed = 0;
     });
   }
 
@@ -420,6 +525,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       _retryBoardFen = null;
       _retryLastMoveUci = null;
       _retryAlternateSan = null;
+      _retryIsGameBlunder = false;
+      _retryRefutationSan = null;
+      _retryAttemptsCount = 0;
+      _retryHintsUsed = 0;
       _retryAttemptGeneration++;
       _isDraggingBoard = false;
     });
@@ -433,11 +542,14 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         : null;
     setState(() {
       _revealedOrRetriedMoveIds.add(move.id);
+      _retryHintsUsed++;
       _retryAttemptGeneration++;
       _retryStatus = RetryFeedbackStatus.revealed;
       _retryBoardFen = solvedFen ?? move.fenBefore;
       _retryLastMoveUci = bestUci.length >= 4 ? bestUci : null;
       _retryAlternateSan = null;
+      _retryIsGameBlunder = false;
+      _retryRefutationSan = null;
       _isDraggingBoard = false;
     });
   }
@@ -451,6 +563,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       return;
     }
 
+    _retryAttemptsCount++;
     final attemptGen = ++_retryAttemptGeneration;
     final actual = playedUci.trim().toLowerCase();
     final expected = (move.bestMoveUci ?? '').trim().toLowerCase();
@@ -483,6 +596,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     if (needsAsyncEngineCheck && mounted) {
       setState(() {
         _retryStatus = RetryFeedbackStatus.checking;
+        _retryIsGameBlunder = false;
+        _retryRefutationSan = null;
         _isDraggingBoard = false;
       });
     }
@@ -501,10 +616,14 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     if (result.isAccepted) {
       unawaited(HapticFeedback.mediumImpact());
       final cls = MoveClassification.fromDbValue(move.classification);
-      if (cls == MoveClassification.blunder || cls == MoveClassification.miss) {
+      if (cls == MoveClassification.blunder ||
+          cls == MoveClassification.miss ||
+          cls == MoveClassification.mistake) {
         unawaited(
-          ref.read(appDatabaseProvider).markPuzzleSolved(
+          ref.read(appDatabaseProvider).recordPuzzleSolve(
                 moveId: move.id,
+                attempts: _retryAttemptsCount,
+                hintsUsed: _retryHintsUsed,
                 username: widget.game.username,
               ),
         );
@@ -515,6 +634,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             ? RetryFeedbackStatus.correctAlternate
             : RetryFeedbackStatus.correct;
         _retryAlternateSan = result.playedSan;
+        _retryIsGameBlunder = false;
+        _retryRefutationSan = null;
         _retryBoardFen = result.afterFen ?? move.fenBefore;
         _retryLastMoveUci = result.playedUci;
         _isDraggingBoard = false;
@@ -523,6 +644,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       unawaited(HapticFeedback.lightImpact());
       setState(() {
         _retryStatus = RetryFeedbackStatus.playable;
+        _retryIsGameBlunder = result.isGameBlunder;
+        _retryRefutationSan = result.refutationSan;
         _retryBoardFen = move.fenBefore;
         _retryLastMoveUci = null;
         _isDraggingBoard = false;
@@ -531,6 +654,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       unawaited(HapticFeedback.lightImpact());
       setState(() {
         _retryStatus = RetryFeedbackStatus.incorrect;
+        _retryIsGameBlunder = result.isGameBlunder;
+        _retryRefutationSan = result.refutationSan;
         _retryBoardFen = move.fenBefore;
         _retryLastMoveUci = null;
         _isDraggingBoard = false;
@@ -569,7 +694,18 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final palette = AppPalette.of(context);
     final movesAsync = ref.watch(gameMovesProvider(widget.game.id));
     final realizerAsync = ref.watch(templateRealizerProvider);
+    final isEngineBusy = ref.watch(
+      analysisControllerProvider.select((s) => s.isBusy),
+    );
     final TemplateRealizer? realizer = realizerAsync.valueOrNull;
+
+    final openingLabel = (widget.game.openingName != null &&
+            widget.game.openingName!.trim().isNotEmpty)
+        ? (widget.game.ecoCode != null && widget.game.ecoCode!.trim().isNotEmpty
+            ? '${widget.game.ecoCode} · ${widget.game.openingName}'
+            : widget.game.openingName!)
+        : 'Standard Chess';
+    final appBarSubtitle = '$openingLabel · ${widget.game.result}';
 
     final loadedMoves = movesAsync.valueOrNull;
     final int loadedMaxPly = loadedMoves?.length ?? 0;
@@ -619,46 +755,42 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
 
     return LayoutBuilder(
       builder: (context, outerConstraints) {
-        final isWide = outerConstraints.maxWidth >= 840;
+        final aspectRatio = outerConstraints.maxHeight > 0
+            ? outerConstraints.maxWidth / outerConstraints.maxHeight
+            : 1.0;
+        final isWide = outerConstraints.maxWidth >= 840 ||
+            (outerConstraints.maxWidth >= 680 && aspectRatio > 1.25);
 
         return Scaffold(
           appBar: AppBar(
-            title: const Text(
-              'Game Review',
-              style:
-                  TextStyle(fontWeight: FontWeight.w700, letterSpacing: -0.3),
-            ),
-            actions: [
-              if (loadedMoves != null && loadedMoves.isNotEmpty) ...[
-                _AppBarModeChip(
-                  key: const Key('review_quiz_toggle'),
-                  label: 'Quiz',
-                  icon: Icons.quiz_outlined,
-                  active: _quizMode,
-                  activeColor: palette.amber,
-                  activeTextColor: palette.amberLight,
-                  tooltip: _quizMode
-                      ? 'Disable Quiz mode'
-                      : 'Quiz mode: hide answers on your mistakes',
-                  onTap: _toggleQuizMode,
-                ),
-                const SizedBox(width: 4),
-                _AppBarModeChip(
-                  key: const Key('review_explore_toggle'),
-                  label: 'Explore',
-                  icon: Icons.explore_outlined,
-                  active: _isExploring,
-                  activeColor: palette.sky,
-                  activeTextColor: palette.sky,
-                  tooltip: _isExploring
-                      ? 'Exit Explore mode'
-                      : 'Explore what-if moves with Stockfish',
-                  onTap: () => _toggleExploreMode(
-                    loadedBaseFen,
-                    loadedCurrentMove?.cpEvalAfter,
-                    loadedCurrentMove?.mateEvalAfter,
+            titleSpacing: 4,
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Game Review',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
                   ),
                 ),
+                Text(
+                  appBarSubtitle,
+                  key: const Key('review_header'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: palette.textMuted,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              if (loadedMoves != null && loadedMoves.isNotEmpty)
                 IconButton(
                   key: const Key('review_overview_button'),
                   onPressed: () {
@@ -680,19 +812,37 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                   },
                   tooltip: 'Game overview',
                   constraints:
-                      const BoxConstraints(minWidth: 44, minHeight: 48),
+                      const BoxConstraints(minWidth: 44, minHeight: 44),
                   icon: const Icon(Icons.assessment_outlined),
                 ),
-              ],
               IconButton(
                 key: const Key('flip_board_button'),
                 onPressed: _toggleFlip,
                 tooltip: 'Flip board',
-                constraints: const BoxConstraints(minWidth: 44, minHeight: 48),
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                 icon: const Icon(Icons.swap_vert_rounded),
               ),
               const SizedBox(width: 4),
             ],
+            bottom: (loadedMoves != null && loadedMoves.isNotEmpty)
+                ? PreferredSize(
+                    preferredSize: const Size.fromHeight(52),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                      child: _ReviewModeStrip(
+                        isQuiz: _quizMode && !_isExploring,
+                        isExploring: _isExploring,
+                        onSelectReview: _selectReviewMode,
+                        onSelectQuiz: _toggleQuizMode,
+                        onSelectExplore: () => _toggleExploreMode(
+                          loadedBaseFen,
+                          loadedCurrentMove?.cpEvalAfter,
+                          loadedCurrentMove?.mateEvalAfter,
+                        ),
+                      ),
+                    ),
+                  )
+                : null,
           ),
           bottomNavigationBar:
               (!isWide && loadedMoves != null && loadedMoves.isNotEmpty)
@@ -779,6 +929,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           String displayFen;
           String? lastMoveUci;
           String? bestMoveArrowUci;
+          String? threatArrowUci;
+          Set<String>? highlightSquares;
           String? annotationSymbol;
           Color? annotationColor;
           String? annotationSquare;
@@ -816,7 +968,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             final step = _refutationSteps[idx];
             displayFen = step.fen;
             lastMoveUci = step.uciMove;
-            bestMoveArrowUci = (idx + 1 < _refutationSteps.length)
+            // Red threat arrow for the NEXT refutation move (never blue bestMoveUci).
+            threatArrowUci = (idx + 1 < _refutationSteps.length)
                 ? _refutationSteps[idx + 1].uciMove
                 : null;
           } else if (currentMove != null) {
@@ -835,6 +988,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                   playedLower == bestLower;
               bestMoveArrowUci =
                   suppressBestArrow ? null : currentMove.bestMoveUci;
+              highlightSquares = _extractMotifHighlightSquares(currentMove);
 
               if (style.showOnBoard && currentMove.uciMove.length >= 4) {
                 annotationSymbol = style.symbol;
@@ -906,32 +1060,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
 
           return LayoutBuilder(
             builder: (context, constraints) {
-              final header = _GameReviewHeader(game: widget.game);
-              final exploreBanner = _isExploring
-                  ? _ExploreBanner(
-                      lineSans: _exploreLineSans,
-                      bestReplySan: _exploreBestReplySan,
-                      isThinking: _isExploreThinking,
-                      evalLabel: EvalBar.formatEvalLabel(
-                        cpWhite: _exploreCpWhite,
-                        mateWhite: _exploreMateWhite,
-                        isWhiteToMove: evalIsWhiteToMove,
-                      ),
-                      onReset: () => _resetExplore(
-                        baseGameFen,
-                        currentMove?.cpEvalAfter,
-                        currentMove?.mateEvalAfter,
-                      ),
-                      onExit: () => _toggleExploreMode(
-                        baseGameFen,
-                        currentMove?.cpEvalAfter,
-                        currentMove?.mateEvalAfter,
-                      ),
-                    )
-                  : null;
               final evalGraph = EvalGraph(
                 moves: moves,
                 currentPly: effectivePly,
+                isQuizMasked: isQuizHidden,
                 onSelectPly: (ply) => _goToPly(ply, maxPly),
               );
               final coachCard = CoachCard(
@@ -963,6 +1095,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 isRetryingMistake: _isRetryingMistake,
                 retryStatus: _retryStatus,
                 retryAlternateSan: _retryAlternateSan,
+                retryIsGameBlunder: _retryIsGameBlunder,
+                retryRefutationSan: _retryRefutationSan,
+                retryEngineBusy: isEngineBusy,
                 onStartRetry: currentMove == null
                     ? null
                     : () => _startRetryMistake(currentMove),
@@ -979,10 +1114,27 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                           _revealedOrRetriedMoveIds.add(currentMove.id);
                         });
                       },
+                isExploring: _isExploring,
+                exploreLineSans: _exploreLineSans,
+                exploreBestReplySan: _exploreBestReplySan,
+                isExploreThinking: _isExploreThinking,
+                isExploreEngineBusy: isEngineBusy,
+                onExploreUndo: _exploreUndo,
+                onExploreReset: () => _resetExplore(
+                  baseGameFen,
+                  currentMove?.cpEvalAfter,
+                  currentMove?.mateEvalAfter,
+                ),
+                onExitExplore: () => _toggleExploreMode(
+                  baseGameFen,
+                  currentMove?.cpEvalAfter,
+                  currentMove?.mateEvalAfter,
+                ),
               );
               final moveStrip = _MoveListStrip(
                 moves: moves,
                 currentPly: effectivePly,
+                hideBadges: isQuizHidden,
                 onSelectPly: (ply) => _goToPly(ply, maxPly),
               );
               final navBar = _NavigationControlsBar(
@@ -1011,9 +1163,11 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                     ? widget.game.whiteRating
                     : widget.game.blackRating,
                 isWhite: topIsWhite,
-                accuracy: topIsWhite
-                    ? widget.game.whiteAccuracy
-                    : widget.game.blackAccuracy,
+                accuracy: isQuizHidden
+                    ? null
+                    : (topIsWhite
+                        ? widget.game.whiteAccuracy
+                        : widget.game.blackAccuracy),
                 capturedSymbols: topIsWhite
                     ? material.capturedByWhite
                     : material.capturedByBlack,
@@ -1030,9 +1184,11 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                     ? widget.game.whiteRating
                     : widget.game.blackRating,
                 isWhite: bottomIsWhite,
-                accuracy: bottomIsWhite
-                    ? widget.game.whiteAccuracy
-                    : widget.game.blackAccuracy,
+                accuracy: isQuizHidden
+                    ? null
+                    : (bottomIsWhite
+                        ? widget.game.whiteAccuracy
+                        : widget.game.blackAccuracy),
                 capturedSymbols: bottomIsWhite
                     ? material.capturedByWhite
                     : material.capturedByBlack,
@@ -1041,8 +1197,23 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                     : material.blackAdvantage,
               );
 
+              Widget buildEvalColumn(double boardSize) {
+                if (isQuizHidden) {
+                  return _QuizMaskedEvalBar(height: boardSize);
+                }
+                return SizedBox(
+                  height: boardSize,
+                  child: EvalBar(
+                    cpWhite: evalCp,
+                    mateWhite: evalMate,
+                    isWhiteToMove: evalIsWhiteToMove,
+                    whiteAtBottom: _whiteAtBottom,
+                  ),
+                );
+              }
+
               if (isWide) {
-                final availHeight = constraints.maxHeight - 96;
+                final availHeight = constraints.maxHeight - 84;
                 final maxBoardWidth = constraints.maxWidth * 0.50 - 52;
                 final safeHeight = math.max(180.0, availHeight);
                 final boardSize = math
@@ -1054,7 +1225,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1220),
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -1072,15 +1243,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      SizedBox(
-                                        height: boardSize,
-                                        child: EvalBar(
-                                          cpWhite: evalCp,
-                                          mateWhite: evalMate,
-                                          isWhiteToMove: evalIsWhiteToMove,
-                                          whiteAtBottom: _whiteAtBottom,
-                                        ),
-                                      ),
+                                      buildEvalColumn(boardSize),
                                       const SizedBox(width: 10),
                                       _wrapBoardWithScrollLock(
                                         interactive: boardInteractive,
@@ -1090,6 +1253,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                           whiteAtBottom: _whiteAtBottom,
                                           lastMoveUci: lastMoveUci,
                                           bestMoveUci: bestMoveArrowUci,
+                                          threatArrowUci: threatArrowUci,
+                                          highlightSquares: highlightSquares,
                                           annotationSymbol: annotationSymbol,
                                           annotationColor: annotationColor,
                                           annotationSquare: annotationSquare,
@@ -1108,25 +1273,27 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                           ),
                           const SizedBox(width: 20),
                           Expanded(
-                            child: SingleChildScrollView(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  header,
-                                  if (exploreBanner != null) ...[
-                                    const SizedBox(height: 10),
-                                    exploreBanner,
-                                  ],
-                                  const SizedBox(height: 12),
-                                  evalGraph,
-                                  const SizedBox(height: 12),
-                                  coachCard,
-                                  const SizedBox(height: 12),
-                                  moveStrip,
-                                  const SizedBox(height: 12),
-                                  navBar,
-                                ],
-                              ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(
+                                  child: SingleChildScrollView(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        evalGraph,
+                                        const SizedBox(height: 12),
+                                        coachCard,
+                                        const SizedBox(height: 12),
+                                        moveStrip,
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                navBar,
+                              ],
                             ),
                           ),
                         ],
@@ -1136,14 +1303,14 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 );
               }
 
-              // Mobile / narrow stacked layout (< 840px)
+              // Mobile / narrow stacked layout
               const horizontalPadding = 12.0;
               final maxBoardByWidth = constraints.maxWidth -
                   horizontalPadding * 2 -
                   28 -
                   8;
               final maxBoardByHeight =
-                  math.max(180.0, constraints.maxHeight - 130.0);
+                  math.max(180.0, constraints.maxHeight - 110.0);
               final boardSize = math
                   .min(maxBoardByWidth, maxBoardByHeight)
                   .clamp(180.0, 440.0)
@@ -1162,8 +1329,6 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    header,
-                    const SizedBox(height: 8),
                     Center(
                       child: SizedBox(
                         width: boardColumnWidth,
@@ -1177,15 +1342,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                               mainAxisAlignment: MainAxisAlignment.center,
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                SizedBox(
-                                  height: boardSize,
-                                  child: EvalBar(
-                                    cpWhite: evalCp,
-                                    mateWhite: evalMate,
-                                    isWhiteToMove: evalIsWhiteToMove,
-                                    whiteAtBottom: _whiteAtBottom,
-                                  ),
-                                ),
+                                buildEvalColumn(boardSize),
                                 const SizedBox(width: 8),
                                 _wrapBoardWithScrollLock(
                                   interactive: boardInteractive,
@@ -1195,6 +1352,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                                     whiteAtBottom: _whiteAtBottom,
                                     lastMoveUci: lastMoveUci,
                                     bestMoveUci: bestMoveArrowUci,
+                                    threatArrowUci: threatArrowUci,
+                                    highlightSquares: highlightSquares,
                                     annotationSymbol: annotationSymbol,
                                     annotationColor: annotationColor,
                                     annotationSquare: annotationSquare,
@@ -1211,10 +1370,6 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                         ),
                       ),
                     ),
-                    if (exploreBanner != null) ...[
-                      const SizedBox(height: 10),
-                      exploreBanner,
-                    ],
                     const SizedBox(height: 10),
                     coachCard,
                     const SizedBox(height: 10),
@@ -1234,8 +1389,86 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   }
 }
 
-class _AppBarModeChip extends StatelessWidget {
-  const _AppBarModeChip({
+class _ReviewModeStrip extends StatelessWidget {
+  const _ReviewModeStrip({
+    required this.isQuiz,
+    required this.isExploring,
+    required this.onSelectReview,
+    required this.onSelectQuiz,
+    required this.onSelectExplore,
+  });
+
+  final bool isQuiz;
+  final bool isExploring;
+  final VoidCallback onSelectReview;
+  final VoidCallback onSelectQuiz;
+  final VoidCallback onSelectExplore;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final isReview = !isQuiz && !isExploring;
+
+    return Container(
+      key: const Key('review_mode_strip'),
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: palette.border),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _ModeSegmentButton(
+              key: const Key('review_mode_review'),
+              label: 'Review',
+              icon: Icons.analytics_outlined,
+              active: isReview,
+              activeColor: palette.emerald,
+              activeTextColor: palette.emeraldLight,
+              tooltip: 'Standard Game Review mode',
+              onTap: onSelectReview,
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: _ModeSegmentButton(
+              key: const Key('review_quiz_toggle'),
+              label: 'Quiz',
+              icon: Icons.quiz_outlined,
+              active: isQuiz,
+              activeColor: palette.amber,
+              activeTextColor: palette.amberLight,
+              tooltip: isQuiz
+                  ? 'Disable Quiz mode'
+                  : 'Quiz mode: hide answers on your mistakes',
+              onTap: onSelectQuiz,
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: _ModeSegmentButton(
+              key: const Key('review_explore_toggle'),
+              label: 'Explore',
+              icon: Icons.explore_outlined,
+              active: isExploring,
+              activeColor: palette.sky,
+              activeTextColor: palette.sky,
+              tooltip: isExploring
+                  ? 'Exit Explore mode'
+                  : 'Explore what-if moves with Stockfish',
+              onTap: onSelectExplore,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ModeSegmentButton extends StatelessWidget {
+  const _ModeSegmentButton({
     super.key,
     required this.label,
     required this.icon,
@@ -1259,40 +1492,58 @@ class _AppBarModeChip extends StatelessWidget {
     final palette = AppPalette.of(context);
     return Tooltip(
       message: tooltip,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-          decoration: BoxDecoration(
-            color: active
-                ? activeColor.withValues(alpha: 0.18)
-                : palette.surface,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: active
-                  ? activeColor.withValues(alpha: 0.7)
-                  : palette.border,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: 14,
-                color: active ? activeTextColor : palette.textSubtle,
-              ),
-              const SizedBox(width: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: active ? activeTextColor : palette.textSubtle,
+      child: Semantics(
+        button: true,
+        selected: active,
+        label: '$label mode',
+        child: Material(
+          color: active
+              ? activeColor.withValues(alpha: 0.18)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(9),
+            onTap: onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(
+                    color: active
+                        ? activeColor.withValues(alpha: 0.65)
+                        : Colors.transparent,
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      icon,
+                      size: 16,
+                      color: active ? activeTextColor : palette.textMuted,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight:
+                              active ? FontWeight.w700 : FontWeight.w600,
+                          color: active ? activeTextColor : palette.textSubtle,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1300,85 +1551,34 @@ class _AppBarModeChip extends StatelessWidget {
   }
 }
 
-class _ExploreBanner extends StatelessWidget {
-  const _ExploreBanner({
-    required this.lineSans,
-    required this.bestReplySan,
-    required this.isThinking,
-    required this.evalLabel,
-    required this.onReset,
-    required this.onExit,
-  });
+class _QuizMaskedEvalBar extends StatelessWidget {
+  const _QuizMaskedEvalBar({required this.height});
 
-  final List<String> lineSans;
-  final String? bestReplySan;
-  final bool isThinking;
-  final String evalLabel;
-  final VoidCallback onReset;
-  final VoidCallback onExit;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final statusText = lineSans.isEmpty
-        ? 'Play any legal move on the board to test lines with Stockfish.'
-        : isThinking
-            ? 'Played ${lineSans.join(' ')} · Stockfish thinking...'
-            : bestReplySan != null
-                ? 'Played ${lineSans.join(' ')} · Best reply: $bestReplySan ($evalLabel)'
-                : 'Played ${lineSans.join(' ')} · Eval $evalLabel';
-
-    return Container(
-      key: const Key('explore_mode_banner'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: palette.sky.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: palette.sky.withValues(alpha: 0.5)),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.explore_rounded, size: 18, color: palette.sky),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              statusText,
-              key: const Key('explore_status_text'),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: palette.textPrimary,
-              ),
-            ),
+    return Semantics(
+      label: 'Evaluation hidden in Quiz mode',
+      child: Container(
+        key: const Key('eval_bar_quiz_masked'),
+        width: 28,
+        height: height,
+        decoration: BoxDecoration(
+          color: palette.surface,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: palette.border),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          '?',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
+            color: palette.textMuted,
           ),
-          if (lineSans.isNotEmpty) ...[
-            const SizedBox(width: 6),
-            TextButton(
-              key: const Key('explore_reset_button'),
-              onPressed: onReset,
-              style: TextButton.styleFrom(
-                foregroundColor: palette.sky,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                minimumSize: const Size(44, 36),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: const Text(
-                'Reset',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-              ),
-            ),
-          ],
-          IconButton(
-            key: const Key('explore_exit_button'),
-            onPressed: onExit,
-            tooltip: 'Exit Explore mode',
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            padding: EdgeInsets.zero,
-            icon: Icon(Icons.close_rounded, size: 18, color: palette.textSubtle),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -1442,11 +1642,23 @@ class _MaterialState {
 
     final capturedByWhite = buildCaptured(
       const {'q': 1, 'r': 2, 'b': 2, 'n': 2, 'p': 8},
-      const {'q': '♛', 'r': '♜', 'b': '♝', 'n': '♞', 'p': '♟'},
+      const {
+        'q': '♛\uFE0E',
+        'r': '♜\uFE0E',
+        'b': '♝\uFE0E',
+        'n': '♞\uFE0E',
+        'p': '♟\uFE0E',
+      },
     );
     final capturedByBlack = buildCaptured(
       const {'Q': 1, 'R': 2, 'B': 2, 'N': 2, 'P': 8},
-      const {'Q': '♕', 'R': '♖', 'B': '♗', 'N': '♘', 'P': '♙'},
+      const {
+        'Q': '♕\uFE0E',
+        'R': '♖\uFE0E',
+        'B': '♗\uFE0E',
+        'N': '♘\uFE0E',
+        'P': '♙\uFE0E',
+      },
     );
 
     final diff = whiteScore - blackScore;
@@ -1455,72 +1667,6 @@ class _MaterialState {
       capturedByBlack: capturedByBlack,
       whiteAdvantage: diff > 0 ? diff : 0,
       blackAdvantage: diff < 0 ? -diff : 0,
-    );
-  }
-}
-
-class _GameReviewHeader extends StatelessWidget {
-  const _GameReviewHeader({required this.game});
-
-  final Game game;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    final opening = (game.openingName != null &&
-            game.openingName!.trim().isNotEmpty)
-        ? (game.ecoCode != null && game.ecoCode!.trim().isNotEmpty
-            ? '${game.ecoCode} · ${game.openingName}'
-            : game.openingName!)
-        : 'Standard Chess';
-
-    return Container(
-      key: const Key('review_header'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: palette.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: palette.border),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            Icons.menu_book_rounded,
-            size: 14,
-            color: palette.textMuted,
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              opening,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: palette.textSecondary,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            decoration: BoxDecoration(
-              color: palette.background,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: palette.border),
-            ),
-            child: Text(
-              game.result,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: palette.textSubtle,
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -1547,85 +1693,97 @@ class _BoardPlayerLabel extends StatelessWidget {
     final palette = AppPalette.of(context);
     return Row(
       children: [
-        Container(
-          width: 12,
-          height: 12,
-          decoration: BoxDecoration(
-            color: isWhite ? palette.textPrimary : palette.background,
-            borderRadius: BorderRadius.circular(3),
-            border: Border.all(color: palette.disabled),
-          ),
-        ),
-        const SizedBox(width: 7),
-        Flexible(
-          child: Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: palette.textPrimary,
-            ),
-          ),
-        ),
-        const SizedBox(width: 4),
-        Text(
-          '($rating)',
-          style: TextStyle(
-            fontSize: 11.5,
-            color: palette.textMuted,
-          ),
-        ),
-        if (capturedSymbols.isNotEmpty || materialAdvantage > 0) ...[
-          const SizedBox(width: 6),
-          Flexible(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (capturedSymbols.isNotEmpty)
-                  Flexible(
-                    child: Text(
-                      capturedSymbols,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: palette.textMuted,
-                        letterSpacing: -1.0,
-                      ),
-                    ),
+        Expanded(
+          child: Row(
+            children: [
+              Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: isWhite ? palette.textPrimary : palette.background,
+                  borderRadius: BorderRadius.circular(3),
+                  border: Border.all(color: palette.disabled),
+                ),
+              ),
+              const SizedBox(width: 7),
+              Flexible(
+                flex: 3,
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: palette.textPrimary,
                   ),
-                if (materialAdvantage > 0) ...[
-                  const SizedBox(width: 3),
-                  Text(
-                    '+$materialAdvantage',
-                    key: Key(
-                      isWhite
-                          ? 'material_advantage_white'
-                          : 'material_advantage_black',
-                    ),
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: palette.textSubtle,
-                    ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '($rating)',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: palette.textMuted,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              if (capturedSymbols.isNotEmpty || materialAdvantage > 0) ...[
+                const SizedBox(width: 6),
+                Flexible(
+                  flex: 2,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (capturedSymbols.isNotEmpty)
+                        Flexible(
+                          child: Text(
+                            capturedSymbols,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: palette.textMuted,
+                              letterSpacing: -1.0,
+                            ),
+                          ),
+                        ),
+                      if (materialAdvantage > 0) ...[
+                        const SizedBox(width: 3),
+                        Text(
+                          '+$materialAdvantage',
+                          key: Key(
+                            isWhite
+                                ? 'material_advantage_white'
+                                : 'material_advantage_black',
+                          ),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: palette.textSubtle,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
-        ],
-        const Spacer(),
-        if (accuracy != null)
+        ),
+        if (accuracy != null) ...[
+          const SizedBox(width: 8),
           Text(
             '${accuracy!.toStringAsFixed(1)}%',
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
               color: palette.emeraldLight,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
+        ],
       ],
     );
   }
@@ -1636,11 +1794,13 @@ class _MoveListStrip extends StatefulWidget {
     required this.moves,
     required this.currentPly,
     required this.onSelectPly,
+    this.hideBadges = false,
   });
 
   final List<Move> moves;
   final int currentPly;
   final ValueChanged<int> onSelectPly;
+  final bool hideBadges;
 
   @override
   State<_MoveListStrip> createState() => _MoveListStripState();
@@ -1757,7 +1917,8 @@ class _MoveListStripState extends State<_MoveListStrip> {
                           : palette.textSubtle,
                     ),
                   ),
-                  if (cls != MoveClassification.good &&
+                  if (!widget.hideBadges &&
+                      cls != MoveClassification.good &&
                       cls != MoveClassification.book) ...[
                     const SizedBox(width: 4),
                     Text(
@@ -1765,7 +1926,7 @@ class _MoveListStripState extends State<_MoveListStrip> {
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
-                        color: style.color,
+                        color: style.textColor,
                       ),
                     ),
                   ],
@@ -1824,87 +1985,152 @@ class _NavigationControlsBar extends StatelessWidget {
 
     return Container(
       key: const Key('review_nav_controls'),
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(
         color: palette.surface,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: palette.border),
       ),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
-          IconButton(
-            key: const Key('nav_first_button'),
-            onPressed: canBack ? onFirst : null,
-            tooltip: 'First move',
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 44),
-            padding: EdgeInsets.zero,
-            icon: const Icon(Icons.first_page_rounded, size: 22),
-            color: palette.textPrimary,
-            disabledColor: palette.disabled,
-          ),
-          IconButton(
-            key: const Key('nav_prev_mistake_button'),
-            onPressed: hasPrevMistake ? onPrevMistake : null,
-            tooltip: 'Previous key moment',
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 44),
-            padding: EdgeInsets.zero,
-            icon: const Icon(Icons.skip_previous_rounded, size: 20),
-            color: palette.amberLight,
-            disabledColor: palette.disabled,
-          ),
-          IconButton(
-            key: const Key('nav_prev_button'),
-            onPressed: canBack ? onPrev : null,
-            tooltip: 'Previous move',
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 44),
-            padding: EdgeInsets.zero,
-            icon: const Icon(Icons.chevron_left_rounded, size: 24),
-            color: palette.textPrimary,
-            disabledColor: palette.disabled,
-          ),
-          Flexible(
-            child: Text(
-              moveLabel,
-              key: const Key('nav_ply_counter'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: palette.textSubtle,
+          Tooltip(
+            message: 'Previous key moment',
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
+                key: const Key('nav_prev_mistake_button'),
+                borderRadius: BorderRadius.circular(10),
+                onTap: hasPrevMistake ? onPrevMistake : null,
+                child: ConstrainedBox(
+                  constraints:
+                      const BoxConstraints(minWidth: 44, minHeight: 44),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.chevron_left_rounded,
+                        size: 16,
+                        color: hasPrevMistake
+                            ? palette.amberLight
+                            : palette.disabled,
+                      ),
+                      Icon(
+                        Icons.bolt_rounded,
+                        size: 18,
+                        color: hasPrevMistake
+                            ? palette.amberLight
+                            : palette.disabled,
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
-          IconButton(
-            key: const Key('nav_next_button'),
-            onPressed: canForward ? onNext : null,
-            tooltip: 'Next move',
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 44),
-            padding: EdgeInsets.zero,
-            icon: const Icon(Icons.chevron_right_rounded, size: 24),
-            color: palette.textPrimary,
-            disabledColor: palette.disabled,
+          const SizedBox(width: 2),
+          Tooltip(
+            message: 'Previous move (hold for start)',
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
+                key: const Key('nav_prev_button'),
+                borderRadius: BorderRadius.circular(10),
+                onTap: canBack ? onPrev : null,
+                onLongPress: canBack ? onFirst : null,
+                child: ConstrainedBox(
+                  constraints:
+                      const BoxConstraints(minWidth: 48, minHeight: 44),
+                  child: Center(
+                    child: Icon(
+                      Icons.chevron_left_rounded,
+                      size: 26,
+                      color: canBack ? palette.textPrimary : palette.disabled,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
-          IconButton(
-            key: const Key('nav_next_mistake_button'),
-            onPressed: hasNextMistake ? onNextMistake : null,
-            tooltip: 'Next key moment',
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 44),
-            padding: EdgeInsets.zero,
-            icon: const Icon(Icons.skip_next_rounded, size: 20),
-            color: palette.amberLight,
-            disabledColor: palette.disabled,
+          Expanded(
+            child: Center(
+              child: Text(
+                moveLabel,
+                key: const Key('nav_ply_counter'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: palette.textSubtle,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
           ),
-          IconButton(
-            key: const Key('nav_last_button'),
-            onPressed: canForward ? onLast : null,
-            tooltip: 'Last move',
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 44),
-            padding: EdgeInsets.zero,
-            icon: const Icon(Icons.last_page_rounded, size: 22),
-            color: palette.textPrimary,
-            disabledColor: palette.disabled,
+          Tooltip(
+            message: 'Next move (hold for end)',
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
+                key: const Key('nav_next_button'),
+                borderRadius: BorderRadius.circular(10),
+                onTap: canForward ? onNext : null,
+                onLongPress: canForward ? onLast : null,
+                child: ConstrainedBox(
+                  constraints:
+                      const BoxConstraints(minWidth: 48, minHeight: 44),
+                  child: Center(
+                    child: Icon(
+                      Icons.chevron_right_rounded,
+                      size: 26,
+                      color:
+                          canForward ? palette.textPrimary : palette.disabled,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 2),
+          Tooltip(
+            message: 'Next key moment',
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
+                key: const Key('nav_next_mistake_button'),
+                borderRadius: BorderRadius.circular(10),
+                onTap: hasNextMistake ? onNextMistake : null,
+                child: ConstrainedBox(
+                  constraints:
+                      const BoxConstraints(minWidth: 44, minHeight: 44),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.bolt_rounded,
+                        size: 18,
+                        color: hasNextMistake
+                            ? palette.amberLight
+                            : palette.disabled,
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 16,
+                        color: hasNextMistake
+                            ? palette.amberLight
+                            : palette.disabled,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         ],
       ),

@@ -155,8 +155,8 @@ class GameReviewSummary {
   static MoveClassification? _phaseBadge(List<double> accuracies) {
     if (accuracies.isEmpty) return null;
     final avg = _mean(accuracies);
-    if (avg >= 90.0) return MoveClassification.best;
-    if (avg >= 82.0) return MoveClassification.great;
+    if (avg >= 92.0) return MoveClassification.great;
+    if (avg >= 84.0) return MoveClassification.best;
     if (avg >= 72.0) return MoveClassification.excellent;
     if (avg >= 62.0) return MoveClassification.good;
     if (avg >= 50.0) return MoveClassification.inaccuracy;
@@ -178,7 +178,7 @@ Future<void> showGameReviewOverviewSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: palette.background,
+    backgroundColor: palette.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
@@ -289,320 +289,407 @@ class _GameReviewOverviewSheetState extends State<GameReviewOverviewSheet> {
             MoveClassification.blunder,
           ];
 
+    final screenSize = MediaQuery.sizeOf(context);
+    final isWideTablet = screenSize.width >= 600;
+    final rowVerticalPadding = isWideTablet ? 4.0 : 6.0;
+    final hasJumpCallback = widget.onJumpToPly != null;
+
     return ConstrainedBox(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.92,
+        maxHeight: screenSize.height * 0.92,
       ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 10),
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: palette.border,
-                borderRadius: BorderRadius.circular(2),
+      child: Material(
+        color: palette.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        clipBehavior: Clip.antiAlias,
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: palette.border,
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Game Overview',
-                          style: TextStyle(
-                            color: palette.textPrimary,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.3,
-                          ),
-                        ),
-                        if (widget.game.openingName != null &&
-                            widget.game.openingName!.trim().isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Text(
-                              widget.game.ecoCode != null &&
-                                      widget.game.ecoCode!.isNotEmpty
-                                  ? '${widget.game.ecoCode} · ${widget.game.openingName}'
-                                  : widget.game.openingName!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: palette.textSecondary,
-                                fontSize: 12,
-                              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  isWideTablet ? 8 : 12,
+                  12,
+                  isWideTablet ? 4 : 8,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Game Overview',
+                            style: TextStyle(
+                              color: palette.textPrimary,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
                             ),
                           ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    key: const Key('overview_close_button'),
-                    onPressed: () => Navigator.of(context).pop(),
-                    tooltip: 'Close overview',
-                    constraints:
-                        const BoxConstraints(minWidth: 48, minHeight: 48),
-                    icon: Icon(Icons.close_rounded, color: palette.textSecondary),
-                  ),
-                ],
-              ),
-            ),
-            // Unified column header row (flex 4 | flex 2 White | 44 center | flex 2 Black)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    flex: 4,
-                    child: Text(
-                      'Accuracy',
-                      style: TextStyle(
-                        color: palette.textMuted,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                          if (widget.game.openingName != null &&
+                              widget.game.openingName!.trim().isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(
+                                widget.game.ecoCode != null &&
+                                        widget.game.ecoCode!.isNotEmpty
+                                    ? '${widget.game.ecoCode} · ${widget.game.openingName}'
+                                    : widget.game.openingName!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: palette.textSecondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  ),
-                  Expanded(
-                    flex: 2,
-                    child: _PlayerColumnHeader(
-                      name: widget.game.whitePlayer,
-                      accuracy: summary.whiteAccuracy,
-                      isWhite: true,
+                    IconButton(
+                      key: const Key('overview_close_button'),
+                      onPressed: () => Navigator.of(context).pop(),
+                      tooltip: 'Close overview',
+                      constraints:
+                          const BoxConstraints(minWidth: 48, minHeight: 48),
+                      icon:
+                          Icon(Icons.close_rounded, color: palette.textSecondary),
                     ),
-                  ),
-                  SizedBox(
-                    width: 44,
-                    child: Center(
+                  ],
+                ),
+              ),
+              // Compact Metric | White | Black column headers above Accuracy
+              Padding(
+                key: const Key('overview_column_headers'),
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 4,
                       child: Text(
-                        'vs',
+                        'Metric',
                         style: TextStyle(
                           color: palette.textMuted,
                           fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: Center(
+                        child: Text(
+                          'White',
+                          style: TextStyle(
+                            color: palette.textMuted,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 44),
+                    Expanded(
+                      flex: 2,
+                      child: Center(
+                        child: Text(
+                          'Black',
+                          style: TextStyle(
+                            color: palette.textMuted,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (hasJumpCallback) const SizedBox(width: 20),
+                  ],
+                ),
+              ),
+              // Unified column header row (flex 4 | flex 2 White | 44 center | flex 2 Black)
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: isWideTablet ? 4 : 6,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 4,
+                      child: Text(
+                        'Accuracy',
+                        style: TextStyle(
+                          color: palette.textMuted,
+                          fontSize: 13,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
-                  ),
-                  Expanded(
-                    flex: 2,
-                    child: _PlayerColumnHeader(
-                      name: widget.game.blackPlayer,
-                      accuracy: summary.blackAccuracy,
-                      isWhite: false,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Divider(color: palette.border, height: 16),
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Move classification breakdown rows
-                    for (final cls in visibleRows)
-                      _ClassificationCountRow(
-                        classification: cls,
-                        whiteCount: summary.whiteCounts[cls] ?? 0,
-                        blackCount: summary.blackCounts[cls] ?? 0,
-                        onTapRow: widget.onJumpToPly == null
-                            ? null
-                            : () {
-                                final ply = _firstPlyForClassification(cls);
-                                if (ply != null) {
-                                  HapticFeedback.selectionClick();
-                                  widget.onJumpToPly!(ply);
-                                }
-                              },
-                        onTapWhite: widget.onJumpToPly == null
-                            ? null
-                            : () {
-                                final ply = _firstPlyForClassification(
-                                  cls,
-                                  isWhite: true,
-                                );
-                                if (ply != null) {
-                                  HapticFeedback.selectionClick();
-                                  widget.onJumpToPly!(ply);
-                                }
-                              },
-                        onTapBlack: widget.onJumpToPly == null
-                            ? null
-                            : () {
-                                final ply = _firstPlyForClassification(
-                                  cls,
-                                  isWhite: false,
-                                );
-                                if (ply != null) {
-                                  HapticFeedback.selectionClick();
-                                  widget.onJumpToPly!(ply);
-                                }
-                              },
+                    Expanded(
+                      flex: 2,
+                      child: _PlayerColumnHeader(
+                        name: widget.game.whitePlayer,
+                        accuracy: summary.whiteAccuracy,
+                        isWhite: true,
                       ),
-                    // Expand / collapse chevron (full 48px touch target)
+                    ),
                     SizedBox(
-                      height: 48,
+                      width: 44,
                       child: Center(
-                        child: IconButton(
-                          key: const Key('overview_toggle_rows_button'),
-                          onPressed: () {
-                            HapticFeedback.selectionClick();
-                            setState(() => _expanded = !_expanded);
-                          },
-                          tooltip: _expanded
-                              ? 'Show fewer categories'
-                              : 'Show all categories',
-                          constraints: const BoxConstraints(
-                            minWidth: 48,
-                            minHeight: 48,
-                          ),
-                          icon: Icon(
-                            _expanded
-                                ? Icons.keyboard_arrow_up_rounded
-                                : Icons.keyboard_arrow_down_rounded,
-                            color: palette.textSecondary,
+                        child: Text(
+                          'vs',
+                          style: TextStyle(
+                            color: palette.textMuted,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
                     ),
-                    Divider(color: palette.border, height: 16),
-                    // Game Rating row (unified flex 4 | flex 2 | 44 | flex 2)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            flex: 4,
-                            child: Text(
-                              'Game Rating',
-                              style: TextStyle(
-                                color: palette.textPrimary,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: Center(
-                              child: _RatingBox(
-                                key: const Key('overview_white_rating'),
-                                rating: summary.whiteGameRating,
-                                isWhite: true,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 44),
-                          Expanded(
-                            flex: 2,
-                            child: Center(
-                              child: _RatingBox(
-                                key: const Key('overview_black_rating'),
-                                rating: summary.blackGameRating,
-                                isWhite: false,
-                              ),
-                            ),
-                          ),
-                        ],
+                    Expanded(
+                      flex: 2,
+                      child: _PlayerColumnHeader(
+                        name: widget.game.blackPlayer,
+                        accuracy: summary.blackAccuracy,
+                        isWhite: false,
                       ),
                     ),
-                    // Phase performance rows (Opening / Middlegame / Endgame)
-                    for (final phase in summary.phases)
-                      _PhaseOverviewRow(
-                        phase: phase,
-                        onTap: widget.onJumpToPly == null
-                            ? null
-                            : () {
-                                final ply = _firstPlyForPhase(phase.label);
-                                if (ply != null) {
-                                  HapticFeedback.selectionClick();
-                                  widget.onJumpToPly!(ply);
-                                }
-                              },
-                      ),
-                    const SizedBox(height: 12),
+                    if (hasJumpCallback) const SizedBox(width: 20),
                   ],
                 ),
               ),
-            ),
-            // Primary CTAs: "Review Key Moments (N)" + "Start Review"
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-              child: Row(
-                children: [
-                  if (keyMoments.isNotEmpty && widget.onJumpToPly != null) ...[
+              Divider(color: palette.border, height: isWideTablet ? 10 : 14),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Move classification breakdown rows
+                      for (final cls in visibleRows)
+                        _ClassificationCountRow(
+                          classification: cls,
+                          whiteCount: summary.whiteCounts[cls] ?? 0,
+                          blackCount: summary.blackCounts[cls] ?? 0,
+                          verticalPadding: rowVerticalPadding,
+                          reserveChevronSlot: hasJumpCallback,
+                          onTapRow: widget.onJumpToPly == null
+                              ? null
+                              : () {
+                                  final ply = _firstPlyForClassification(cls);
+                                  if (ply != null) {
+                                    HapticFeedback.selectionClick();
+                                    widget.onJumpToPly!(ply);
+                                  }
+                                },
+                          onTapWhite: widget.onJumpToPly == null
+                              ? null
+                              : () {
+                                  final ply = _firstPlyForClassification(
+                                    cls,
+                                    isWhite: true,
+                                  );
+                                  if (ply != null) {
+                                    HapticFeedback.selectionClick();
+                                    widget.onJumpToPly!(ply);
+                                  }
+                                },
+                          onTapBlack: widget.onJumpToPly == null
+                              ? null
+                              : () {
+                                  final ply = _firstPlyForClassification(
+                                    cls,
+                                    isWhite: false,
+                                  );
+                                  if (ply != null) {
+                                    HapticFeedback.selectionClick();
+                                    widget.onJumpToPly!(ply);
+                                  }
+                                },
+                        ),
+                      // Expand / collapse chevron (full 44-48px touch target)
+                      SizedBox(
+                        height: isWideTablet ? 44 : 48,
+                        child: Center(
+                          child: IconButton(
+                            key: const Key('overview_toggle_rows_button'),
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _expanded = !_expanded);
+                            },
+                            tooltip: _expanded
+                                ? 'Show fewer categories'
+                                : 'Show all categories',
+                            constraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
+                            icon: Icon(
+                              _expanded
+                                  ? Icons.keyboard_arrow_up_rounded
+                                  : Icons.keyboard_arrow_down_rounded,
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Divider(
+                        color: palette.border,
+                        height: isWideTablet ? 10 : 14,
+                      ),
+                      // Game Rating row (unified flex 4 | flex 2 | 44 | flex 2)
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          vertical: isWideTablet ? 6 : 8,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              flex: 4,
+                              child: Text(
+                                'Game Rating',
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 2,
+                              child: Center(
+                                child: _RatingBox(
+                                  key: const Key('overview_white_rating'),
+                                  rating: summary.whiteGameRating,
+                                  isWhite: true,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 44),
+                            Expanded(
+                              flex: 2,
+                              child: Center(
+                                child: _RatingBox(
+                                  key: const Key('overview_black_rating'),
+                                  rating: summary.blackGameRating,
+                                  isWhite: false,
+                                ),
+                              ),
+                            ),
+                            if (hasJumpCallback) const SizedBox(width: 20),
+                          ],
+                        ),
+                      ),
+                      // Phase performance rows (Opening / Middlegame / Endgame)
+                      for (final phase in summary.phases)
+                        _PhaseOverviewRow(
+                          phase: phase,
+                          verticalPadding: isWideTablet ? 6 : 8,
+                          reserveChevronSlot: hasJumpCallback,
+                          onTap: widget.onJumpToPly == null
+                              ? null
+                              : () {
+                                  final ply = _firstPlyForPhase(phase.label);
+                                  if (ply != null) {
+                                    HapticFeedback.selectionClick();
+                                    widget.onJumpToPly!(ply);
+                                  }
+                                },
+                        ),
+                      SizedBox(height: isWideTablet ? 6 : 12),
+                    ],
+                  ),
+                ),
+              ),
+              // Primary CTAs: "Key Moments (N)" + "Start Review"
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  isWideTablet ? 6 : 8,
+                  16,
+                  isWideTablet ? 10 : 14,
+                ),
+                child: Row(
+                  children: [
+                    if (keyMoments.isNotEmpty && widget.onJumpToPly != null) ...[
+                      Expanded(
+                        child: SizedBox(
+                          height: 48,
+                          child: OutlinedButton(
+                            key: const Key('review_key_moments_button'),
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              widget.onJumpToPly!(keyMoments.first);
+                            },
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: palette.amberLight,
+                              side: BorderSide(
+                                color: palette.amber.withValues(alpha: 0.6),
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
+                            ),
+                            child: Text(
+                              'Key Moments (${keyMoments.length})',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
                     Expanded(
                       child: SizedBox(
-                        height: 52,
-                        child: OutlinedButton(
-                          key: const Key('review_key_moments_button'),
+                        height: 48,
+                        child: FilledButton(
+                          key: const Key('start_review_button'),
                           onPressed: () {
                             HapticFeedback.selectionClick();
-                            widget.onJumpToPly!(keyMoments.first);
+                            widget.onStartReview();
                           },
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: palette.amberLight,
-                            side: BorderSide(
-                              color: palette.amber.withValues(alpha: 0.6),
-                            ),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: palette.emerald,
+                            foregroundColor: const Color(0xFF022C22),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14),
                             ),
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                          ),
-                          child: Text(
-                            'Review Key Moments (${keyMoments.length})',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
+                            textStyle: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
+                          child: const Text('Start Review'),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 10),
                   ],
-                  Expanded(
-                    child: SizedBox(
-                      height: 52,
-                      child: FilledButton(
-                        key: const Key('start_review_button'),
-                        onPressed: () {
-                          HapticFeedback.selectionClick();
-                          widget.onStartReview();
-                        },
-                        style: FilledButton.styleFrom(
-                          backgroundColor: palette.emerald,
-                          foregroundColor: const Color(0xFF022C22),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          textStyle: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        child: const Text('Start Review'),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -626,7 +713,7 @@ class _PlayerColumnHeader extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
       decoration: BoxDecoration(
-        color: palette.surface,
+        color: palette.background,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: palette.border),
       ),
@@ -681,60 +768,78 @@ class _PlayerColumnHeader extends StatelessWidget {
 class _PhaseOverviewRow extends StatelessWidget {
   const _PhaseOverviewRow({
     required this.phase,
+    this.verticalPadding = 8,
+    this.reserveChevronSlot = false,
     this.onTap,
   });
 
   final PhaseOverview phase;
+  final double verticalPadding;
+  final bool reserveChevronSlot;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        children: [
-          Expanded(
-            flex: 4,
-            child: Text(
-              phase.label,
-              style: TextStyle(
-                color: palette.textPrimary,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
+    final content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: verticalPadding),
+        child: Row(
+          children: [
+            Expanded(
+              flex: 4,
+              child: Text(
+                phase.label,
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
-          ),
-          Expanded(
-            flex: 2,
-            child: Center(
-              child: phase.whiteRatingBadge != null
-                  ? _CircularClassificationBadge(
-                      classification: phase.whiteRatingBadge!,
-                      size: 30,
-                    )
-                  : Text(
-                      '—',
-                      style: TextStyle(color: palette.textMuted),
-                    ),
+            Expanded(
+              flex: 2,
+              child: Center(
+                child: phase.whiteRatingBadge != null
+                    ? _CircularClassificationBadge(
+                        classification: phase.whiteRatingBadge!,
+                        size: 30,
+                      )
+                    : Text(
+                        '—',
+                        style: TextStyle(color: palette.textMuted),
+                      ),
+              ),
             ),
-          ),
-          const SizedBox(width: 44),
-          Expanded(
-            flex: 2,
-            child: Center(
-              child: phase.blackRatingBadge != null
-                  ? _CircularClassificationBadge(
-                      classification: phase.blackRatingBadge!,
-                      size: 30,
-                    )
-                  : Text(
-                      '—',
-                      style: TextStyle(color: palette.textMuted),
-                    ),
+            const SizedBox(width: 44),
+            Expanded(
+              flex: 2,
+              child: Center(
+                child: phase.blackRatingBadge != null
+                    ? _CircularClassificationBadge(
+                        classification: phase.blackRatingBadge!,
+                        size: 30,
+                      )
+                    : Text(
+                        '—',
+                        style: TextStyle(color: palette.textMuted),
+                      ),
+              ),
             ),
-          ),
-        ],
+            if (reserveChevronSlot)
+              SizedBox(
+                width: 20,
+                child: onTap != null
+                    ? Icon(
+                        Icons.chevron_right_rounded,
+                        size: 16,
+                        color: palette.textMuted,
+                      )
+                    : null,
+              ),
+          ],
+        ),
       ),
     );
 
@@ -753,6 +858,8 @@ class _ClassificationCountRow extends StatelessWidget {
     required this.classification,
     required this.whiteCount,
     required this.blackCount,
+    this.verticalPadding = 6,
+    this.reserveChevronSlot = false,
     this.onTapRow,
     this.onTapWhite,
     this.onTapBlack,
@@ -761,6 +868,8 @@ class _ClassificationCountRow extends StatelessWidget {
   final MoveClassification classification;
   final int whiteCount;
   final int blackCount;
+  final double verticalPadding;
+  final bool reserveChevronSlot;
   final VoidCallback? onTapRow;
   final VoidCallback? onTapWhite;
   final VoidCallback? onTapBlack;
@@ -769,86 +878,105 @@ class _ClassificationCountRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final style = ClassificationStyle.of(classification);
-    final activeCountColor = classification == MoveClassification.good
-        ? palette.textSubtle
-        : style.color;
+    final activeCountColor = style.textColor;
     final hasAny = whiteCount > 0 || blackCount > 0;
+    final isTappable = onTapRow != null && hasAny;
 
-    final row = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        children: [
-          Expanded(
-            flex: 4,
-            child: Text(
-              style.label,
-              style: TextStyle(
-                color: hasAny ? palette.textPrimary : palette.textMuted,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
+    final row = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: verticalPadding),
+        child: Row(
+          children: [
+            Expanded(
+              flex: 4,
+              child: Text(
+                style.label,
+                style: TextStyle(
+                  color: hasAny ? style.textColor : palette.textMuted,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
-          ),
-          Expanded(
-            flex: 2,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: whiteCount > 0 ? onTapWhite : null,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Center(
-                  child: Text(
-                    '$whiteCount',
-                    key: Key('overview_white_${classification.dbValue}'),
-                    style: TextStyle(
-                      color:
-                          whiteCount == 0 ? palette.disabled : activeCountColor,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+            Expanded(
+              flex: 2,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: whiteCount > 0 ? onTapWhite : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Center(
+                    child: Text(
+                      '$whiteCount',
+                      key: Key('overview_white_${classification.dbValue}'),
+                      style: TextStyle(
+                        color: whiteCount == 0
+                            ? palette.textMuted
+                            : activeCountColor,
+                        fontSize: 16,
+                        fontWeight: whiteCount == 0
+                            ? FontWeight.w400
+                            : FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-          SizedBox(
-            width: 44,
-            child: Center(
-              child: _CircularClassificationBadge(
-                classification: classification,
-                size: 28,
+            SizedBox(
+              width: 44,
+              child: Center(
+                child: _CircularClassificationBadge(
+                  classification: classification,
+                  size: 28,
+                ),
               ),
             ),
-          ),
-          Expanded(
-            flex: 2,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: blackCount > 0 ? onTapBlack : null,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Center(
-                  child: Text(
-                    '$blackCount',
-                    key: Key('overview_black_${classification.dbValue}'),
-                    style: TextStyle(
-                      color:
-                          blackCount == 0 ? palette.disabled : activeCountColor,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+            Expanded(
+              flex: 2,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: blackCount > 0 ? onTapBlack : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Center(
+                    child: Text(
+                      '$blackCount',
+                      key: Key('overview_black_${classification.dbValue}'),
+                      style: TextStyle(
+                        color: blackCount == 0
+                            ? palette.textMuted
+                            : activeCountColor,
+                        fontSize: 16,
+                        fontWeight: blackCount == 0
+                            ? FontWeight.w400
+                            : FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+            if (reserveChevronSlot)
+              SizedBox(
+                width: 20,
+                child: isTappable
+                    ? Icon(
+                        Icons.chevron_right_rounded,
+                        size: 16,
+                        color: palette.textMuted,
+                      )
+                    : null,
+              ),
+          ],
+        ),
       ),
     );
 
-    if (onTapRow == null || !hasAny) return row;
+    if (!isTappable) return row;
     return InkWell(
       key: Key('overview_row_${classification.dbValue}'),
       borderRadius: BorderRadius.circular(10),
@@ -870,6 +998,18 @@ class _CircularClassificationBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final style = ClassificationStyle.of(classification);
+    // Guarantee >= 7:1 contrast on bright yellow/green/orange/amber circles.
+    final glyphColor = switch (classification) {
+      MoveClassification.best ||
+      MoveClassification.excellent =>
+        const Color(0xFF022C22),
+      MoveClassification.inaccuracy ||
+      MoveClassification.mistake ||
+      MoveClassification.miss ||
+      MoveClassification.book =>
+        const Color(0xFF0F172A),
+      _ => style.foregroundColor,
+    };
     return Semantics(
       label: style.label,
       child: Container(
@@ -884,12 +1024,12 @@ class _CircularClassificationBadge extends StatelessWidget {
             ? Icon(
                 style.icon,
                 size: size * 0.56,
-                color: style.foregroundColor,
+                color: glyphColor,
               )
             : Text(
                 style.symbol,
                 style: TextStyle(
-                  color: style.foregroundColor,
+                  color: glyphColor,
                   fontSize: size * 0.46,
                   fontWeight: FontWeight.w900,
                   height: 1.0,
@@ -917,7 +1057,7 @@ class _RatingBox extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 64),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
-        color: isWhite ? const Color(0xFFF8FAFC) : palette.surface,
+        color: isWhite ? const Color(0xFFF8FAFC) : palette.background,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: isWhite ? const Color(0xFFE2E8F0) : palette.border,

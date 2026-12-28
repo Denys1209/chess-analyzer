@@ -45,18 +45,22 @@ void main() {
       expect(EvalGraph.clampEvalPawns(mateWhite: -2), -10.0);
     });
 
-    test('builds spots starting at ply 0', () {
+    test('builds spots starting at ply 0 and preserves checkmate polarity', () {
       final moves = [
         _makeMove(ply: 1, cpAfter: 40),
         _makeMove(ply: 2, cpAfter: -120),
         _makeMove(ply: 3, mateAfter: 2),
+        _makeMove(ply: 5, mateAfter: 0), // White delivers checkmate -> +10.0
+        _makeMove(ply: 6, mateAfter: 0), // Black delivers checkmate -> -10.0
       ];
       final spots = EvalGraph.buildSpots(moves);
-      expect(spots.length, 4);
+      expect(spots.length, 6);
       expect(spots[0], const FlSpot(0, 0));
       expect(spots[1], const FlSpot(1, 0.4));
       expect(spots[2], const FlSpot(2, -1.2));
       expect(spots[3], const FlSpot(3, 10.0));
+      expect(spots[4], const FlSpot(5, 10.0));
+      expect(spots[5], const FlSpot(6, -10.0));
     });
   });
 
@@ -157,6 +161,44 @@ void main() {
       // Key moments at plies 1..4 all show dots
       for (final spot in bar.spots) {
         expect(bar.dotData.checkToShowDot(spot, bar), isTrue);
+      }
+    });
+
+    testWidgets(
+        'renders flat dashed neutral line without blunder dots when isQuizMasked is true',
+        (tester) async {
+      final moves = [
+        _makeMove(ply: 1, cpAfter: 50, classification: 'great'),
+        _makeMove(ply: 2, cpAfter: -400, classification: 'blunder'),
+        _makeMove(ply: 3, cpAfter: 20, classification: 'miss'),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 400,
+              child: EvalGraph(
+                moves: moves,
+                currentPly: 2,
+                isQuizMasked: true,
+                onSelectPly: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final chart = tester.widget<LineChart>(find.byType(LineChart));
+      final bar = chart.data.lineBarsData.single;
+      expect(bar.dashArray, isNotNull);
+      expect(bar.belowBarData.show, isFalse);
+      expect(bar.aboveBarData.show, isFalse);
+      for (final spot in bar.spots) {
+        expect(spot.y, 0.0);
+        final expectedDot = spot.x.round() == 2;
+        expect(bar.dotData.checkToShowDot(spot, bar), expectedDot);
       }
     });
   });

@@ -88,8 +88,11 @@ void main() {
         'Middlegame',
         'Endgame',
       ]);
-      expect(summary.phases[0].whiteRatingBadge, MoveClassification.best);
+      // Great (>= 92%) ranks above Best (>= 84%)
+      expect(summary.phases[0].whiteRatingBadge, MoveClassification.great);
       expect(summary.phases[1].blackRatingBadge, MoveClassification.blunder);
+      // Endgame white has 85.0% -> Best (below Great)
+      expect(summary.phases[2].whiteRatingBadge, MoveClassification.best);
     });
   });
 
@@ -179,11 +182,20 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Review Key Moments (2) button jumps to first key moment (ply 4)
-      expect(find.text('Review Key Moments (2)'), findsOneWidget);
+      // Compact Metric | White | Black column headers above Accuracy
+      expect(find.byKey(const Key('overview_column_headers')), findsOneWidget);
+      expect(find.text('Metric'), findsOneWidget);
+      expect(find.text('White'), findsOneWidget);
+      expect(find.text('Black'), findsOneWidget);
+
+      // Key Moments (2) button jumps to first key moment (ply 4)
+      expect(find.text('Key Moments (2)'), findsOneWidget);
       await tester.tap(find.byKey(const Key('review_key_moments_button')));
       await tester.pump();
       expect(jumpedPlies, [4]);
+
+      // Tappable rows display trailing chevron affordance
+      expect(find.byIcon(Icons.chevron_right_rounded), findsWidgets);
 
       // Tapping Mistake row jumps to ply 22
       final mistakeRow = find.byKey(const Key('overview_row_mistake'));
@@ -201,11 +213,12 @@ void main() {
       await tester.pump();
       expect(jumpedPlies, [4, 22, 22]);
 
-      // Zero counts are dimmed to disabled color (#64748B)
+      // Zero counts use regular-weight muted color (#94A3B8) for WCAG AA contrast
       final zeroGreatText = tester.widget<Text>(
         find.byKey(const Key('overview_white_great')),
       );
-      expect(zeroGreatText.style?.color, const Color(0xFF64748B));
+      expect(zeroGreatText.style?.color, const Color(0xFF94A3B8));
+      expect(zeroGreatText.style?.fontWeight, FontWeight.w400);
     });
   });
 }
