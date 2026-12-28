@@ -30,6 +30,10 @@ class PuzzleAttemptResult {
     this.playedSan,
     this.afterFen,
     this.winPctDrop,
+    this.refutationUci,
+    this.refutationSan,
+    this.evalAfterCp,
+    this.isGameBlunder = false,
   });
 
   final PuzzleMoveVerdict verdict;
@@ -37,6 +41,10 @@ class PuzzleAttemptResult {
   final String? playedSan;
   final String? afterFen;
   final double? winPctDrop;
+  final String? refutationUci;
+  final String? refutationSan;
+  final int? evalAfterCp;
+  final bool isGameBlunder;
 
   bool get isAccepted =>
       verdict == PuzzleMoveVerdict.exactBest ||
@@ -80,7 +88,32 @@ class PuzzleMoveEvaluator {
     }
 
     // 2. Re-playing the exact mistake/blunder from the game -> immediate reject.
-    if (actual.isEmpty || actual == gameBlunder || afterFen == null) {
+    if (actual.isNotEmpty && actual == gameBlunder) {
+      String? refUci;
+      String? refSan;
+      final rawRefPv = puzzle.move.refutationPvUci?.trim() ?? '';
+      if (rawRefPv.isNotEmpty) {
+        final first = rawRefPv
+            .split(RegExp(r'\s+'))
+            .firstWhere((t) => t.length >= 4, orElse: () => '');
+        if (first.isNotEmpty) {
+          refUci = first.toLowerCase();
+          refSan = uciToSanRules(puzzle.move.fenAfter, refUci);
+        }
+      }
+      return PuzzleAttemptResult(
+        verdict: PuzzleMoveVerdict.incorrect,
+        playedUci: actual,
+        playedSan: san ?? puzzle.move.sanMove,
+        afterFen: puzzle.move.fenBefore,
+        refutationUci: refUci,
+        refutationSan: refSan,
+        evalAfterCp: puzzle.move.cpEvalAfter,
+        isGameBlunder: true,
+      );
+    }
+
+    if (actual.isEmpty || afterFen == null) {
       return PuzzleAttemptResult(
         verdict: PuzzleMoveVerdict.incorrect,
         playedUci: actual,
@@ -124,6 +157,17 @@ class PuzzleMoveEvaluator {
         candidateWhiteCp,
         isWhite: isWhiteMove,
       );
+      final evalAfterCp = evalAfter.primary.cpWhite ?? candidateWhiteCp;
+
+      String? refUci;
+      String? refSan;
+      if (evalAfter.primary.pvUci.isNotEmpty) {
+        final first = evalAfter.primary.pvUci.first.trim().toLowerCase();
+        if (first.length >= 4) {
+          refUci = first;
+          refSan = uciToSanRules(afterFen, first);
+        }
+      }
 
       final drop = math.max(0.0, bestWinPct - candidateWinPct);
       if (drop < ClassificationThresholds.excellentMaxWinPctDrop) {
@@ -133,6 +177,7 @@ class PuzzleMoveEvaluator {
           playedSan: san,
           afterFen: afterFen,
           winPctDrop: drop,
+          evalAfterCp: evalAfterCp,
         );
       }
       if (drop < ClassificationThresholds.goodMaxWinPctDrop) {
@@ -142,6 +187,9 @@ class PuzzleMoveEvaluator {
           playedSan: san,
           afterFen: puzzle.move.fenBefore,
           winPctDrop: drop,
+          refutationUci: refUci,
+          refutationSan: refSan,
+          evalAfterCp: evalAfterCp,
         );
       }
       return PuzzleAttemptResult(
@@ -150,6 +198,9 @@ class PuzzleMoveEvaluator {
         playedSan: san,
         afterFen: puzzle.move.fenBefore,
         winPctDrop: drop,
+        refutationUci: refUci,
+        refutationSan: refSan,
+        evalAfterCp: evalAfterCp,
       );
     } catch (_) {
       return PuzzleAttemptResult(
