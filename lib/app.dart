@@ -29,10 +29,71 @@ class ChessAnalyzerApp extends StatelessWidget {
       surface: palette.surface,
     );
 
+    final textTheme = TextTheme(
+      headlineSmall: TextStyle(
+        fontSize: 24,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.4,
+        color: palette.textPrimary,
+      ),
+      titleLarge: TextStyle(
+        fontSize: 20,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.3,
+        color: palette.textPrimary,
+      ),
+      titleMedium: TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.2,
+        color: palette.textPrimary,
+      ),
+      titleSmall: TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+        color: palette.textPrimary,
+      ),
+      bodyLarge: TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.w400,
+        height: 1.45,
+        color: palette.textPrimary,
+      ),
+      bodyMedium: TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w400,
+        height: 1.45,
+        color: palette.textSecondary,
+      ),
+      bodySmall: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w400,
+        height: 1.35,
+        color: palette.textMuted,
+      ),
+      labelLarge: TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+        color: palette.textPrimary,
+      ),
+      labelMedium: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        color: palette.textSubtle,
+      ),
+      labelSmall: TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.2,
+        color: palette.textMuted,
+      ),
+    );
+
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: colorScheme,
+      textTheme: textTheme,
       scaffoldBackgroundColor: palette.background,
       extensions: const <ThemeExtension<dynamic>>[palette],
       appBarTheme: AppBarTheme(
@@ -115,6 +176,22 @@ class ChessAnalyzerApp extends StatelessWidget {
           );
         }),
       ),
+      navigationRailTheme: NavigationRailThemeData(
+        backgroundColor: palette.surface,
+        indicatorColor: palette.emerald.withValues(alpha: 0.2),
+        selectedIconTheme: IconThemeData(color: palette.emeraldLight),
+        unselectedIconTheme: IconThemeData(color: palette.textMuted),
+        selectedLabelTextStyle: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          color: palette.emeraldLight,
+        ),
+        unselectedLabelTextStyle: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+          color: palette.textMuted,
+        ),
+      ),
     );
   }
 
@@ -151,38 +228,105 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
     _selectedIndex = widget.initialIndex;
   }
 
+  void _onDestinationSelected(int index) {
+    if (index == _selectedIndex) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _selectedIndex = index;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final isWide = MediaQuery.sizeOf(context).width >= 840;
+    final content = IndexedStack(
+      index: _selectedIndex,
+      children: const [
+        HomeScreen(),
+        LearningScreen(),
+        InsightsScreen(),
+      ],
+    );
+
+    if (isWide) {
+      return Scaffold(
+        body: Row(
+          children: [
+            NavigationRail(
+              key: const Key('main_navigation_rail'),
+              selectedIndex: _selectedIndex,
+              onDestinationSelected: _onDestinationSelected,
+              labelType: NavigationRailLabelType.all,
+              groupAlignment: -0.85,
+              destinations: const [
+                NavigationRailDestination(
+                  icon: Icon(
+                    Icons.grid_view_outlined,
+                    key: Key('nav_games'),
+                  ),
+                  selectedIcon: Icon(
+                    Icons.grid_view_rounded,
+                    key: Key('nav_games'),
+                  ),
+                  label: Text('Games'),
+                ),
+                NavigationRailDestination(
+                  icon: Icon(
+                    Icons.school_outlined,
+                    key: Key('nav_learning'),
+                  ),
+                  selectedIcon: Icon(
+                    Icons.school_rounded,
+                    key: Key('nav_learning'),
+                  ),
+                  label: Text('Learning'),
+                ),
+                NavigationRailDestination(
+                  icon: Icon(
+                    Icons.insights_outlined,
+                    key: Key('nav_insights'),
+                  ),
+                  selectedIcon: Icon(
+                    Icons.insights_rounded,
+                    key: Key('nav_insights'),
+                  ),
+                  label: Text('Insights'),
+                ),
+              ],
+            ),
+            VerticalDivider(
+              width: 1,
+              thickness: 1,
+              color: palette.border,
+            ),
+            Expanded(child: content),
+          ],
+        ),
+      );
+    }
+
     return Scaffold(
-      body: IndexedStack(
-        index: _selectedIndex,
-        children: const [
-          HomeScreen(),
-          LearningScreen(),
-          InsightsScreen(),
-        ],
-      ),
-      bottomNavigationBar: ColoredBox(
-        color: palette.surface,
+      body: content,
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          color: palette.surface,
+          border: Border(
+            top: BorderSide(color: palette.border, width: 1),
+          ),
+        ),
         child: SafeArea(
           top: false,
           child: NavigationBar(
             key: const Key('main_navigation_bar'),
             height: 64,
             selectedIndex: _selectedIndex,
-            onDestinationSelected: (index) {
-              if (index == _selectedIndex) return;
-              HapticFeedback.selectionClick();
-              setState(() {
-                _selectedIndex = index;
-              });
-            },
+            onDestinationSelected: _onDestinationSelected,
             destinations: const [
               NavigationDestination(
                 key: Key('nav_games'),
-                icon: Icon(Icons.sports_esports_outlined),
-                selectedIcon: Icon(Icons.sports_esports_rounded),
+                icon: Icon(Icons.grid_view_outlined),
+                selectedIcon: Icon(Icons.grid_view_rounded),
                 label: 'Games',
               ),
               NavigationDestination(

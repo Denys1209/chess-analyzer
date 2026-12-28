@@ -968,6 +968,84 @@ void main() {
         await tester.pumpAndSettle();
       });
     });
+
+    testWidgets(
+        'adapts navigation to NavigationRail on wide screens (>=840px) and renders 2-column game grid (>=760px)',
+        (tester) async {
+      await runWithCleanup(tester, () async {
+        await db.insertGamesIgnoreDuplicates([
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/wide1',
+            username: 'hikaru',
+            userColor: 'white',
+            whitePlayer: 'Hikaru',
+            blackPlayer: 'Opp1',
+            whiteRating: 3300,
+            blackRating: 3200,
+            result: '1-0',
+            timeControl: '180',
+            timeClass: 'blitz',
+            playedAt: 1732500100,
+            pgn: '1. e4 e5 1-0',
+          ),
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/wide2',
+            username: 'hikaru',
+            userColor: 'black',
+            whitePlayer: 'Opp2',
+            blackPlayer: 'Hikaru',
+            whiteRating: 3210,
+            blackRating: 3305,
+            result: '0-1',
+            timeControl: '600',
+            timeClass: 'rapid',
+            playedAt: 1732500200,
+            pgn: '1. d4 d5 0-1',
+          ),
+        ]);
+
+        // Verify dark TextTheme roles are configured.
+        final theme = ChessAnalyzerApp.buildDarkTheme();
+        expect(theme.textTheme.headlineSmall?.fontSize, 24);
+        expect(theme.textTheme.titleLarge?.fontSize, 20);
+        expect(theme.textTheme.titleMedium?.fontSize, 16);
+        expect(theme.textTheme.bodyMedium?.fontSize, 14);
+        expect(theme.textTheme.bodySmall?.fontSize, 12);
+        expect(theme.textTheme.labelSmall?.fontSize, 11);
+
+        // Wide desktop viewport (1024x800): NavigationRail + 2-column grid.
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(1024, 800);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(db),
+              activeUsernameProvider.overrideWith((ref) => 'hikaru'),
+            ],
+            child: const ChessAnalyzerApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('main_navigation_rail')), findsOneWidget);
+        expect(find.byKey(const Key('main_navigation_bar')), findsNothing);
+        expect(find.byIcon(Icons.sports_esports_outlined), findsNothing);
+        expect(find.byKey(const Key('game_grid_row_0')), findsOneWidget);
+
+        // Narrow mobile viewport (390x844): NavigationBar + single-column list.
+        tester.view.physicalSize = const Size(390, 844);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('main_navigation_bar')), findsOneWidget);
+        expect(find.byKey(const Key('main_navigation_rail')), findsNothing);
+        expect(find.byKey(const Key('game_grid_row_0')), findsNothing);
+      });
+    });
   });
 }
 

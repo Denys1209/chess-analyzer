@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 class AppPalette extends ThemeExtension<AppPalette> {
   const AppPalette({
     required this.background,
+    required this.surfaceDeep,
     required this.surface,
+    required this.surfaceElevated,
     required this.border,
     required this.emerald,
     required this.emeraldLight,
@@ -30,7 +32,9 @@ class AppPalette extends ThemeExtension<AppPalette> {
   });
 
   final Color background;
+  final Color surfaceDeep;
   final Color surface;
+  final Color surfaceElevated;
   final Color border;
   final Color emerald;
   final Color emeraldLight;
@@ -56,7 +60,9 @@ class AppPalette extends ThemeExtension<AppPalette> {
   /// Canonical dark theme palette with WCAG AA contrast ratios.
   static const AppPalette dark = AppPalette(
     background: Color(0xFF0F172A),
+    surfaceDeep: Color(0xFF0B1120),
     surface: Color(0xFF1E293B),
+    surfaceElevated: Color(0xFF273449),
     border: Color(0xFF334155),
     emerald: Color(0xFF10B981),
     emeraldLight: Color(0xFF34D399),
@@ -88,7 +94,9 @@ class AppPalette extends ThemeExtension<AppPalette> {
   @override
   AppPalette copyWith({
     Color? background,
+    Color? surfaceDeep,
     Color? surface,
+    Color? surfaceElevated,
     Color? border,
     Color? emerald,
     Color? emeraldLight,
@@ -113,7 +121,9 @@ class AppPalette extends ThemeExtension<AppPalette> {
   }) {
     return AppPalette(
       background: background ?? this.background,
+      surfaceDeep: surfaceDeep ?? this.surfaceDeep,
       surface: surface ?? this.surface,
+      surfaceElevated: surfaceElevated ?? this.surfaceElevated,
       border: border ?? this.border,
       emerald: emerald ?? this.emerald,
       emeraldLight: emeraldLight ?? this.emeraldLight,
@@ -143,7 +153,9 @@ class AppPalette extends ThemeExtension<AppPalette> {
     if (other is! AppPalette) return this;
     return AppPalette(
       background: Color.lerp(background, other.background, t)!,
+      surfaceDeep: Color.lerp(surfaceDeep, other.surfaceDeep, t)!,
       surface: Color.lerp(surface, other.surface, t)!,
+      surfaceElevated: Color.lerp(surfaceElevated, other.surfaceElevated, t)!,
       border: Color.lerp(border, other.border, t)!,
       emerald: Color.lerp(emerald, other.emerald, t)!,
       emeraldLight: Color.lerp(emeraldLight, other.emeraldLight, t)!,

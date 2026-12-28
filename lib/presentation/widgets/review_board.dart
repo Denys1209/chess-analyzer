@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../theme/app_palette.dart';
 import 'review_board_native.dart'
     if (dart.library.html) 'review_board_web.dart';
 
@@ -16,7 +17,9 @@ class ReviewBoard extends StatelessWidget {
     required this.whiteAtBottom,
     this.lastMoveUci,
     this.bestMoveUci,
+    this.threatArrowUci,
     this.hintSquare,
+    this.highlightSquares,
     this.annotationSymbol,
     this.annotationColor,
     this.annotationSquare,
@@ -31,7 +34,9 @@ class ReviewBoard extends StatelessWidget {
   final bool whiteAtBottom;
   final String? lastMoveUci;
   final String? bestMoveUci;
+  final String? threatArrowUci;
   final String? hintSquare;
+  final Set<String>? highlightSquares;
   final String? annotationSymbol;
   final Color? annotationColor;
   final String? annotationSquare;
@@ -42,25 +47,45 @@ class ReviewBoard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
     final orientationLabel =
         whiteAtBottom ? 'White at bottom' : 'Black at bottom';
     final interactiveLabel = interactive ? ', interactive' : '';
+    final innerBoardSize = (size - 2).clamp(0.0, double.infinity);
     return Semantics(
       label: semanticsLabel ?? 'Chessboard, $orientationLabel$interactiveLabel',
       container: true,
-      child: buildPlatformReviewBoard(
-        size: size,
-        fen: fen,
-        whiteAtBottom: whiteAtBottom,
-        lastMoveUci: lastMoveUci,
-        bestMoveUci: bestMoveUci,
-        hintSquare: hintSquare,
-        annotationSymbol: annotationSymbol,
-        annotationColor: annotationColor,
-        annotationSquare: annotationSquare,
-        interactive: interactive,
-        validMoves: validMoves,
-        onMovePlayed: onMovePlayed,
+      child: Container(
+        key: const Key('review_board_bezel'),
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: palette.border, width: 1),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x4D020617),
+              blurRadius: 14,
+              offset: Offset(0, 6),
+            ),
+          ],
+        ),
+        child: buildPlatformReviewBoard(
+          size: innerBoardSize,
+          fen: fen,
+          whiteAtBottom: whiteAtBottom,
+          lastMoveUci: lastMoveUci,
+          bestMoveUci: bestMoveUci,
+          threatArrowUci: threatArrowUci,
+          hintSquare: hintSquare,
+          highlightSquares: highlightSquares,
+          annotationSymbol: annotationSymbol,
+          annotationColor: annotationColor,
+          annotationSquare: annotationSquare,
+          interactive: interactive,
+          validMoves: validMoves,
+          onMovePlayed: onMovePlayed,
+        ),
       ),
     );
   }

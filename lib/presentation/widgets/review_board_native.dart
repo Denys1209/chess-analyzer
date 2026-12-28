@@ -3,6 +3,32 @@ import 'package:dartchess/dartchess.dart' as dc;
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:flutter/material.dart';
 
+/// Cool slate-and-emerald board scheme harmonized with the dark `#0F172A`
+/// scaffold and `#10B981` emerald accent.
+const cg.BoardColorScheme slateEmeraldBoardScheme = cg.BoardColorScheme(
+  lightSquare: Color(0xFFDCE4EC),
+  darkSquare: Color(0xFF56736E),
+  background: cg.SolidColorBackground(
+    lightSquare: Color(0xFFDCE4EC),
+    darkSquare: Color(0xFF56736E),
+  ),
+  whiteCoordBackground: cg.SolidColorBackground(
+    lightSquare: Color(0xFFDCE4EC),
+    darkSquare: Color(0xFF56736E),
+    coordinates: true,
+  ),
+  blackCoordBackground: cg.SolidColorBackground(
+    lightSquare: Color(0xFFDCE4EC),
+    darkSquare: Color(0xFF56736E),
+    coordinates: true,
+    orientation: cg.Side.black,
+  ),
+  lastMove: cg.HighlightDetails(solidColor: Color(0x6610B981)),
+  selected: cg.HighlightDetails(solidColor: Color(0x7738BDF8)),
+  validMoves: Color(0x550F172A),
+  validPremoves: Color(0x5538BDF8),
+);
+
 String? _cachedCheckFen;
 bool _cachedIsCheck = false;
 
@@ -29,7 +55,9 @@ Widget buildPlatformReviewBoard({
   required bool whiteAtBottom,
   String? lastMoveUci,
   String? bestMoveUci,
+  String? threatArrowUci,
   String? hintSquare,
+  Set<String>? highlightSquares,
   String? annotationSymbol,
   Color? annotationColor,
   String? annotationSquare,
@@ -65,6 +93,21 @@ Widget buildPlatformReviewBoard({
       );
     }
   }
+  if (threatArrowUci != null && threatArrowUci.trim().length >= 4) {
+    final trimmed = threatArrowUci.trim();
+    final orig = trimmed.substring(0, 2);
+    final dest = trimmed.substring(2, 4);
+    if (orig != dest) {
+      shapeSet.add(
+        cg.Arrow(
+          color: const Color(0xDDEF4444),
+          orig: orig,
+          dest: dest,
+          scale: 0.9,
+        ),
+      );
+    }
+  }
   if (hintSquare != null && hintSquare.trim().length == 2) {
     shapeSet.add(
       cg.Circle(
@@ -72,6 +115,19 @@ Widget buildPlatformReviewBoard({
         orig: hintSquare.trim().toLowerCase(),
       ),
     );
+  }
+  if (highlightSquares != null) {
+    for (final rawSquare in highlightSquares) {
+      final sq = rawSquare.trim().toLowerCase();
+      if (sq.length == 2) {
+        shapeSet.add(
+          cg.Circle(
+            color: const Color(0xCC10B981),
+            orig: sq,
+          ),
+        );
+      }
+    }
   }
   final ISet<cg.Shape>? shapes =
       shapeSet.isNotEmpty ? ISet<cg.Shape>(shapeSet) : null;
@@ -109,7 +165,7 @@ Widget buildPlatformReviewBoard({
       key: const Key('review_chessground_board'),
       size: size,
       settings: const cg.BoardSettings(
-        colorScheme: cg.BoardColorScheme.green,
+        colorScheme: slateEmeraldBoardScheme,
         enableCoordinates: true,
         animationDuration: Duration(milliseconds: 180),
         autoQueenPromotion: false,

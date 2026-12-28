@@ -109,9 +109,13 @@ class EvalBar extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(6),
         child: Container(
+          key: const Key('eval_bar_container'),
           width: width,
           decoration: BoxDecoration(
-            color: palette.surface,
+            color: palette.surfaceDeep,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          foregroundDecoration: BoxDecoration(
             border: Border.all(color: palette.border),
             borderRadius: BorderRadius.circular(6),
           ),
@@ -143,7 +147,7 @@ class EvalBar extends StatelessWidget {
                     key: const Key('eval_bar_black_fill'),
                     height: blackHeight,
                     width: double.infinity,
-                    color: palette.surface,
+                    color: palette.surfaceDeep,
                   );
 
                   return Stack(
@@ -180,9 +184,12 @@ class EvalBar extends StatelessWidget {
                               key: const Key('eval_bar_label'),
                               maxLines: 1,
                               style: TextStyle(
-                                fontSize: 9.5,
+                                fontSize: 11,
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: -0.3,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                                 color: whiteHasAdvantage
                                     ? palette.background
                                     : palette.textPrimary,
