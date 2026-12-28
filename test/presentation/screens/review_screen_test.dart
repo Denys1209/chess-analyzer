@@ -369,19 +369,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Best move: Nf3'), findsOneWidget);
 
-    // Step Last -> Ply 4 (Good move suppresses board annotation badge clutter)
-    await tester.tap(find.byKey(const Key('nav_last_button')));
+    // Long-press Next -> Last move Ply 4 (Good move suppresses board annotation badge clutter)
+    await tester.longPress(find.byKey(const Key('nav_next_button')));
     await tester.pumpAndSettle();
     expect(find.text('Move 2... / 2'), findsOneWidget);
     final goodMoveBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
     expect(goodMoveBoard.annotationSymbol, isNull);
 
-    // Step Prev and First
+    // Step Prev and long-press Prev -> First move Ply 0
     await tester.tap(find.byKey(const Key('nav_prev_button')));
     await tester.pumpAndSettle();
     expect(find.text('Move 2 / 2'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('nav_first_button')));
+    await tester.longPress(find.byKey(const Key('nav_prev_button')));
     await tester.pumpAndSettle();
     expect(find.text('Move 0 / 2'), findsOneWidget);
 
@@ -681,61 +681,95 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 1. Opens directly at initialPly 3 (Move 2 / 2, blunder 2. Nh3)
+    // 1. Opens directly at initialPly 3 (Move 2 / 2, blunder 2. Nh3) + 44dp mode strip & motif highlights
+    expect(find.byKey(const Key('review_mode_strip')), findsOneWidget);
+    expect(
+      tester.getSize(find.byKey(const Key('review_quiz_toggle'))).height,
+      greaterThanOrEqualTo(44),
+    );
     expect(find.text('Move 2 / 2'), findsOneWidget);
     expect(
       tester.widget<Text>(find.byKey(const Key('coach_move_san'))).data,
       '2. Nh3',
     );
+    expect(
+      tester.widget<ReviewBoard>(find.byType(ReviewBoard)).highlightSquares,
+      contains('h3'),
+    );
 
-    // 2. Why It Fails refutation stepper steps from fenAfter through refutationPvUci
+    // 2. Why It Fails refutation stepper renders red threatArrowUci (never blue bestMoveUci)
     await tester.tap(find.byKey(const Key('toggle_refutation_button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('refutation_stepper_bar')), findsOneWidget);
     expect(find.text('Why It Fails 1/3 · d5'), findsOneWidget);
+    final refBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
+    expect(refBoard.threatArrowUci, 'e4d5');
+    expect(refBoard.bestMoveUci, isNull);
     await tester.tap(find.byKey(const Key('refutation_next_button')));
     await tester.pumpAndSettle();
     expect(find.text('Why It Fails 2/3 · exd5'), findsOneWidget);
+    expect(
+      tester.widget<ReviewBoard>(find.byType(ReviewBoard)).threatArrowUci,
+      'd8d5',
+    );
     await tester.tap(find.byKey(const Key('toggle_refutation_button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('refutation_stepper_bar')), findsNothing);
 
-    // 3. Key Moments quick-jump (jump to ply 0, then Next Key Moment -> ply 3)
-    await tester.tap(find.byKey(const Key('nav_first_button')));
+    // 3. Key Moments quick-jump (long-press Prev -> ply 0, then Next Key Moment -> ply 3)
+    await tester.longPress(find.byKey(const Key('nav_prev_button')));
     await tester.pumpAndSettle();
     expect(find.text('Move 0 / 2'), findsOneWidget);
     await tester.tap(find.byKey(const Key('nav_next_mistake_button')));
     await tester.pumpAndSettle();
     expect(find.text('Move 2 / 2'), findsOneWidget);
 
-    // 4. Quiz mode hides best-move arrow and explanation on unretried blunder
+    // 4. Quiz mode masks EvalBar, EvalGraph, accuracy badges, move-strip badges, and arrows
     await tester.tap(find.byKey(const Key('review_quiz_toggle')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('coach_quiz_prompt')), findsOneWidget);
     expect(find.byKey(const Key('coach_explanation_text')), findsNothing);
+    expect(find.byKey(const Key('eval_bar_quiz_masked')), findsOneWidget);
+    expect(find.byType(EvalBar), findsNothing);
+    expect(
+      tester.widget<EvalGraph>(find.byType(EvalGraph)).isQuizMasked,
+      isTrue,
+    );
+    expect(find.text('84.5%'), findsNothing);
     expect(
       tester.widget<ReviewBoard>(find.byType(ReviewBoard)).bestMoveUci,
       isNull,
     );
-    // Reveal analysis restores explanation & best-move arrow
+    // Reveal analysis restores explanation, EvalBar, accuracy, & best-move arrow
     await tester.tap(find.byKey(const Key('quiz_reveal_button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('coach_explanation_text')), findsOneWidget);
+    expect(find.byType(EvalBar), findsOneWidget);
+    expect(find.text('84.5%'), findsOneWidget);
     expect(
       tester.widget<ReviewBoard>(find.byType(ReviewBoard)).bestMoveUci,
       'g1f3',
     );
 
-    // 5. Explore mode lets user play a what-if move, sees live engine reply, and resets
+    // 5. Explore mode swaps cleanly into CoachCard, supports 1-ply Undo and Reset
     await tester.tap(find.byKey(const Key('review_explore_toggle')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('explore_mode_banner')), findsOneWidget);
+    expect(find.byKey(const Key('coach_explanation_text')), findsNothing);
     final exploreBoard = tester.widget<ReviewBoard>(find.byType(ReviewBoard));
     expect(exploreBoard.interactive, isTrue);
     exploreBoard.onMovePlayed!('b8c6');
     await tester.pumpAndSettle();
     expect(find.textContaining('Played Nc6'), findsOneWidget);
     expect(find.textContaining('Best reply: Bc4'), findsOneWidget);
+    // Play a second move then Undo 1 ply -> still at Nc6
+    tester.widget<ReviewBoard>(find.byType(ReviewBoard)).onMovePlayed!('f1c4');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Played Nc6 Bc4'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('explore_undo_button')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Played Nc6'), findsOneWidget);
+    expect(find.textContaining('Bc4'), findsOneWidget); // restored Best reply: Bc4
     await tester.tap(find.byKey(const Key('explore_reset_button')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Play any legal move'), findsOneWidget);
@@ -743,7 +777,7 @@ void main() {
     // 6. OverviewSheet jump callback jumps directly to target ply
     await tester.tap(find.byKey(const Key('review_overview_button')));
     await tester.pumpAndSettle();
-    expect(find.text('Review Key Moments (1)'), findsOneWidget);
+    expect(find.text('Key Moments (1)'), findsOneWidget);
     await tester.tap(find.byKey(const Key('review_key_moments_button')));
     await tester.pumpAndSettle();
     expect(find.text('Move 2 / 2'), findsOneWidget);

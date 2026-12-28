@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/utils/win_probability.dart';
 import '../../data/db/app_database.dart';
 import '../../domain/coach/template_realizer.dart';
 import '../../domain/models/motif_fact.dart';
@@ -48,11 +49,22 @@ class CoachCard extends StatelessWidget {
     this.isRetryingMistake = false,
     this.retryStatus = RetryFeedbackStatus.waiting,
     this.retryAlternateSan,
+    this.retryIsGameBlunder = false,
+    this.retryRefutationSan,
+    this.retryEngineBusy = false,
     this.onStartRetry,
     this.onExitRetry,
     this.onShowSolution,
     this.isQuizHidden = false,
     this.onRevealQuiz,
+    this.isExploring = false,
+    this.exploreLineSans = const <String>[],
+    this.exploreBestReplySan,
+    this.isExploreThinking = false,
+    this.isExploreEngineBusy = false,
+    this.onExploreUndo,
+    this.onExploreReset,
+    this.onExitExplore,
   });
 
   /// Currently selected move (`null` at starting position ply `0`).
@@ -128,6 +140,15 @@ class CoachCard extends StatelessWidget {
   /// Optional SAN of an accepted alternate excellent move during Retry Mistake.
   final String? retryAlternateSan;
 
+  /// Whether the user's rejected retry attempt repeated the original game blunder.
+  final bool retryIsGameBlunder;
+
+  /// Optional SAN of the opponent's immediate refutation to a rejected retry move.
+  final String? retryRefutationSan;
+
+  /// Whether Stockfish is busy with a background review during Retry Mistake.
+  final bool retryEngineBusy;
+
   /// Starts Retry Mistake mode on the current move.
   final VoidCallback? onStartRetry;
 
@@ -143,6 +164,30 @@ class CoachCard extends StatelessWidget {
 
   /// Reveals the hidden analysis for the current move in Quiz mode.
   final VoidCallback? onRevealQuiz;
+
+  /// When `true`, swaps the card cleanly into Explore ("what-if") mode.
+  final bool isExploring;
+
+  /// SAN moves played so far in Explore mode.
+  final List<String> exploreLineSans;
+
+  /// Optional SAN of Stockfish's suggested reply in Explore mode.
+  final String? exploreBestReplySan;
+
+  /// Whether Stockfish is currently evaluating an Explore move.
+  final bool isExploreThinking;
+
+  /// Whether Stockfish is busy with a background review during Explore mode.
+  final bool isExploreEngineBusy;
+
+  /// Undoes the last 1 ply in Explore mode.
+  final VoidCallback? onExploreUndo;
+
+  /// Resets Explore mode back to the base game position.
+  final VoidCallback? onExploreReset;
+
+  /// Exits Explore mode.
+  final VoidCallback? onExitExplore;
 
   /// Returns `true` when [move] is an error (`inaccuracy`, `mistake`, `miss`,
   /// or `blunder`) with a non-empty `refutationPvUci`.
@@ -232,6 +277,29 @@ class CoachCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final currentMove = move;
+
+    if (isExploring) {
+      final exploreEvalLabel = EvalBar.formatEvalLabel(
+        cpWhite: displayCpWhite ?? currentMove?.cpEvalAfter,
+        mateWhite: displayMateWhite ?? currentMove?.mateEvalAfter,
+        isWhiteToMove: displayIsWhiteToMove,
+      );
+      final originLabel = currentMove == null
+          ? 'From Starting Position'
+          : 'From ${(currentMove.ply + 1) ~/ 2}${currentMove.ply.isOdd ? '.' : '...'} ${currentMove.sanMove}';
+      return _ExploreCoachCard(
+        originLabel: originLabel,
+        evalLabel: exploreEvalLabel,
+        lineSans: exploreLineSans,
+        bestReplySan: exploreBestReplySan,
+        isThinking: isExploreThinking,
+        isEngineBusy: isExploreEngineBusy,
+        onUndo: onExploreUndo,
+        onReset: onExploreReset,
+        onExit: onExitExplore,
+      );
+    }
+
     if (currentMove == null) {
       return Container(
         key: const Key('coach_card'),
@@ -320,13 +388,17 @@ class CoachCard extends StatelessWidget {
             !isRetryingMistake &&
             !isShowingBestLine &&
             !isShowingRefutation &&
-            currentMove.cpEvalBefore != null &&
-            currentMove.cpEvalAfter != null)
+            (currentMove.cpEvalBefore != null ||
+                currentMove.mateEvalBefore != null) &&
+            (currentMove.cpEvalAfter != null ||
+                currentMove.mateEvalAfter != null))
         ? _buildEvalSwingChip(
             palette: palette,
             isWhiteMove: currentMove.ply.isOdd,
-            cpBefore: currentMove.cpEvalBefore!,
-            cpAfter: currentMove.cpEvalAfter!,
+            cpBefore: currentMove.cpEvalBefore,
+            mateBefore: currentMove.mateEvalBefore,
+            cpAfter: currentMove.cpEvalAfter,
+            mateAfter: currentMove.mateEvalAfter,
           )
         : null;
 
@@ -337,6 +409,9 @@ class CoachCard extends StatelessWidget {
             bestMoveLabel:
                 currentMove.bestMoveSan ?? currentMove.bestMoveUci ?? '',
             alternateSan: retryAlternateSan,
+            isGameBlunder: retryIsGameBlunder,
+            refutationSan: retryRefutationSan,
+            engineBusy: retryEngineBusy,
             onShowSolution: onShowSolution,
             onExitRetry: onExitRetry,
           )
@@ -348,7 +423,7 @@ class CoachCard extends StatelessWidget {
               )
             : Column(
                 key: ValueKey(
-                  'commentary_${currentMove.ply}_${isShowingBestLine}_${pvStepIndex}_${isShowingRefutation}_$refutationStepIndex',
+                  'commentary_${currentMove.ply}_${isShowingBestLine}_$isShowingRefutation',
                 ),
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
@@ -410,85 +485,100 @@ class CoachCard extends StatelessWidget {
                       hasRefutation ||
                       showRetryButton) ...[
                     const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
+                    Row(
+                      key: const Key('coach_action_row'),
                       children: [
-                        if (hasBestLine)
-                          OutlinedButton.icon(
-                            key: const Key('toggle_best_line_button'),
-                            onPressed: onToggleBestLine,
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: palette.emeraldLight,
-                              side: BorderSide(
-                                color: palette.emerald.withValues(alpha: 0.5),
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              minimumSize: const Size(48, 48),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            icon: const Icon(Icons.route_rounded, size: 16),
-                            label: const Text(
-                              'Show Best Line',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        if (hasRefutation)
-                          OutlinedButton.icon(
-                            key: const Key('toggle_refutation_button'),
-                            onPressed: onToggleRefutation,
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: palette.errorText,
-                              side: BorderSide(
-                                color:
-                                    palette.errorRose.withValues(alpha: 0.55),
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              minimumSize: const Size(48, 48),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            icon: const Icon(
-                              Icons.bolt_rounded,
-                              size: 16,
-                            ),
-                            label: const Text(
-                              'Why It Fails',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
                         if (showRetryButton)
-                          FilledButton.tonalIcon(
-                            key: const Key('retry_mistake_button'),
-                            onPressed: onStartRetry,
-                            style: FilledButton.styleFrom(
-                              backgroundColor:
-                                  palette.amber.withValues(alpha: 0.18),
-                              foregroundColor: palette.amberLight,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
+                          Expanded(
+                            child: FilledButton.tonalIcon(
+                              key: const Key('retry_mistake_button'),
+                              onPressed: onStartRetry,
+                              style: FilledButton.styleFrom(
+                                backgroundColor:
+                                    palette.amber.withValues(alpha: 0.2),
+                                foregroundColor: palette.amberLight,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 10,
+                                ),
+                                minimumSize: const Size(0, 44),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
-                              minimumSize: const Size(48, 48),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              icon: const Icon(Icons.replay_rounded, size: 15),
+                              label: const Text(
+                                'Retry',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                             ),
-                            icon: const Icon(Icons.replay_rounded, size: 16),
-                            label: const Text(
-                              'Retry Mistake',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
+                          ),
+                        if (showRetryButton && (hasBestLine || hasRefutation))
+                          const SizedBox(width: 8),
+                        if (hasBestLine)
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const Key('toggle_best_line_button'),
+                              onPressed: onToggleBestLine,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: palette.emeraldLight,
+                                side: BorderSide(
+                                  color: palette.emerald.withValues(alpha: 0.5),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 10,
+                                ),
+                                minimumSize: const Size(0, 44),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              icon: const Icon(Icons.route_rounded, size: 15),
+                              label: const Text(
+                                'Best Line',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (hasBestLine && hasRefutation)
+                          const SizedBox(width: 8),
+                        if (hasRefutation)
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const Key('toggle_refutation_button'),
+                              onPressed: onToggleRefutation,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: palette.errorText,
+                                side: BorderSide(
+                                  color:
+                                      palette.errorRose.withValues(alpha: 0.55),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 10,
+                                ),
+                                minimumSize: const Size(0, 44),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              icon: const Icon(
+                                Icons.bolt_rounded,
+                                size: 15,
+                              ),
+                              label: const Text(
+                                'Why Fails',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ),
@@ -498,10 +588,8 @@ class CoachCard extends StatelessWidget {
                 ],
               );
 
-    // Ensure "Good" classification label has clear contrast on #1E293B.
-    final labelColor = classification == MoveClassification.good
-        ? palette.textSubtle
-        : style.color;
+    // Use WCAG AA (>= 5.3:1) classification text color on dark surface.
+    final labelColor = style.textColor;
 
     return Container(
       key: const Key('coach_card'),
@@ -618,6 +706,9 @@ class CoachCard extends StatelessWidget {
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
                               color: palette.textPrimary,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
                             ),
                           ),
                         ),
@@ -631,6 +722,7 @@ class CoachCard extends StatelessWidget {
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                         color: palette.textMuted,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ],
@@ -658,15 +750,50 @@ class CoachCard extends StatelessWidget {
   static Widget? _buildEvalSwingChip({
     required AppPalette palette,
     required bool isWhiteMove,
-    required int cpBefore,
-    required int cpAfter,
+    int? cpBefore,
+    int? mateBefore,
+    int? cpAfter,
+    int? mateAfter,
   }) {
-    final deltaCp = isWhiteMove ? (cpAfter - cpBefore) : (cpBefore - cpAfter);
-    final deltaPawns = deltaCp / 100.0;
-    if (deltaPawns.abs() < 0.2) return null;
+    final bool isDrop;
+    final String label;
 
-    final isDrop = deltaPawns < 0;
-    final arrow = isDrop ? '▼' : '▲';
+    if (mateBefore != null || mateAfter != null) {
+      final beforeWhiteCp = evalToWhiteCp(
+        cpWhite: cpBefore,
+        mateWhite: mateBefore,
+        isWhiteToMove: isWhiteMove,
+      );
+      final afterWhiteCp = evalToWhiteCp(
+        cpWhite: cpAfter,
+        mateWhite: mateAfter,
+        isWhiteToMove: !isWhiteMove,
+      );
+      final deltaCp = isWhiteMove
+          ? (afterWhiteCp - beforeWhiteCp)
+          : (beforeWhiteCp - afterWhiteCp);
+      if (deltaCp.abs() < 20) return null;
+
+      isDrop = deltaCp < 0;
+      final arrow = isDrop ? '▼' : '▲';
+      if (mateAfter != null) {
+        label = mateAfter == 0 ? '$arrow #' : '$arrow M${mateAfter.abs()}';
+      } else {
+        label = mateBefore == 0 ? '$arrow #' : '$arrow M${mateBefore!.abs()}';
+      }
+    } else if (cpBefore != null && cpAfter != null) {
+      final deltaCp =
+          isWhiteMove ? (cpAfter - cpBefore) : (cpBefore - cpAfter);
+      final deltaPawns = deltaCp / 100.0;
+      if (deltaPawns.abs() < 0.2) return null;
+
+      isDrop = deltaPawns < 0;
+      final arrow = isDrop ? '▼' : '▲';
+      label = '$arrow ${deltaPawns.abs().toStringAsFixed(1)}';
+    } else {
+      return null;
+    }
+
     final bgColor = isDrop
         ? palette.errorDarkBg.withValues(alpha: 0.7)
         : palette.emeraldDarkBg.withValues(alpha: 0.6);
@@ -684,11 +811,12 @@ class CoachCard extends StatelessWidget {
         border: Border.all(color: borderColor),
       ),
       child: Text(
-        '$arrow ${deltaPawns.abs().toStringAsFixed(1)}',
+        label,
         style: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w700,
           color: textColor,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
     );
@@ -772,6 +900,7 @@ class _PvStepperBar extends StatelessWidget {
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
                 color: accentTextColor,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ),
@@ -888,6 +1017,9 @@ class _RetryFeedbackPanel extends StatelessWidget {
     required this.status,
     required this.bestMoveLabel,
     required this.alternateSan,
+    this.isGameBlunder = false,
+    this.refutationSan,
+    this.engineBusy = false,
     required this.onShowSolution,
     required this.onExitRetry,
   });
@@ -895,6 +1027,9 @@ class _RetryFeedbackPanel extends StatelessWidget {
   final RetryFeedbackStatus status;
   final String bestMoveLabel;
   final String? alternateSan;
+  final bool isGameBlunder;
+  final String? refutationSan;
+  final bool engineBusy;
   final VoidCallback? onShowSolution;
   final VoidCallback? onExitRetry;
 
@@ -955,6 +1090,17 @@ class _RetryFeedbackPanel extends StatelessWidget {
         ),
     };
 
+    final showDetail = (status == RetryFeedbackStatus.incorrect ||
+            status == RetryFeedbackStatus.playable) &&
+        (isGameBlunder || (refutationSan != null && refutationSan!.isNotEmpty));
+    final String? detailText = !showDetail
+        ? null
+        : isGameBlunder && refutationSan != null && refutationSan!.isNotEmpty
+            ? 'You played this in the game · Allows $refutationSan'
+            : isGameBlunder
+                ? 'You played this move in the game.'
+                : 'Allows $refutationSan';
+
     final isSolved = status == RetryFeedbackStatus.correct ||
         status == RetryFeedbackStatus.correctAlternate ||
         status == RetryFeedbackStatus.revealed;
@@ -964,7 +1110,7 @@ class _RetryFeedbackPanel extends StatelessWidget {
       children: [
         Semantics(
           liveRegion: true,
-          label: message,
+          label: detailText != null ? '$message $detailText' : message,
           child: Container(
             key: const Key('retry_feedback_banner'),
             width: double.infinity,
@@ -975,24 +1121,66 @@ class _RetryFeedbackPanel extends StatelessWidget {
               border: Border.all(color: borderColor.withValues(alpha: 0.6)),
             ),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(icon, size: 18, color: borderColor),
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(icon, size: 18, color: borderColor),
+                ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    message,
-                    key: const Key('retry_feedback_text'),
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: textColor,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        message,
+                        key: const Key('retry_feedback_text'),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: textColor,
+                        ),
+                      ),
+                      if (detailText != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          detailText,
+                          key: const Key('retry_feedback_detail'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: textColor.withValues(alpha: 0.9),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ],
             ),
           ),
         ),
+        if (engineBusy && !isSolved) ...[
+          const SizedBox(height: 6),
+          Row(
+            key: const Key('retry_engine_busy_notice'),
+            children: [
+              Icon(Icons.info_outline_rounded, size: 14, color: palette.amberLight),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Stockfish busy with background review',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: palette.amberLight,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 10),
         Wrap(
           spacing: 8,
@@ -1011,7 +1199,7 @@ class _RetryFeedbackPanel extends StatelessWidget {
                     horizontal: 14,
                     vertical: 10,
                   ),
-                  minimumSize: const Size(48, 48),
+                  minimumSize: const Size(48, 44),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 icon: const Icon(Icons.lightbulb_outline_rounded, size: 16),
@@ -1029,7 +1217,7 @@ class _RetryFeedbackPanel extends StatelessWidget {
                   horizontal: 14,
                   vertical: 10,
                 ),
-                minimumSize: const Size(48, 48),
+                minimumSize: const Size(48, 44),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               icon: const Icon(Icons.close_rounded, size: 16),
@@ -1041,6 +1229,235 @@ class _RetryFeedbackPanel extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _ExploreCoachCard extends StatelessWidget {
+  const _ExploreCoachCard({
+    required this.originLabel,
+    required this.evalLabel,
+    required this.lineSans,
+    required this.bestReplySan,
+    required this.isThinking,
+    required this.isEngineBusy,
+    required this.onUndo,
+    required this.onReset,
+    required this.onExit,
+  });
+
+  final String originLabel;
+  final String evalLabel;
+  final List<String> lineSans;
+  final String? bestReplySan;
+  final bool isThinking;
+  final bool isEngineBusy;
+  final VoidCallback? onUndo;
+  final VoidCallback? onReset;
+  final VoidCallback? onExit;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final statusText = lineSans.isEmpty
+        ? 'Play any legal move on the board to test lines with Stockfish.'
+        : isEngineBusy
+            ? 'Played ${lineSans.join(' ')} · Stockfish busy with background review'
+            : isThinking
+                ? 'Played ${lineSans.join(' ')} · Stockfish thinking...'
+                : bestReplySan != null
+                    ? 'Played ${lineSans.join(' ')} · Best reply: $bestReplySan ($evalLabel)'
+                    : 'Played ${lineSans.join(' ')} · Eval $evalLabel';
+
+    return Container(
+      key: const Key('coach_card'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: palette.sky.withValues(alpha: 0.6)),
+      ),
+      child: Column(
+        key: const Key('explore_mode_banner'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(
+                  color: palette.sky.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  Icons.explore_rounded,
+                  size: 16,
+                  color: palette.sky,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Explore Mode',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      originLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: palette.sky,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: palette.background,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: palette.border),
+                ),
+                child: Text(
+                  evalLabel,
+                  key: const Key('coach_eval_chip'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: palette.textPrimary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            statusText,
+            key: const Key('explore_status_text'),
+            style: TextStyle(
+              fontSize: 13.5,
+              height: 1.45,
+              color: palette.textSecondary,
+            ),
+          ),
+          if (isEngineBusy && lineSans.isEmpty) ...[
+            const SizedBox(height: 6),
+            Row(
+              key: const Key('explore_engine_busy_notice'),
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 14,
+                  color: palette.amberLight,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Stockfish busy with background review',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: palette.amberLight,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const Key('explore_undo_button'),
+                  onPressed: lineSans.isNotEmpty ? onUndo : null,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: palette.sky,
+                    side: BorderSide(
+                      color: lineSans.isNotEmpty
+                          ? palette.sky.withValues(alpha: 0.5)
+                          : palette.border,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 10,
+                    ),
+                    minimumSize: const Size(0, 44),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.undo_rounded, size: 15),
+                  label: const Text(
+                    'Undo',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const Key('explore_reset_button'),
+                  onPressed: lineSans.isNotEmpty ? onReset : null,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: palette.textSubtle,
+                    side: BorderSide(color: palette.border),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 10,
+                    ),
+                    minimumSize: const Size(0, 44),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.restart_alt_rounded, size: 15),
+                  label: const Text(
+                    'Reset',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextButton.icon(
+                  key: const Key('explore_exit_button'),
+                  onPressed: onExit,
+                  style: TextButton.styleFrom(
+                    foregroundColor: palette.textSubtle,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 10,
+                    ),
+                    minimumSize: const Size(0, 44),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.close_rounded, size: 15),
+                  label: const Text(
+                    'Exit',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

@@ -15,6 +15,7 @@ class EvalGraph extends StatelessWidget {
     required this.currentPly,
     required this.onSelectPly,
     this.height = 104,
+    this.isQuizMasked = false,
   });
 
   /// Analyzed moves ordered by `ply` ascending.
@@ -29,13 +30,25 @@ class EvalGraph extends StatelessWidget {
   /// Fixed height of the chart container.
   final double height;
 
+  /// When `true`, hides the evaluation curve and key-moment dots behind a flat
+  /// neutral dashed line so Quiz mode does not spoil mistakes.
+  final bool isQuizMasked;
+
   /// Maximum absolute pawn value shown on the vertical axis (`±10.0`).
   static const double maxAbsPawns = 10.0;
 
   /// Converts a White-perspective evaluation to a clamped pawn score in
   /// `[-maxAbsPawns, +maxAbsPawns]`.
-  static double clampEvalPawns({int? cpWhite, int? mateWhite}) {
-    final whiteCp = evalToWhiteCp(cpWhite: cpWhite, mateWhite: mateWhite);
+  static double clampEvalPawns({
+    int? cpWhite,
+    int? mateWhite,
+    bool? isWhiteToMove,
+  }) {
+    final whiteCp = evalToWhiteCp(
+      cpWhite: cpWhite,
+      mateWhite: mateWhite,
+      isWhiteToMove: isWhiteToMove,
+    );
     return (whiteCp / 100.0).clamp(-maxAbsPawns, maxAbsPawns).toDouble();
   }
 
@@ -49,6 +62,7 @@ class EvalGraph extends StatelessWidget {
           clampEvalPawns(
             cpWhite: move.cpEvalAfter,
             mateWhite: move.mateEvalAfter,
+            isWhiteToMove: !move.ply.isOdd,
           ),
         ),
       );
@@ -79,22 +93,31 @@ class EvalGraph extends StatelessWidget {
       );
     }
 
-    final spots = buildSpots(moves);
     final maxPly = moves.last.ply;
     final clampedPly = currentPly.clamp(0, maxPly);
+    final spots = isQuizMasked
+        ? <FlSpot>[
+            const FlSpot(0, 0),
+            for (final move in moves) FlSpot(move.ply.toDouble(), 0),
+          ]
+        : buildSpots(moves);
     final keyMomentMarkers = <int, MoveClassification>{};
-    for (final move in moves) {
-      final cls = MoveClassification.fromDbValue(move.classification);
-      if (cls == MoveClassification.blunder ||
-          cls == MoveClassification.miss ||
-          cls == MoveClassification.mistake ||
-          cls == MoveClassification.great) {
-        keyMomentMarkers[move.ply] = cls;
+    if (!isQuizMasked) {
+      for (final move in moves) {
+        final cls = MoveClassification.fromDbValue(move.classification);
+        if (cls == MoveClassification.blunder ||
+            cls == MoveClassification.miss ||
+            cls == MoveClassification.mistake ||
+            cls == MoveClassification.great) {
+          keyMomentMarkers[move.ply] = cls;
+        }
       }
     }
 
     return Semantics(
-      label: 'Evaluation graph, ply $clampedPly of $maxPly',
+      label: isQuizMasked
+          ? 'Evaluation graph hidden in Quiz mode, ply $clampedPly of $maxPly'
+          : 'Evaluation graph, ply $clampedPly of $maxPly',
       child: Container(
         key: const Key('eval_graph'),
         height: height,
@@ -164,17 +187,18 @@ class EvalGraph extends StatelessWidget {
                 LineChartBarData(
                   spots: spots,
                   isCurved: false,
-                  color: palette.textPrimary,
-                  barWidth: 2,
+                  color: isQuizMasked ? palette.textMuted : palette.textPrimary,
+                  barWidth: isQuizMasked ? 1.5 : 2,
+                  dashArray: isQuizMasked ? const [6, 4] : null,
                   isStrokeCapRound: true,
                   belowBarData: BarAreaData(
-                    show: true,
+                    show: !isQuizMasked,
                     cutOffY: 0,
                     applyCutOffY: true,
                     color: palette.textSecondary.withValues(alpha: 0.28),
                   ),
                   aboveBarData: BarAreaData(
-                    show: true,
+                    show: !isQuizMasked,
                     cutOffY: 0,
                     applyCutOffY: true,
                     color: const Color(0xFF334155).withValues(alpha: 0.55),
@@ -183,6 +207,7 @@ class EvalGraph extends StatelessWidget {
                     show: true,
                     checkToShowDot: (spot, barData) {
                       final ply = spot.x.round();
+                      if (isQuizMasked) return ply == clampedPly;
                       return ply == clampedPly ||
                           keyMomentMarkers.containsKey(ply);
                     },

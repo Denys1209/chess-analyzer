@@ -403,7 +403,132 @@ void main() {
         find.byKey(const Key('coach_classification_label')),
       );
       expect(goodLabel.style?.color, isNot(const Color(0xFF475569)));
+      expect(
+        goodLabel.style?.color,
+        ClassificationStyle.of(MoveClassification.good).textColor,
+      );
       expect(find.text('▲ 1.8'), findsOneWidget);
+    });
+
+    testWidgets(
+        'renders Retry | Best Line | Why Fails on a single balanced row at 390px and handles forced-mate swing',
+        (tester) async {
+      const mateBlunder = Move(
+        id: 9,
+        gameId: 7,
+        ply: 9,
+        fenBefore:
+            'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
+        fenAfter:
+            'rnbqkbnr/pppp1ppp/8/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 1 2',
+        uciMove: 'd1h5',
+        sanMove: 'Qh5',
+        bestMoveUci: 'g1f3',
+        bestMoveSan: 'Nf3',
+        cpEvalBefore: 50,
+        mateEvalBefore: null,
+        cpEvalAfter: null,
+        mateEvalAfter: -2,
+        secondBestCp: 10,
+        secondBestMate: null,
+        bestPvUci: 'g1f3 b8c6',
+        refutationPvUci: 'g7g6 h5e5',
+        winPctDrop: 45.0,
+        moveAccuracy: 10.0,
+        classification: 'blunder',
+        motifFactsJson: null,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 390,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: CoachCard(
+                  move: mateBlunder,
+                  gameId: 7,
+                  userColor: 'white',
+                  onStartRetry: () {},
+                  onToggleBestLine: () {},
+                  onToggleRefutation: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Forced-mate swing chip shown
+      expect(find.text('▼ M2'), findsOneWidget);
+      // Blunder classification label uses WCAG AA textColor
+      final blunderLabel = tester.widget<Text>(
+        find.byKey(const Key('coach_classification_label')),
+      );
+      expect(
+        blunderLabel.style?.color,
+        ClassificationStyle.of(MoveClassification.blunder).textColor,
+      );
+
+      // All 3 action buttons sit on a single row with >= 44dp height, Retry first
+      final retryRect = tester.getRect(
+        find.byKey(const Key('retry_mistake_button')),
+      );
+      final bestRect = tester.getRect(
+        find.byKey(const Key('toggle_best_line_button')),
+      );
+      final refRect = tester.getRect(
+        find.byKey(const Key('toggle_refutation_button')),
+      );
+      expect(retryRect.height, greaterThanOrEqualTo(44));
+      expect(bestRect.height, greaterThanOrEqualTo(44));
+      expect(refRect.height, greaterThanOrEqualTo(44));
+      expect(retryRect.top, closeTo(bestRect.top, 1.0));
+      expect(bestRect.top, closeTo(refRect.top, 1.0));
+      expect(retryRect.left, lessThan(bestRect.left));
+      expect(bestRect.left, lessThan(refRect.left));
+    });
+
+    testWidgets(
+        'swaps cleanly into Explore mode card with Undo, Reset, Exit, and busy notice',
+        (tester) async {
+      var undoCalled = false;
+      var resetCalled = false;
+      var exitCalled = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CoachCard(
+              move: _makeMove(),
+              gameId: 7,
+              userColor: 'white',
+              isExploring: true,
+              exploreLineSans: const ['Nf3', 'Nc6'],
+              exploreBestReplySan: 'Bb5',
+              isExploreEngineBusy: false,
+              onExploreUndo: () => undoCalled = true,
+              onExploreReset: () => resetCalled = true,
+              onExitExplore: () => exitCalled = true,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Explore Mode'), findsOneWidget);
+      expect(find.textContaining('Played Nf3 Nc6'), findsOneWidget);
+      expect(find.textContaining('Best reply: Bb5'), findsOneWidget);
+      // Original blunder explanation is cleanly swapped out (not stacked!)
+      expect(find.byKey(const Key('coach_explanation_text')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('explore_undo_button')));
+      await tester.tap(find.byKey(const Key('explore_reset_button')));
+      await tester.tap(find.byKey(const Key('explore_exit_button')));
+      expect(undoCalled, isTrue);
+      expect(resetCalled, isTrue);
+      expect(exitCalled, isTrue);
     });
   });
 }
