@@ -9,6 +9,7 @@ import '../../data/db/app_database.dart';
 import '../../domain/engine/game_analyzer.dart';
 import '../providers/app_providers.dart';
 import '../theme/app_palette.dart';
+import '../widgets/account_sheet.dart';
 import 'review_screen.dart';
 
 /// Home screen for syncing and browsing Chess.com games offline.
@@ -38,9 +39,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   Future<void> _onSyncPressed() async {
     FocusScope.of(context).unfocus();
-    await ref
-        .read(syncControllerProvider.notifier)
-        .syncLatest(_usernameController.text);
+    final active = ref.read(activeUsernameProvider);
+    final query = active.isNotEmpty ? active : _usernameController.text;
+    await ref.read(syncControllerProvider.notifier).syncLatest(query);
+  }
+
+  Future<void> _onAccountPillPressed() async {
+    final active = ref.read(activeUsernameProvider);
+    final selected = await showAccountSheet(
+      context,
+      currentUsername: active,
+    );
+    if (selected != null && selected.trim().isNotEmpty && mounted) {
+      final normalized = selected.trim();
+      _usernameController.text = normalized;
+      await ref.read(syncControllerProvider.notifier).syncLatest(normalized);
+    }
   }
 
   Future<void> _onRefresh() async {
@@ -126,6 +140,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final palette = AppPalette.of(context);
     final syncState = ref.watch(syncControllerProvider);
     final activeUsername = ref.watch(activeUsernameProvider);
+    final hasActiveUser = activeUsername.trim().isNotEmpty;
     final gamesAsync = ref.watch(syncedGamesProvider);
 
     return Scaffold(
@@ -161,49 +176,67 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ],
         ),
-        actions: [
-          gamesAsync.maybeWhen(
-            data: (games) => games.isNotEmpty
-                ? Padding(
-                    padding: const EdgeInsets.only(right: 12),
-                    child: Center(
-                      child: Container(
+        actions: hasActiveUser
+            ? [
+                Center(
+                  child: _AccountPill(
+                    username: activeUsername,
+                    onTap: _onAccountPillPressed,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Center(
+                  child: SizedBox(
+                    height: 48,
+                    child: FilledButton.icon(
+                      key: const Key('sync_button'),
+                      onPressed: syncState.isLoading ? null : _onSyncPressed,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: palette.emerald,
+                        foregroundColor: const Color(0xFF022C22),
+                        disabledBackgroundColor:
+                            palette.emerald.withValues(alpha: 0.55),
+                        disabledForegroundColor: const Color(0xFF022C22),
+                        minimumSize: const Size(48, 48),
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: palette.surface,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: palette.border),
-                        ),
-                        child: Text(
-                          '${games.length} ${games.length == 1 ? 'game' : 'games'}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                            color: palette.textSubtle,
-                          ),
+                          horizontal: 12,
+                          vertical: 8,
                         ),
                       ),
+                      icon: syncState.isLoading
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Color(0xFF022C22),
+                              ),
+                            )
+                          : const Icon(Icons.sync_rounded, size: 18),
+                      label: Text(
+                        syncState.isLoading ? 'Syncing' : 'Sync',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
                     ),
-                  )
-                : const SizedBox.shrink(),
-            orElse: () => const SizedBox.shrink(),
-          ),
-        ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+              ]
+            : null,
       ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 880),
           child: Column(
             children: [
-              _UsernameSyncBar(
-                controller: _usernameController,
-                isLoading: syncState.isLoading,
-                onSync: _onSyncPressed,
-              ),
+              if (!hasActiveUser)
+                _UsernameSyncBar(
+                  controller: _usernameController,
+                  isLoading: syncState.isLoading,
+                  onSync: _onSyncPressed,
+                )
+              else
+                const SizedBox(height: 8),
               if (syncState.errorMessage != null)
                 _FeedbackBanner(
                   message: syncState.errorMessage!,
@@ -335,30 +368,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 return Padding(
                                   key: Key('game_grid_row_$index'),
                                   padding: const EdgeInsets.only(bottom: 10),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Expanded(
-                                        child: _GameCardItem(
-                                          game: leftGame,
-                                          onDelete: () =>
-                                              _confirmDeleteGame(leftGame),
+                                  child: IntrinsicHeight(
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        Expanded(
+                                          child: _GameCardItem(
+                                            game: leftGame,
+                                            onDelete: () =>
+                                                _confirmDeleteGame(leftGame),
+                                          ),
                                         ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: rightGame != null
-                                            ? _GameCardItem(
-                                                game: rightGame,
-                                                onDelete: () =>
-                                                    _confirmDeleteGame(
-                                                  rightGame,
-                                                ),
-                                              )
-                                            : const SizedBox.shrink(),
-                                      ),
-                                    ],
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: rightGame != null
+                                              ? _GameCardItem(
+                                                  game: rightGame,
+                                                  onDelete: () =>
+                                                      _confirmDeleteGame(
+                                                    rightGame,
+                                                  ),
+                                                )
+                                              : const SizedBox.shrink(),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 );
                               }
@@ -685,17 +720,34 @@ class _BatchReviewBar extends ConsumerWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              unreviewedCount > 0
-                  ? '$unreviewedCount of $totalGames unreviewed'
-                  : 'All $totalGames games reviewed',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: palette.textMuted,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '$totalGames ${totalGames == 1 ? 'game' : 'games'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: palette.textSubtle,
+                  ),
+                ),
+                Text(
+                  unreviewedCount > 0
+                      ? '$unreviewedCount of $totalGames unreviewed'
+                      : 'All $totalGames games reviewed',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: palette.textMuted,
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(width: 10),
@@ -1269,10 +1321,10 @@ class GameCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final outcome = userOutcomeLabel(game);
-    final outcomeColor = switch (outcome) {
-      'WIN' => palette.emerald,
-      'LOSS' => palette.errorRose,
-      _ => palette.amber,
+    final (outcomeTextColor, outcomeTintColor) = switch (outcome) {
+      'WIN' => (palette.emeraldLight, palette.emerald),
+      'LOSS' => (palette.errorText, palette.errorRose),
+      _ => (palette.amberLight, palette.amber),
     };
 
     final timeClassIcon = switch (game.timeClass) {
@@ -1298,192 +1350,218 @@ class GameCard extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
           child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                _ResultBadge(label: outcome, color: outcomeColor),
-                const SizedBox(width: 8),
-                _MetaChip(
-                  icon: timeClassIcon,
-                  label: _capitalize(game.timeClass),
-                ),
-                const Spacer(),
-                _AnalysisStatusBadge(status: game.analysisStatus),
-              ],
-            ),
-            const SizedBox(height: 8),
-            _PlayerRow(
-              isWhite: true,
-              name: game.whitePlayer,
-              rating: game.whiteRating,
-              isCurrentUser: game.userColor == 'white',
-              isWinner: game.result == '1-0',
-              accuracy: game.whiteAccuracy,
-            ),
-            const SizedBox(height: 4),
-            _PlayerRow(
-              isWhite: false,
-              name: game.blackPlayer,
-              rating: game.blackRating,
-              isCurrentUser: game.userColor == 'black',
-              isWinner: game.result == '0-1',
-              accuracy: game.blackAccuracy,
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                if (game.openingName != null &&
-                    game.openingName!.trim().isNotEmpty)
-                  Expanded(
-                    child: Text(
-                      game.ecoCode != null
-                          ? '${game.ecoCode} · ${game.openingName}'
-                          : game.openingName!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: palette.textMuted,
-                      ),
-                    ),
-                  )
-                else
-                  Expanded(
-                    child: Text(
-                      'Standard Chess',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: palette.textMuted,
-                      ),
-                    ),
-                  ),
-                const SizedBox(width: 8),
-                Text(
-                  formatPlayedDate(game.playedAt),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: palette.textMuted,
-                  ),
-                ),
-              ],
-            ),
-            if (game.analysisStatus == 'done') ...[
-              const SizedBox(height: 4),
-              Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (onDelete != null)
-                    IconButton(
-                      key: Key('delete_game_${game.id}'),
-                      onPressed: onDelete,
-                      tooltip: 'Delete game',
-                      icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                      color: palette.textMuted,
-                      constraints:
-                          const BoxConstraints(minWidth: 48, minHeight: 48),
-                    ),
-                  const Spacer(),
-                  if (onReview != null)
-                    FilledButton.tonalIcon(
-                      key: Key('review_game_${game.id}'),
-                      onPressed: onReview,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: palette.emerald.withValues(alpha: 0.16),
-                        foregroundColor: palette.emeraldLight,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
-                        minimumSize: const Size(48, 48),
-                        tapTargetSize: MaterialTapTargetSize.padded,
+                  Row(
+                    children: [
+                      _ResultBadge(
+                        label: outcome,
+                        textColor: outcomeTextColor,
+                        tintColor: outcomeTintColor,
                       ),
-                      icon: const Icon(Icons.rate_review_outlined, size: 16),
-                      label: const Text(
-                        'Review',
+                      const SizedBox(width: 8),
+                      _MetaChip(
+                        icon: timeClassIcon,
+                        label: _capitalize(game.timeClass),
+                      ),
+                      const Spacer(),
+                      _AnalysisStatusBadge(status: game.analysisStatus),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  _PlayerRow(
+                    isWhite: true,
+                    name: game.whitePlayer,
+                    rating: game.whiteRating,
+                    isCurrentUser: game.userColor == 'white',
+                    isWinner: game.result == '1-0',
+                    accuracy: game.whiteAccuracy,
+                  ),
+                  const SizedBox(height: 4),
+                  _PlayerRow(
+                    isWhite: false,
+                    name: game.blackPlayer,
+                    rating: game.blackRating,
+                    isCurrentUser: game.userColor == 'black',
+                    isWinner: game.result == '0-1',
+                    accuracy: game.blackAccuracy,
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      if (game.openingName != null &&
+                          game.openingName!.trim().isNotEmpty)
+                        Expanded(
+                          child: Text(
+                            game.ecoCode != null
+                                ? '${game.ecoCode} · ${game.openingName}'
+                                : game.openingName!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: palette.textMuted,
+                            ),
+                          ),
+                        )
+                      else
+                        Expanded(
+                          child: Text(
+                            'Standard Chess',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: palette.textMuted,
+                            ),
+                          ),
+                        ),
+                      const SizedBox(width: 8),
+                      Text(
+                        formatPlayedDate(game.playedAt),
                         style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 12,
+                          color: palette.textMuted,
                         ),
                       ),
-                    ),
+                    ],
+                  ),
                 ],
               ),
-            ] else if (game.analysisStatus == 'pending' ||
-                game.analysisStatus == 'failed') ...[
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                  if (onDelete != null)
-                    IconButton(
-                      key: Key('delete_game_${game.id}'),
-                      onPressed: onDelete,
-                      tooltip: 'Delete game',
-                      icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                      color: palette.textMuted,
-                      constraints:
-                          const BoxConstraints(minWidth: 48, minHeight: 48),
-                    ),
-                  const Spacer(),
-                  FilledButton.tonalIcon(
-                    key: Key('analyze_game_${game.id}'),
-                    onPressed:
-                        isAnalysisBusy || onAnalyze == null ? null : onAnalyze,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: palette.emerald.withValues(alpha: 0.16),
-                      foregroundColor: palette.emeraldLight,
-                      disabledBackgroundColor:
-                          palette.border.withValues(alpha: 0.45),
-                      disabledForegroundColor: palette.disabled,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
+              if (game.analysisStatus == 'done')
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Row(
+                    children: [
+                      if (onDelete != null)
+                        IconButton(
+                          key: Key('delete_game_${game.id}'),
+                          onPressed: onDelete,
+                          tooltip: 'Delete game',
+                          icon: const Icon(Icons.delete_outline_rounded,
+                              size: 20),
+                          color: palette.textMuted,
+                          constraints: const BoxConstraints(
+                            minWidth: 48,
+                            minHeight: 48,
+                          ),
+                        ),
+                      const Spacer(),
+                      if (onReview != null)
+                        FilledButton.tonalIcon(
+                          key: Key('review_game_${game.id}'),
+                          onPressed: onReview,
+                          style: FilledButton.styleFrom(
+                            backgroundColor:
+                                palette.emerald.withValues(alpha: 0.16),
+                            foregroundColor: palette.emeraldLight,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            minimumSize: const Size(48, 48),
+                            tapTargetSize: MaterialTapTargetSize.padded,
+                          ),
+                          icon: const Icon(Icons.rate_review_outlined,
+                              size: 16),
+                          label: const Text(
+                            'Review',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                )
+              else if (game.analysisStatus == 'pending' ||
+                  game.analysisStatus == 'failed')
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Row(
+                    children: [
+                      if (onDelete != null)
+                        IconButton(
+                          key: Key('delete_game_${game.id}'),
+                          onPressed: onDelete,
+                          tooltip: 'Delete game',
+                          icon: const Icon(Icons.delete_outline_rounded,
+                              size: 20),
+                          color: palette.textMuted,
+                          constraints: const BoxConstraints(
+                            minWidth: 48,
+                            minHeight: 48,
+                          ),
+                        ),
+                      const Spacer(),
+                      FilledButton.tonalIcon(
+                        key: Key('analyze_game_${game.id}'),
+                        onPressed: isAnalysisBusy || onAnalyze == null
+                            ? null
+                            : onAnalyze,
+                        style: FilledButton.styleFrom(
+                          backgroundColor:
+                              palette.emerald.withValues(alpha: 0.16),
+                          foregroundColor: palette.emeraldLight,
+                          disabledBackgroundColor:
+                              palette.border.withValues(alpha: 0.45),
+                          disabledForegroundColor: palette.disabled,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          minimumSize: const Size(48, 48),
+                          tapTargetSize: MaterialTapTargetSize.padded,
+                        ),
+                        icon: const Icon(Icons.analytics_outlined, size: 16),
+                        label: Text(
+                          game.analysisStatus == 'failed'
+                              ? 'Retry Analyze'
+                              : 'Analyze',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
-                      minimumSize: const Size(48, 48),
-                      tapTargetSize: MaterialTapTargetSize.padded,
-                    ),
-                    icon: const Icon(Icons.analytics_outlined, size: 16),
-                    label: Text(
-                      game.analysisStatus == 'failed'
-                          ? 'Retry Analyze'
-                          : 'Analyze',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                    ],
+                  ),
+                )
+              else if (isAnalyzingThisGame)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: palette.sky,
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Running engine...',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: palette.sky,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ] else if (isAnalyzingThisGame) ...[
-              const SizedBox(height: 6),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: palette.sky,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    'Running engine...',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: palette.sky,
-                    ),
-                  ),
-                ],
-              ),
+                ),
             ],
-          ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -1514,17 +1592,23 @@ class _PlayerRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final isLowAccuracy = accuracy != null && accuracy! < 75.0;
+    final accuracyTextColor =
+        isLowAccuracy ? palette.errorText : palette.emeraldLight;
+    final accuracyTintColor =
+        isLowAccuracy ? palette.blunderRed : palette.emerald;
+
     return Row(
       children: [
         Container(
-          width: 14,
-          height: 14,
+          width: 10,
+          height: 10,
           decoration: BoxDecoration(
-            color: isWhite ? palette.textPrimary : palette.background,
-            borderRadius: BorderRadius.circular(3),
+            color: isWhite ? palette.textPrimary : palette.surfaceDeep,
+            borderRadius: BorderRadius.circular(2.5),
             border: Border.all(
-              color: palette.disabled,
-              width: 1.2,
+              color: isWhite ? palette.disabled : palette.border,
+              width: 1,
             ),
           ),
         ),
@@ -1560,13 +1644,23 @@ class _PlayerRow extends StatelessWidget {
         ],
         const Spacer(),
         if (accuracy != null)
-          Text(
-            '${accuracy!.toStringAsFixed(1)}%',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              fontFeatures: const [FontFeature.tabularFigures()],
-              color: palette.emeraldLight,
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: accuracyTintColor.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: accuracyTintColor.withValues(alpha: 0.38),
+              ),
+            ),
+            child: Text(
+              '${accuracy!.toStringAsFixed(1)}%',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: accuracyTextColor,
+              ),
             ),
           ),
       ],
@@ -1574,20 +1668,84 @@ class _PlayerRow extends StatelessWidget {
   }
 }
 
+class _AccountPill extends StatelessWidget {
+  const _AccountPill({
+    required this.username,
+    required this.onTap,
+  });
+
+  final String username;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return Material(
+      color: palette.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(999),
+        side: BorderSide(color: palette.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const Key('home_account_pill'),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: 44,
+            maxWidth: 148,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    username,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: palette.textPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: palette.textMuted,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ResultBadge extends StatelessWidget {
-  const _ResultBadge({required this.label, required this.color});
+  const _ResultBadge({
+    required this.label,
+    required this.textColor,
+    required this.tintColor,
+  });
 
   final String label;
-  final Color color;
+  final Color textColor;
+  final Color tintColor;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.16),
+        color: tintColor.withValues(alpha: 0.16),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withValues(alpha: 0.45)),
+        border: Border.all(color: tintColor.withValues(alpha: 0.45)),
       ),
       child: Text(
         label,
@@ -1595,7 +1753,7 @@ class _ResultBadge extends StatelessWidget {
           fontSize: 11,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.4,
-          color: color,
+          color: textColor,
         ),
       ),
     );

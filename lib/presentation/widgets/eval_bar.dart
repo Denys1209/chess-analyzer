@@ -11,8 +11,9 @@ class EvalBar extends StatelessWidget {
     this.mateWhite,
     this.isWhiteToMove,
     this.whiteAtBottom = true,
-    this.width = 28,
+    this.width = 26,
     this.duration = const Duration(milliseconds: 260),
+    this.isMasked = false,
   });
 
   /// White-perspective centipawn evaluation (nullable when mate is present).
@@ -36,6 +37,10 @@ class EvalBar extends StatelessWidget {
 
   /// Animation duration for smooth transitions between plies.
   final Duration duration;
+
+  /// When `true` (e.g. Quiz Mode), hides the evaluation bar split and score,
+  /// rendering a flat neutral bar with a centered `?` to prevent spoilers.
+  final bool isMasked;
 
   static bool? _whiteWonCheckmate({int? cpWhite, bool? isWhiteToMove}) {
     if (cpWhite != null && cpWhite != 0) {
@@ -90,6 +95,43 @@ class EvalBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+
+    if (isMasked) {
+      return Semantics(
+        label: 'Evaluation hidden',
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: Container(
+            key: const Key('eval_bar_container'),
+            width: width,
+            decoration: BoxDecoration(
+              color: palette.surface,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            foregroundDecoration: BoxDecoration(
+              border: Border.all(color: palette.border),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Text(
+                  '?',
+                  key: const Key('eval_bar_label'),
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: palette.textMuted,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     final targetFraction = whiteFillFraction(
       cpWhite: cpWhite,
       mateWhite: mateWhite,
@@ -175,7 +217,7 @@ class EvalBar extends StatelessWidget {
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             vertical: 4,
-                            horizontal: 1,
+                            horizontal: 2,
                           ),
                           child: FittedBox(
                             fit: BoxFit.scaleDown,

@@ -21,6 +21,10 @@ class ClassificationStyle {
   /// Foreground color for glyphs/icons drawn on top of [color].
   final Color foregroundColor;
 
+  /// High-contrast foreground color for glyphs/symbols rendered inside circular
+  /// classification badges.
+  Color get badgeTextColor => foregroundColor;
+
   /// High-contrast text color (>= 4.5:1 WCAG AA) for labels rendered on dark
   /// app surfaces (`AppPalette.background` / `AppPalette.surface`).
   final Color textColor;
@@ -40,7 +44,7 @@ class ClassificationStyle {
     const palette = AppPalette.dark;
     return switch (classification) {
       MoveClassification.great => const ClassificationStyle(
-          color: Color(0xFF3B82F6),
+          color: Color(0xFF1E40AF),
           foregroundColor: Colors.white,
           textColor: Color(0xFF60A5FA),
           symbol: '!',
@@ -48,7 +52,7 @@ class ClassificationStyle {
         ),
       MoveClassification.best => ClassificationStyle(
           color: palette.emerald,
-          foregroundColor: const Color(0xFF022C22),
+          foregroundColor: const Color(0xFF0F172A),
           textColor: palette.emeraldLight,
           symbol: '★',
           label: 'Best',
@@ -68,24 +72,24 @@ class ClassificationStyle {
           label: 'Good',
           showOnBoard: false,
         ),
-      MoveClassification.book => ClassificationStyle(
-          color: const Color(0xFFA88B5E),
-          foregroundColor: palette.background,
-          textColor: const Color(0xFFD6BE96),
+      MoveClassification.book => const ClassificationStyle(
+          color: Color(0xFF5C472C),
+          foregroundColor: Colors.white,
+          textColor: Color(0xFFD6BE96),
           symbol: 'B',
           label: 'Book',
           icon: Icons.menu_book_rounded,
         ),
       MoveClassification.inaccuracy => const ClassificationStyle(
           color: Color(0xFFEAB308),
-          foregroundColor: Color(0xFF422006),
+          foregroundColor: Color(0xFF0F172A),
           textColor: Color(0xFFFACC15),
           symbol: '?!',
           label: 'Inaccuracy',
         ),
       MoveClassification.mistake => ClassificationStyle(
           color: palette.mistakeAmber,
-          foregroundColor: palette.amberDarkBg,
+          foregroundColor: const Color(0xFF0F172A),
           textColor: palette.amberLight,
           symbol: '?',
           label: 'Mistake',
@@ -99,7 +103,7 @@ class ClassificationStyle {
         ),
       MoveClassification.miss => ClassificationStyle(
           color: palette.missOrange,
-          foregroundColor: palette.background,
+          foregroundColor: const Color(0xFF0F172A),
           textColor: const Color(0xFFFB923C),
           symbol: '✕',
           label: 'Miss',

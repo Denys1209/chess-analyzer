@@ -198,6 +198,49 @@ void main() {
         labelWidget.style?.fontFeatures,
         contains(const FontFeature.tabularFigures()),
       );
+      expect(tester.getSize(find.byKey(const Key('eval_bar_container'))).width,
+          26);
+    });
+
+    testWidgets(
+        'renders neutral masked bar with centered ? and hides eval when isMasked is true',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark().copyWith(
+            extensions: const [AppPalette.dark],
+          ),
+          home: const Scaffold(
+            body: Center(
+              child: SizedBox(
+                height: 320,
+                child: EvalBar(
+                  cpWhite: 340,
+                  whiteAtBottom: true,
+                  isMasked: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('?'), findsOneWidget);
+      expect(find.text('+3.4'), findsNothing);
+      expect(find.byKey(const Key('eval_bar_white_fill')), findsNothing);
+      expect(find.byKey(const Key('eval_bar_black_fill')), findsNothing);
+
+      final container = tester.widget<Container>(
+        find.byKey(const Key('eval_bar_container')),
+      );
+      final bg = container.decoration as BoxDecoration?;
+      expect(bg?.color, AppPalette.dark.surface);
+
+      final labelWidget = tester.widget<Text>(
+        find.byKey(const Key('eval_bar_label')),
+      );
+      expect(labelWidget.style?.color, AppPalette.dark.textMuted);
     });
   });
 }
