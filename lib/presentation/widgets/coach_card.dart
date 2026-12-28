@@ -185,6 +185,8 @@ class CoachCard extends StatelessWidget {
     required Move move,
     required int gameId,
     TemplateRealizer? templateRealizer,
+    bool isUserMove = true,
+    String? moverLabel,
   }) {
     final classification = MoveClassification.fromDbValue(move.classification);
     MotifFact fact;
@@ -213,6 +215,8 @@ class CoachCard extends StatelessWidget {
         fact: fact,
         gameId: gameId,
         ply: move.ply,
+        isUserMove: isUserMove,
+        moverLabel: moverLabel,
       );
     }
 
@@ -294,10 +298,16 @@ class CoachCard extends StatelessWidget {
     );
     final moveNumber = (currentMove.ply + 1) ~/ 2;
     final movePrefix = currentMove.ply.isOdd ? '$moveNumber.' : '$moveNumber...';
+    final normalizedUserColor = userColor.trim().toLowerCase();
+    final isWhiteMove = currentMove.ply.isOdd;
+    final isUserMove = (normalizedUserColor == 'white' && isWhiteMove) ||
+        (normalizedUserColor == 'black' && !isWhiteMove);
     final explanation = renderExplanation(
       move: currentMove,
       gameId: gameId,
       templateRealizer: templateRealizer,
+      isUserMove: isUserMove,
+      moverLabel: isWhiteMove ? 'White' : 'Black',
     );
 
     final hasBestLine = (currentMove.bestPvUci?.trim().isNotEmpty ?? false) ||

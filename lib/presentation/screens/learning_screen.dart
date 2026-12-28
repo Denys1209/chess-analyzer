@@ -74,13 +74,19 @@ String? _conceptualHintForPuzzle(MistakePuzzle puzzle) {
     return switch (fact.motif) {
       MotifType.allowsMate => 'Prevent an immediate checkmate threat.',
       MotifType.missedMate => 'Look for a forcing checkmate.',
+      MotifType.backRankMate => 'Watch the back rank for a checkmate threat.',
       MotifType.hangsPiece => 'Protect your undefended piece.',
+      MotifType.missedFreePiece => 'Look for an undefended piece you can win.',
       MotifType.allowsFork => 'Watch out for a fork.',
       MotifType.missedFork ||
       MotifType.findsFork =>
         'Look for a double attack (fork).',
       MotifType.allowsPin => 'Avoid stepping into a pin.',
-      MotifType.createsPin => 'Look for a strong pin.',
+      MotifType.createsPin || MotifType.missedPin => 'Look for a strong pin.',
+      MotifType.allowsSkewer => 'Watch out for a skewer along a file, rank, or diagonal.',
+      MotifType.findsSkewer ||
+      MotifType.missedSkewer =>
+        'Look for a skewer winning material behind a key piece.',
       MotifType.allowsDiscoveredAttack => 'Watch out for a discovered attack.',
       MotifType.missedDiscoveredAttack ||
       MotifType.findsDiscoveredAttack ||

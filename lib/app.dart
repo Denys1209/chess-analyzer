@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'presentation/providers/app_providers.dart';
 import 'presentation/screens/home_screen.dart';
 import 'presentation/screens/insights_screen.dart';
 import 'presentation/screens/learning_screen.dart';
@@ -210,42 +212,46 @@ class ChessAnalyzerApp extends StatelessWidget {
 }
 
 /// Top-level 3-tab navigation shell switching between Games, Learning, and Insights.
-class MainNavigationShell extends StatefulWidget {
+class MainNavigationShell extends ConsumerStatefulWidget {
   const MainNavigationShell({super.key, this.initialIndex = 0});
 
   final int initialIndex;
 
   @override
-  State<MainNavigationShell> createState() => _MainNavigationShellState();
+  ConsumerState<MainNavigationShell> createState() =>
+      _MainNavigationShellState();
 }
 
-class _MainNavigationShellState extends State<MainNavigationShell> {
-  late int _selectedIndex;
-
+class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   @override
   void initState() {
     super.initState();
-    _selectedIndex = widget.initialIndex;
+    if (widget.initialIndex != 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(activeNavTabProvider.notifier).state = widget.initialIndex;
+      });
+    }
   }
 
   void _onDestinationSelected(int index) {
-    if (index == _selectedIndex) return;
+    final current = ref.read(activeNavTabProvider);
+    if (index == current) return;
     HapticFeedback.selectionClick();
-    setState(() {
-      _selectedIndex = index;
-    });
+    ref.read(activeNavTabProvider.notifier).state = index;
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final selectedIndex = ref.watch(activeNavTabProvider).clamp(0, 2);
     final isWide = MediaQuery.sizeOf(context).width >= 840;
     final content = IndexedStack(
-      index: _selectedIndex,
-      children: const [
-        HomeScreen(),
-        LearningScreen(),
-        InsightsScreen(),
+      index: selectedIndex,
+      children: [
+        const HomeScreen(),
+        LearningScreen(isActiveTab: selectedIndex == 1),
+        const InsightsScreen(),
       ],
     );
 
@@ -255,7 +261,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
           children: [
             NavigationRail(
               key: const Key('main_navigation_rail'),
-              selectedIndex: _selectedIndex,
+              selectedIndex: selectedIndex,
               onDestinationSelected: _onDestinationSelected,
               labelType: NavigationRailLabelType.all,
               groupAlignment: -0.85,
@@ -320,7 +326,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
           child: NavigationBar(
             key: const Key('main_navigation_bar'),
             height: 64,
-            selectedIndex: _selectedIndex,
+            selectedIndex: selectedIndex,
             onDestinationSelected: _onDestinationSelected,
             destinations: const [
               NavigationDestination(
