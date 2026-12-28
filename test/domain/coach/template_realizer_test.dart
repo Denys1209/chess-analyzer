@@ -636,8 +636,18 @@ void main() {
       );
       expect(withDefaultActor, startsWith('Opponent hung their piece'));
 
-      // Verify NO bundled template leaks "you" or "your" when isUserMove == false.
-      final secondPersonWord = RegExp(r'\b(you|your)\b', caseSensitive: false);
+      // Verify NO bundled template leaks subject/object "you", inverted
+      // "the enemy"/"the opponent's", or user-sympathy exclamations when
+      // isUserMove == false.
+      final leakedYou = RegExp(r'\byou\b', caseSensitive: false);
+      final leakedEnemyPhrase = RegExp(
+        r"\b(the enemy|enemy|the opponent's|their opponent's)\s",
+        caseSensitive: false,
+      );
+      final leakedSympathy = RegExp(
+        r'(heartbreaking miss|ouch[!—]|so close!|danger!)',
+        caseSensitive: false,
+      );
       for (final cls in MoveClassification.values) {
         for (final motif in MotifType.values) {
           for (var ply = 0; ply < 3; ply++) {
@@ -664,13 +674,144 @@ void main() {
               moverLabel: 'Black',
             );
             expect(
-              secondPersonWord.hasMatch(rendered),
+              leakedYou.hasMatch(rendered),
               isFalse,
-              reason: 'Second-person pronoun leaked for $cls:$motif -> $rendered',
+              reason: 'Second-person "you" leaked for $cls:$motif -> $rendered',
+            );
+            expect(
+              leakedEnemyPhrase.hasMatch(rendered),
+              isFalse,
+              reason:
+                  'Inverted enemy/opponent phrase leaked for $cls:$motif -> $rendered',
+            );
+            expect(
+              leakedSympathy.hasMatch(rendered),
+              isFalse,
+              reason:
+                  'User-sympathy exclamation leaked for $cls:$motif -> $rendered',
             );
           }
         }
       }
+    });
+
+    test(
+        'positional_fallback prioritizes {cls}:positional_fallback and {cls}:default over default:positional_fallback and names {best}',
+        () {
+      // 1. Custom map without {cls}:positional_fallback: {cls}:default MUST win
+      // over default:positional_fallback.
+      final fallbackChain = TemplateRealizer.fromJsonString('''
+      {
+        "blunder:default": ["Blunder! {played} loses; {best} was needed."],
+        "default:positional_fallback": ["Neutral: {played} shapes the position."]
+      }
+      ''');
+      final resolved = fallbackChain.realize(
+        classification: MoveClassification.blunder,
+        fact: const MotifFact(
+          motif: MotifType.positionalFallback,
+          playedSan: 'h3',
+          bestSan: 'Nf3',
+          positionalTag: PositionalTags.kingSafety,
+        ),
+        gameId: 0,
+        ply: 0,
+      );
+      expect(resolved, contains('Blunder!'));
+      expect(resolved, contains('knight to f3'));
+      expect(resolved, isNot(contains('Neutral:')));
+
+      // 2. Bundled templates for blunder, mistake, miss, and great with
+      // positionalFallback never fall through to bland default:positional_fallback
+      // and always name {best}.
+      for (final cls in const [
+        MoveClassification.blunder,
+        MoveClassification.mistake,
+        MoveClassification.miss,
+        MoveClassification.great,
+      ]) {
+        for (var ply = 0; ply < 3; ply++) {
+          final rendered = realizer.realize(
+            classification: cls,
+            fact: const MotifFact(
+              motif: MotifType.positionalFallback,
+              playedSan: 'a3',
+              bestSan: 'Nf3',
+              positionalTag: PositionalTags.generic,
+            ),
+            gameId: 2,
+            ply: ply,
+          );
+          expect(
+            rendered.toLowerCase(),
+            contains('knight to f3'),
+            reason: '$cls:positional_fallback[$ply] must name {best}: $rendered',
+          );
+          expect(
+            rendered,
+            isNot(contains('shapes the position')),
+            reason:
+                '$cls:positional_fallback[$ply] fell through to neutral fallback: $rendered',
+          );
+          expect(
+            rendered,
+            isNot(contains('adjusts the board')),
+            reason:
+                '$cls:positional_fallback[$ply] fell through to neutral fallback: $rendered',
+          );
+        }
+      }
+    });
+
+    test(
+        'inverts opponent/enemy references to "your" and neutralizes sympathy exclamations on opponent moves',
+        () {
+      final custom = TemplateRealizer.fromJsonString('''
+      {
+        "blunder:missed_mate": [
+          "Heartbreaking miss! {best} trapped the enemy king.",
+          "Ouch! {played} let the opponent's queen escape.",
+          "So close! Danger! Enemy rook on {square} survives."
+        ]
+      }
+      ''');
+
+      const fact = MotifFact(
+        motif: MotifType.missedMate,
+        square: 'a8',
+        playedSan: 'Qh5',
+        bestSan: 'Qh7#',
+      );
+
+      final v0 = custom.realize(
+        classification: MoveClassification.blunder,
+        fact: fact,
+        gameId: 0,
+        ply: 0,
+        isUserMove: false,
+        moverLabel: 'Black',
+      );
+      expect(v0, 'Missed chance! queen to h7 with checkmate trapped your king.');
+
+      final v1 = custom.realize(
+        classification: MoveClassification.blunder,
+        fact: fact,
+        gameId: 0,
+        ply: 1,
+        isUserMove: false,
+        moverLabel: 'Black',
+      );
+      expect(v1, 'Blunder! queen to h5 let your queen escape.');
+
+      final v2 = custom.realize(
+        classification: MoveClassification.blunder,
+        fact: fact,
+        gameId: 0,
+        ply: 2,
+        isUserMove: false,
+        moverLabel: 'Black',
+      );
+      expect(v2, 'Missed opportunity! Tactical blunder! your rook on a8 survives.');
     });
 
     test('renders {refutation} slot with humanized SAN and safe fallback', () {

@@ -700,6 +700,12 @@ class MotifDetector {
     if (forker.role == 'k') return null;
 
     final forkerVal = PieceValues.ofSymbol(forker.role);
+    // Verify the forking piece isn't immediately lost for a net material loss
+    // (e.g., a suicidal "fork" onto a defended square).
+    if (board.staticExchangeLoss(forkerSq, defenderIsWhite: forkerIsWhite) >= 1) {
+      return null;
+    }
+
     final attacked = board.attackedSquaresBy(forkerSq);
     final targets = <(int, MotifPiece, int)>[];
 
@@ -800,9 +806,7 @@ class MotifDetector {
             sliderSq: step.move.toSq,
             sliderIsWhite: isWhiteMove,
           );
-          if (missed != null &&
-              (missed.pinnedPiece.role != 'p' ||
-                  missed.rearPiece.role == 'k')) {
+          if (missed != null) {
             return MotifFact(
               motif: MotifType.missedPin,
               piece: missed.slider.upperRole,
@@ -846,7 +850,7 @@ class MotifDetector {
         final p = board.pieceAt(sq);
         if (p != null) {
           if (firstPiece == null) {
-            if (p.isWhite == sliderIsWhite || p.role == 'k') {
+            if (p.isWhite == sliderIsWhite || p.role == 'k' || p.role == 'p') {
               break;
             }
             firstSq = sq;
@@ -1436,7 +1440,13 @@ class MotifDetector {
     final materialBefore = _moverMaterial(boardBefore, isWhiteMove);
     final refEndBoard =
         refutationSteps.isNotEmpty ? refutationSteps.last.boardAfter : boardAfter;
-    final refDelta = _moverMaterial(refEndBoard, isWhiteMove) - materialBefore;
+    final rawRefDelta =
+        _moverMaterial(refEndBoard, isWhiteMove) - materialBefore;
+    final refDelta = _adjustedRefutationDelta(
+      rawDelta: rawRefDelta,
+      refutationSteps: refutationSteps,
+      isWhiteMove: isWhiteMove,
+    );
 
     if (isBadMove) {
       if (refDelta <= -1) {
@@ -1471,6 +1481,27 @@ class MotifDetector {
     }
 
     return null;
+  }
+
+  /// Guards odd-length refutation PVs that end on an opponent capture before
+  /// the mover's immediate recapture, preventing inflated material-loss swings.
+  int _adjustedRefutationDelta({
+    required int rawDelta,
+    required List<_TimelineStep> refutationSteps,
+    required bool isWhiteMove,
+  }) {
+    if (refutationSteps.isEmpty || refutationSteps.length.isEven) {
+      return rawDelta;
+    }
+    final lastStep = refutationSteps.last;
+    if (lastStep.move.capturedPiece == null) {
+      return rawDelta;
+    }
+    final recaptureGain = lastStep.boardAfter.staticExchangeLoss(
+      lastStep.move.toSq,
+      defenderIsWhite: !isWhiteMove,
+    );
+    return rawDelta + recaptureGain;
   }
 
   // ---------------------------------------------------------------------------

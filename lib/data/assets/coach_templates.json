@@ -55,6 +55,11 @@
     "Crucial find! {played} navigates the complications and shifts the balance by {material}.",
     "Clutch decision: {played} punishes the position cleanly and shifts {material}."
   ],
+  "great:positional_fallback": [
+    "Great move! {played} is the only strong positional choice, improving your setup by {positionalPhrase} ({best} was the key move).",
+    "Clutch positional find! {played} keeps you firmly on top while {positionalPhrase}, matching the only winning plan {best}.",
+    "Great decision—{played} is the sole accurate move here, strengthening the position by {positionalPhrase} just as {best} demands."
+  ],
   "best:finds_fork": [
     "Best move! {played} forks the {targetPiece} on {targetSquare} and the {secondaryTargetPiece} on {secondaryTargetSquare}.",
     "Spot on! Your {piece} on {square} attacks both the {targetPiece} and the {secondaryTargetPiece}.",
@@ -265,6 +270,11 @@
     "Tactical slip: {played} leads to a {material} swing against you. {best} was the stronger continuation.",
     "This costs {material} once the dust settles; {best} held the position together."
   ],
+  "mistake:positional_fallback": [
+    "Mistake: {played} concedes key positional ground while {positionalPhrase}. {best} kept your position much stronger.",
+    "A costly positional mistake—{played} weakens your setup where {best} kept things under control.",
+    "Mistake: {played} hands over the initiative while {positionalPhrase}; {best} was much stronger."
+  ],
   "blunder:allows_mate": [
     "Blunder! {played} allows {refutation} and a forced {mate}. {best} was essential to stay in the game.",
     "Fatal oversight: after {played}, your opponent can force {mate} with {refutation}. {best} was the defense.",
@@ -355,6 +365,11 @@
     "Heavy material loss: {played} gives up {material}. Playing {best} was far stronger.",
     "This swings {material} to your opponent; {best} avoided the collapse."
   ],
+  "blunder:positional_fallback": [
+    "Blunder! {played} severely compromises your position while {positionalPhrase}. {best} was necessary to hold.",
+    "A major positional blunder: {played} lets the position collapse where {best} kept you fighting.",
+    "Blunder! {played} gives away decisive positional control instead of playing {best}."
+  ],
   "miss:missed_mate": [
     "Missed win! {best} started a forced {mate}, while {played} lets your opponent survive.",
     "You had a forced {mate} right there with {best}, but {played} missed the knockout blow.",
@@ -399,6 +414,11 @@
     "Missed opportunity! {best} would have won {material}, while {played} lets the opponent off the hook.",
     "You had a concrete tactic: {best} gained {material} instead of settling for {played}.",
     "A big chance missed—{best} punished the previous mistake for {material}."
+  ],
+  "miss:positional_fallback": [
+    "Missed opportunity! {best} seized a decisive positional advantage, while {played} lets your opponent recover.",
+    "Missed chance: {best} punished the position much harder than {played}.",
+    "A golden positional miss—{best} was the winning continuation instead of {played}."
   ],
   "great:default": [
     "Great move! {played} finds the only strong continuation in a critical moment.",

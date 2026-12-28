@@ -12,8 +12,11 @@ import '../models/move_classification.dart';
 /// chain:
 /// 1. `"{classification}:{motif}"` (or directional `material_swing_loss` /
 ///    `material_swing_gain` for `material_swing`)
-/// 2. `"default:{motif}"` (motif-specific explanations always beat generic
-///    classification fallbacks)
+/// 2. `"default:{motif}"` (motif-specific explanations beat generic
+///    classification fallbacks — except for `positional_fallback`, where
+///    `"{classification}:default"` takes precedence over
+///    `"default:positional_fallback"` so blunders/mistakes/misses never render
+///    bland neutral copy)
 /// 3. `"{classification}:default"`
 /// 4. `"default:default"`
 ///
@@ -123,6 +126,15 @@ class TemplateRealizer {
 
       final defaultDir = _templates['default:$dirKey'];
       if (defaultDir != null && defaultDir.isNotEmpty) return defaultDir;
+
+      final motifDefault = _templates['default:$motifKey'];
+      if (motifDefault != null && motifDefault.isNotEmpty) return motifDefault;
+    } else if (fact.motif == MotifType.positionalFallback) {
+      final exact = _templates['$clsKey:$motifKey'];
+      if (exact != null && exact.isNotEmpty) return exact;
+
+      final clsDefault = _templates['$clsKey:default'];
+      if (clsDefault != null && clsDefault.isNotEmpty) return clsDefault;
 
       final motifDefault = _templates['default:$motifKey'];
       if (motifDefault != null && motifDefault.isNotEmpty) return motifDefault;
@@ -250,6 +262,30 @@ class TemplateRealizer {
     result = result.replaceAll(RegExp(r'\byour\b'), 'their');
     result = result.replaceAll(RegExp(r'\bYou\b'), actor);
     result = result.replaceAll(RegExp(r'\byou\b'), 'they');
+
+    // Invert user-centric opponent/enemy references so opponent moves refer to
+    // the user's pieces/king naturally as "your".
+    result = result.replaceAll(
+      RegExp(r"\b(the|their) opponent's ", caseSensitive: false),
+      'your ',
+    );
+    result = result.replaceAll(
+      RegExp(r'\bthe enemy ', caseSensitive: false),
+      'your ',
+    );
+    result = result.replaceAll(
+      RegExp(r'\benemy ', caseSensitive: false),
+      'your ',
+    );
+
+    // Neutralize user-sympathy exclamations on opponent mistakes/blunders.
+    result = result.replaceAll('Heartbreaking miss!', 'Missed chance!');
+    result = result.replaceAll('Heartbreaking miss:', 'Missed chance:');
+    result = result.replaceAll('Ouch!', 'Blunder!');
+    result = result.replaceAll('Ouch—', 'Blunder—');
+    result = result.replaceAll('So close!', 'Missed opportunity!');
+    result = result.replaceAll('Hidden danger!', 'Tactical blunder!');
+    result = result.replaceAll('Danger!', 'Tactical blunder!');
     return result;
   }
 
