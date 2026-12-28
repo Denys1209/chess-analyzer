@@ -41,6 +41,7 @@ MovesCompanion _move({
   String? bestMoveSan = 'e4',
   String uciMove = 'a2a3',
   String sanMove = 'a3',
+  String? motifFactsJson,
 }) {
   return MovesCompanion.insert(
     gameId: gameId,
@@ -54,6 +55,7 @@ MovesCompanion _move({
     winPctDrop: 12.0,
     moveAccuracy: 40.0,
     classification: classification,
+    motifFactsJson: Value(motifFactsJson),
   );
 }
 
@@ -472,6 +474,170 @@ void main() {
       final limited = await db.getInsightsSummary('hikaru', puzzleLimit: 2);
       expect(limited.puzzles, hasLength(2));
       expect(limited.puzzles.map((p) => p.move.ply).toList(), [1, 3]);
+    });
+
+    test(
+        'aggregates motifStats, prevMoveUci, errorsPer100Moves, errorsPerGame, and solvedTodayCount',
+        () async {
+      await db.insertGamesIgnoreDuplicates([
+        _game(
+          url: 'https://chess.com/game/rich1',
+          userColor: 'white',
+          ecoCode: 'B90',
+          openingName: 'Sicilian Najdorf',
+          playedAt: 1000,
+        ),
+        _game(
+          url: 'https://chess.com/game/rich2',
+          userColor: 'black',
+          ecoCode: 'B90',
+          openingName: 'Sicilian Najdorf',
+          playedAt: 2000,
+        ),
+      ]);
+
+      final games = await db.getGamesForUser('hikaru');
+      final whiteGame = games.firstWhere((g) => g.userColor == 'white');
+      final blackGame = games.firstWhere((g) => g.userColor == 'black');
+
+      await db.saveGameAnalysis(
+        gameId: whiteGame.id,
+        whiteAccuracy: 75.0,
+        blackAccuracy: 82.0,
+        moveEntries: [
+          _move(
+            gameId: whiteGame.id,
+            ply: 1,
+            classification: 'book',
+            uciMove: 'e2e4',
+            motifFactsJson: '{"motif":"book"}',
+          ),
+          _move(
+            gameId: whiteGame.id,
+            ply: 2,
+            classification: 'best',
+            uciMove: 'c7c5', // opponent move before ply 3
+          ),
+          _move(
+            gameId: whiteGame.id,
+            ply: 3,
+            classification: 'blunder',
+            uciMove: 'd1h5',
+            bestMoveUci: 'g1f3',
+            motifFactsJson: '{"motif":"hangs_piece","piece":"queen"}',
+          ),
+          _move(
+            gameId: whiteGame.id,
+            ply: 4,
+            classification: 'blunder', // opponent blunder -> ignored in motifStats
+            uciMove: 'g7g6',
+            motifFactsJson: '{"motif":"allows_mate"}',
+          ),
+          _move(
+            gameId: whiteGame.id,
+            ply: 51,
+            classification: 'miss',
+            uciMove: 'a2a3',
+            bestMoveUci: 'e4e5',
+            motifFactsJson: '{"motif":"hangs_piece"}',
+          ),
+          _move(
+            gameId: whiteGame.id,
+            ply: 53,
+            classification: 'best',
+            uciMove: 'b2b3',
+          ),
+        ],
+      );
+
+      await db.saveGameAnalysis(
+        gameId: blackGame.id,
+        whiteAccuracy: 88.0,
+        blackAccuracy: 78.0,
+        moveEntries: [
+          _move(
+            gameId: blackGame.id,
+            ply: 21,
+            classification: 'best',
+            uciMove: 'f1c4', // opponent move before ply 22
+          ),
+          _move(
+            gameId: blackGame.id,
+            ply: 22,
+            classification: 'mistake',
+            uciMove: 'b8c6',
+            motifFactsJson: '{"motif":"allows_fork"}',
+          ),
+        ],
+      );
+
+      final whiteMoves = await db.getMovesForGame(whiteGame.id);
+      final ply3 = whiteMoves.firstWhere((m) => m.ply == 3);
+      final ply51 = whiteMoves.firstWhere((m) => m.ply == 51);
+
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final twoDaysAgoSec = nowSec - 2 * 86400;
+
+      // Mark ply 3 solved today via recordPuzzleSolve; ply 51 solved 2 days ago.
+      await db.recordPuzzleSolve(
+        moveId: ply3.id,
+        attempts: 1,
+        hintsUsed: 0,
+        solvedAt: nowSec,
+      );
+      await db.recordPuzzleSolve(
+        moveId: ply51.id,
+        attempts: 2,
+        hintsUsed: 1,
+        solvedAt: twoDaysAgoSec,
+      );
+
+      final summary = await db.getInsightsSummary('hikaru');
+
+      // Motif stats: 2 hangs_piece (66.7%), 1 allows_fork (33.3%); book & opponent excluded.
+      expect(summary.motifStats, hasLength(2));
+      expect(summary.motifStats[0].motif, 'hangs_piece');
+      expect(summary.motifStats[0].label, 'Hanging Pieces');
+      expect(summary.motifStats[0].count, 2);
+      expect(summary.motifStats[0].percentage, closeTo(66.667, 0.01));
+      expect(summary.motifStats[1].motif, 'allows_fork');
+      expect(summary.motifStats[1].label, 'Allowed Forks');
+      expect(summary.motifStats[1].count, 1);
+      expect(summary.motifStats[1].percentage, closeTo(33.333, 0.01));
+
+      // Phase errorsPer100Moves:
+      // Opening: 1 error (ply 3) / 2 user moves (ply 1, 3) -> 50.0
+      // Middlegame: 1 error (ply 22) / 1 user move (ply 22) -> 100.0
+      // Endgame: 1 error (ply 51) / 2 user moves (ply 51, 53) -> 50.0
+      expect(summary.phaseStats[0].errorsPer100Moves, closeTo(50.0, 0.01));
+      expect(summary.phaseStats[1].errorsPer100Moves, closeTo(100.0, 0.01));
+      expect(summary.phaseStats[2].errorsPer100Moves, closeTo(50.0, 0.01));
+
+      // Opening errorsPerGame + whiteErrors/blackErrors:
+      // B90 has 2 games, 3 total errors -> 1.5 err/game (2 white, 1 black).
+      final b90 = summary.openingStats.single;
+      expect(b90.errorsPerGame, closeTo(1.5, 0.01));
+      expect(b90.whiteErrors, 2);
+      expect(b90.blackErrors, 1);
+
+      // Solved today count: only ply3 was solved today.
+      expect(summary.solvedTodayCount, 1);
+
+      // prevMoveUci & spaced-repetition metadata populated on solvedPuzzles.
+      expect(summary.solvedPuzzles, hasLength(2));
+      final solvedPly3 =
+          summary.solvedPuzzles.firstWhere((p) => p.move.id == ply3.id);
+      expect(solvedPly3.prevMoveUci, 'c7c5');
+      expect(solvedPly3.attempts, 1);
+      expect(solvedPly3.hintsUsed, 0);
+      expect(solvedPly3.streak, 1);
+      expect(solvedPly3.nextReviewAt, nowSec + 86400);
+
+      final solvedPly51 =
+          summary.solvedPuzzles.firstWhere((p) => p.move.id == ply51.id);
+      expect(solvedPly51.prevMoveUci, isNull); // no ply 50 in DB
+      expect(solvedPly51.attempts, 2);
+      expect(solvedPly51.hintsUsed, 1);
     });
   });
 }

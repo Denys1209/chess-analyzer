@@ -388,10 +388,10 @@ void main() {
       final migratedDb = AppDatabase(NativeDatabase(dbFile));
       addTearDown(migratedDb.close);
 
-      // Schema version upgraded to 3.
+      // Schema version upgraded to 4.
       final versionRow =
           await migratedDb.customSelect('PRAGMA user_version').getSingle();
-      expect(versionRow.read<int>('user_version'), 3);
+      expect(versionRow.read<int>('user_version'), 4);
 
       // app_settings table created and usable.
       await migratedDb.setLastUsername('Hikaru');
@@ -497,6 +497,238 @@ void main() {
       // Respects limit.
       final limited = await db.getLatestUnreviewedGames('hikaru', limit: 2);
       expect(limited.map((g) => g.playedAt).toList(), [400, 200]);
+    });
+
+    test(
+        'migrates schema v3 -> v4 adding spaced-repetition columns to solved_puzzles without data loss',
+        () async {
+      final tempDir =
+          Directory.systemTemp.createTempSync('chess_analyzer_v3_v4_test_');
+      addTearDown(() {
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      });
+
+      final dbFile = File(p.join(tempDir.path, 'legacy_v3.sqlite'));
+      final rawDb = sqlite3.sqlite3.open(dbFile.path);
+      try {
+        rawDb.execute('PRAGMA user_version = 3;');
+        rawDb.execute('''
+          CREATE TABLE games (
+            id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+            chesscom_url TEXT NOT NULL UNIQUE,
+            username TEXT NOT NULL,
+            user_color TEXT NOT NULL,
+            white_player TEXT NOT NULL,
+            black_player TEXT NOT NULL,
+            white_rating INTEGER NOT NULL,
+            black_rating INTEGER NOT NULL,
+            result TEXT NOT NULL,
+            time_control TEXT NOT NULL,
+            time_class TEXT NOT NULL,
+            opening_name TEXT NULL,
+            eco_code TEXT NULL,
+            played_at INTEGER NOT NULL,
+            pgn TEXT NOT NULL,
+            analysis_status TEXT NOT NULL DEFAULT 'pending',
+            white_accuracy REAL NULL,
+            black_accuracy REAL NULL
+          );
+        ''');
+        rawDb.execute('''
+          CREATE TABLE moves (
+            id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+            game_id INTEGER NOT NULL REFERENCES games (id) ON DELETE CASCADE,
+            ply INTEGER NOT NULL,
+            fen_before TEXT NOT NULL,
+            fen_after TEXT NOT NULL,
+            uci_move TEXT NOT NULL,
+            san_move TEXT NOT NULL,
+            best_move_uci TEXT NULL,
+            best_move_san TEXT NULL,
+            cp_eval_before INTEGER NULL,
+            mate_eval_before INTEGER NULL,
+            cp_eval_after INTEGER NULL,
+            mate_eval_after INTEGER NULL,
+            second_best_cp INTEGER NULL,
+            second_best_mate INTEGER NULL,
+            best_pv_uci TEXT NULL,
+            refutation_pv_uci TEXT NULL,
+            win_pct_drop REAL NOT NULL,
+            move_accuracy REAL NOT NULL,
+            classification TEXT NOT NULL,
+            motif_facts_json TEXT NULL
+          );
+        ''');
+        rawDb.execute('''
+          CREATE TABLE app_settings (
+            key TEXT NOT NULL PRIMARY KEY,
+            value TEXT NOT NULL
+          );
+        ''');
+        rawDb.execute('''
+          CREATE TABLE solved_puzzles (
+            move_id INTEGER NOT NULL PRIMARY KEY REFERENCES moves (id) ON DELETE CASCADE,
+            username TEXT NOT NULL,
+            solved_at INTEGER NOT NULL
+          );
+        ''');
+        rawDb.execute('''
+          INSERT INTO games (
+            id, chesscom_url, username, user_color, white_player, black_player,
+            white_rating, black_rating, result, time_control, time_class,
+            played_at, pgn, analysis_status
+          ) VALUES (
+            1, 'https://www.chess.com/game/live/v3-1', 'hikaru', 'white',
+            'Hikaru', 'Carlsen', 3300, 3320, '1-0', '180', 'blitz',
+            1700000100, '1. e4 e5 1-0', 'done'
+          );
+        ''');
+        rawDb.execute('''
+          INSERT INTO moves (
+            id, game_id, ply, fen_before, fen_after, uci_move, san_move,
+            best_move_uci, best_move_san, win_pct_drop, move_accuracy, classification
+          ) VALUES (
+            10, 1, 1, 'start', 'after', 'a2a3', 'a3', 'e2e4', 'e4', 25.0, 20.0, 'blunder'
+          );
+        ''');
+        rawDb.execute('''
+          INSERT INTO solved_puzzles (move_id, username, solved_at)
+          VALUES (10, 'hikaru', 1700000500);
+        ''');
+      } finally {
+        rawDb.dispose();
+      }
+
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final migratedDb = AppDatabase(NativeDatabase(dbFile));
+      addTearDown(migratedDb.close);
+
+      final versionRow =
+          await migratedDb.customSelect('PRAGMA user_version').getSingle();
+      expect(versionRow.read<int>('user_version'), 4);
+
+      final solvedRows = await migratedDb.select(migratedDb.solvedPuzzles).get();
+      expect(solvedRows, hasLength(1));
+      final existing = solvedRows.single;
+      expect(existing.moveId, 10);
+      expect(existing.username, 'hikaru');
+      expect(existing.solvedAt, 1700000500);
+      expect(existing.attempts, 1);
+      expect(existing.hintsUsed, 0);
+      expect(existing.streak, 1);
+      expect(existing.nextReviewAt, isNull);
+    });
+
+    test(
+        'recordPuzzleSolve computes Leitner spaced-repetition intervals and resets streak on hints/retries',
+        () async {
+      await db.insertGamesIgnoreDuplicates([
+        _sampleGame(url: 'https://www.chess.com/game/live/sr1', playedAt: 1000),
+      ]);
+      final game = (await db.getGamesForUser('hikaru')).single;
+      await db.saveGameAnalysis(
+        gameId: game.id,
+        whiteAccuracy: 75.0,
+        blackAccuracy: 80.0,
+        moveEntries: [
+          MovesCompanion.insert(
+            gameId: game.id,
+            ply: 1,
+            fenBefore: 'f1',
+            fenAfter: 'f2',
+            uciMove: 'a2a3',
+            sanMove: 'a3',
+            bestMoveUci: const Value('e2e4'),
+            bestMoveSan: const Value('e4'),
+            winPctDrop: 20.0,
+            moveAccuracy: 30.0,
+            classification: 'blunder',
+          ),
+        ],
+      );
+      final move = (await db.getMovesForGame(game.id)).single;
+      const day = 86400;
+      const t0 = 1700000000;
+
+      // 1st clean solve -> streak 1, +1 day (resolves username from games table)
+      await db.recordPuzzleSolve(
+        moveId: move.id,
+        attempts: 1,
+        hintsUsed: 0,
+        solvedAt: t0,
+      );
+      var row = (await db.select(db.solvedPuzzles).get()).single;
+      expect(row.username, 'hikaru');
+      expect(row.streak, 1);
+      expect(row.nextReviewAt, t0 + 1 * day);
+
+      // 2nd clean solve -> streak 2, +3 days
+      await db.recordPuzzleSolve(
+        moveId: move.id,
+        attempts: 1,
+        hintsUsed: 0,
+        solvedAt: t0 + day,
+      );
+      row = (await db.select(db.solvedPuzzles).get()).single;
+      expect(row.streak, 2);
+      expect(row.nextReviewAt, t0 + day + 3 * day);
+
+      // 3rd clean solve -> streak 3, +7 days
+      await db.recordPuzzleSolve(
+        moveId: move.id,
+        attempts: 1,
+        hintsUsed: 0,
+        solvedAt: t0 + 4 * day,
+      );
+      row = (await db.select(db.solvedPuzzles).get()).single;
+      expect(row.streak, 3);
+      expect(row.nextReviewAt, t0 + 4 * day + 7 * day);
+
+      // 4th clean solve -> streak 4, +21 days
+      await db.recordPuzzleSolve(
+        moveId: move.id,
+        attempts: 1,
+        hintsUsed: 0,
+        solvedAt: t0 + 11 * day,
+      );
+      row = (await db.select(db.solvedPuzzles).get()).single;
+      expect(row.streak, 4);
+      expect(row.nextReviewAt, t0 + 11 * day + 21 * day);
+
+      // Solve with a hint -> resets streak to 1 and schedules +1 day
+      await db.recordPuzzleSolve(
+        moveId: move.id,
+        attempts: 1,
+        hintsUsed: 1,
+        solvedAt: t0 + 32 * day,
+      );
+      row = (await db.select(db.solvedPuzzles).get()).single;
+      expect(row.streak, 1);
+      expect(row.hintsUsed, 1);
+      expect(row.nextReviewAt, t0 + 32 * day + 1 * day);
+
+      // Solve with multiple attempts -> streak 1 and +1 day
+      await db.recordPuzzleSolve(
+        moveId: move.id,
+        attempts: 3,
+        hintsUsed: 0,
+        solvedAt: t0 + 33 * day,
+      );
+      row = (await db.select(db.solvedPuzzles).get()).single;
+      expect(row.streak, 1);
+      expect(row.attempts, 3);
+      expect(row.nextReviewAt, t0 + 33 * day + 1 * day);
+
+      // Backwards-compatible markPuzzleSolved still works cleanly.
+      await db.markPuzzleSolved(
+        moveId: move.id,
+        username: 'Hikaru',
+        solvedAt: t0 + 40 * day,
+      );
+      row = (await db.select(db.solvedPuzzles).get()).single;
+      expect(row.solvedAt, t0 + 40 * day);
     });
   });
 }

@@ -299,5 +299,157 @@ void main() {
 
       await disposeAndCloseDb(tester);
     });
+
+    testWidgets(
+        'renders Top Mistake Patterns, Errors / 100 moves, interactive Drill / Puzzles Ready / Opening jumps cleanly on 390px',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await db.insertGamesIgnoreDuplicates([
+        GamesCompanion.insert(
+          chesscomUrl: 'https://chess.com/game/hub1',
+          username: 'hikaru',
+          userColor: 'white',
+          whitePlayer: 'Hikaru',
+          blackPlayer: 'Carlsen',
+          whiteRating: 3250,
+          blackRating: 3260,
+          result: '1-0',
+          timeControl: '180',
+          timeClass: 'blitz',
+          openingName: const Value('Sicilian Defense'),
+          ecoCode: const Value('B90'),
+          playedAt: 1732500000,
+          pgn: '1. e4 c5 1-0',
+        ),
+      ]);
+      final g = (await db.getGamesForUser('hikaru')).single;
+      await db.saveGameAnalysis(
+        gameId: g.id,
+        whiteAccuracy: 82.5,
+        blackAccuracy: 80.0,
+        moveEntries: [
+          MovesCompanion.insert(
+            gameId: g.id,
+            ply: 1,
+            fenBefore: _startFen,
+            fenAfter: _afterE4Fen,
+            uciMove: 'a2a3',
+            sanMove: 'a3',
+            bestMoveUci: const Value('e2e4'),
+            bestMoveSan: const Value('e4'),
+            winPctDrop: 25.0,
+            moveAccuracy: 20.0,
+            classification: 'blunder',
+            motifFactsJson: const Value('{"motif":"hangs_piece"}'),
+          ),
+          MovesCompanion.insert(
+            gameId: g.id,
+            ply: 21,
+            fenBefore: _startFen,
+            fenAfter: _afterE4Fen,
+            uciMove: 'b2b3',
+            sanMove: 'b3',
+            bestMoveUci: const Value('d2d4'),
+            bestMoveSan: const Value('d4'),
+            winPctDrop: 18.0,
+            moveAccuracy: 40.0,
+            classification: 'miss',
+            motifFactsJson: const Value('{"motif":"hangs_piece"}'),
+          ),
+          MovesCompanion.insert(
+            gameId: g.id,
+            ply: 51,
+            fenBefore: _startFen,
+            fenAfter: _afterE4Fen,
+            uciMove: 'c2c3',
+            sanMove: 'c3',
+            bestMoveUci: const Value('c2c4'),
+            bestMoveSan: const Value('c4'),
+            winPctDrop: 10.0,
+            moveAccuracy: 60.0,
+            classification: 'mistake',
+            motifFactsJson: const Value('{"motif":"allows_fork"}'),
+          ),
+        ],
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          activeUsernameProvider.overrideWith((ref) => 'hikaru'),
+          templateRealizerProvider.overrideWith((ref) async => _testRealizer()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: ChessAnalyzerApp.buildDarkTheme(),
+            home: const InsightsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+
+      // 1. Tapping Puzzles Ready KPI card jumps activeNavTabProvider to 1 (Learning).
+      expect(container.read(activeNavTabProvider), 0);
+      await tester.tap(find.byKey(const Key('kpi_puzzles_ready')));
+      await tester.pumpAndSettle();
+      expect(container.read(activeNavTabProvider), 1);
+
+      // Reset tab to Insights (2) before testing motif drill.
+      container.read(activeNavTabProvider.notifier).state = 2;
+
+      // 2. Top Mistake Patterns card renders and Drill -> sets motif filter + jumps to Learning.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('motif_breakdown_card')),
+        200,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Top Mistake Patterns'), findsOneWidget);
+      expect(find.text('Hanging Pieces · 67%'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('drill_motif_hangs_piece')));
+      await tester.pumpAndSettle();
+      expect(container.read(learningMotifFilterProvider), 'hangs_piece');
+      expect(container.read(learningEcoFilterProvider), isNull);
+      expect(container.read(activeNavTabProvider), 1);
+
+      // 3. Phase breakdown shows Middlegame (unified) and errors / 100 moves.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('phase_breakdown_chart')),
+        250,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Middle'), findsNothing);
+      expect(find.text('Middlegame'), findsWidgets);
+      expect(find.text('100.0 / 100 moves'), findsNWidgets(3));
+
+      // 4. Opening breakdown shows err/game and tapping row sets ECO filter + jumps to Learning.
+      container.read(activeNavTabProvider.notifier).state = 2;
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('opening_row_B90')),
+        250,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 game · 3.0 err/game'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('opening_row_B90')));
+      await tester.pumpAndSettle();
+      expect(container.read(learningEcoFilterProvider), 'B90');
+      expect(container.read(learningMotifFilterProvider), isNull);
+      expect(container.read(activeNavTabProvider), 1);
+      expect(tester.takeException(), isNull);
+
+      await disposeAndCloseDb(tester);
+    });
   });
 }
