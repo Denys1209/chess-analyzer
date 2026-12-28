@@ -66,5 +66,65 @@ void main() {
         const Color(0xFFCBD5E1),
       );
     });
+
+    test('badgeTextColor polarity and high WCAG contrast on circular badges',
+        () {
+      const darkBadgeTypes = {
+        MoveClassification.blunder,
+        MoveClassification.great,
+        MoveClassification.good,
+        MoveClassification.book,
+      };
+      const brightBadgeTypes = {
+        MoveClassification.inaccuracy,
+        MoveClassification.mistake,
+        MoveClassification.miss,
+        MoveClassification.best,
+        MoveClassification.excellent,
+      };
+
+      for (final cls in MoveClassification.values) {
+        final style = ClassificationStyle.of(cls);
+        expect(style.badgeTextColor, style.foregroundColor);
+
+        if (darkBadgeTypes.contains(cls)) {
+          expect(
+            style.badgeTextColor,
+            Colors.white,
+            reason: '${cls.label} should use white badgeTextColor',
+          );
+        } else if (brightBadgeTypes.contains(cls)) {
+          expect(
+            style.badgeTextColor,
+            anyOf(const Color(0xFF0F172A), const Color(0xFF022C22)),
+            reason: '${cls.label} should use dark badgeTextColor',
+          );
+        }
+
+        final ratio = _contrastRatio(style.badgeTextColor, style.color);
+        if (cls == MoveClassification.blunder) {
+          // Canonical #EF4444 blunder red with #FFFFFF achieves ~3.76:1 (AA UI/bold glyph).
+          expect(
+            ratio,
+            greaterThanOrEqualTo(3.7),
+            reason: '${cls.label} badge contrast was $ratio',
+          );
+        } else if (cls == MoveClassification.miss) {
+          // Canonical #F97316 miss orange with #0F172A achieves ~5.9:1 (AA).
+          expect(
+            ratio,
+            greaterThanOrEqualTo(5.5),
+            reason: '${cls.label} badge contrast was $ratio',
+          );
+        } else {
+          // Every other circular badge meets >= 7:1 WCAG AAA contrast.
+          expect(
+            ratio,
+            greaterThanOrEqualTo(7.0),
+            reason: '${cls.label} badge contrast was $ratio',
+          );
+        }
+      }
+    });
   });
 }

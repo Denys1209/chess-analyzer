@@ -9,6 +9,7 @@ import 'package:chess_analyzer/domain/engine/game_analyzer.dart';
 import 'package:chess_analyzer/domain/engine/stockfish_isolate.dart';
 import 'package:chess_analyzer/domain/models/engine_eval.dart';
 import 'package:chess_analyzer/presentation/providers/app_providers.dart';
+import 'package:chess_analyzer/presentation/theme/app_palette.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,6 +23,45 @@ http.Client _createMockHttpClient() {
 
     if (path.contains('/player/unknownplayer/')) {
       return http.Response('Not found', 404);
+    }
+
+    if (path.endsWith('/player/magnuscarlsen/games/archives')) {
+      return http.Response(
+        jsonEncode({
+          'archives': [
+            'https://api.chess.com/pub/player/magnuscarlsen/games/2026/11',
+          ],
+        }),
+        200,
+      );
+    }
+
+    if (path.endsWith('/player/magnuscarlsen/games/2026/11')) {
+      return http.Response(
+        jsonEncode({
+          'games': [
+            {
+              'url': 'https://www.chess.com/game/live/9001',
+              'rules': 'chess',
+              'pgn': '[Result "1-0"]\n\n1. e4 c5 1-0',
+              'time_control': '180',
+              'time_class': 'blitz',
+              'end_time': 1732600000,
+              'white': {
+                'username': 'MagnusCarlsen',
+                'rating': 3325,
+                'result': 'win',
+              },
+              'black': {
+                'username': 'Alireza',
+                'rating': 3270,
+                'result': 'resigned',
+              },
+            },
+          ],
+        }),
+        200,
+      );
     }
 
     if (path.endsWith('/player/hikaru/games/archives')) {
@@ -1044,6 +1084,166 @@ void main() {
         expect(find.byKey(const Key('main_navigation_bar')), findsOneWidget);
         expect(find.byKey(const Key('main_navigation_rail')), findsNothing);
         expect(find.byKey(const Key('game_grid_row_0')), findsNothing);
+      });
+    });
+
+    testWidgets(
+        'hides inline username bar when activeUsername is set, opens AccountSheet from AppBar pill, and switches account cleanly',
+        (tester) async {
+      await runWithCleanup(tester, () async {
+        await db.setLastUsername('hikaru');
+        await db.insertGamesIgnoreDuplicates([
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/acc1',
+            username: 'hikaru',
+            userColor: 'white',
+            whitePlayer: 'Hikaru',
+            blackPlayer: 'Nepo',
+            whiteRating: 3300,
+            blackRating: 3250,
+            result: '0-1',
+            timeControl: '180',
+            timeClass: 'blitz',
+            playedAt: 1732500000,
+            pgn: '1. e4 e5 0-1',
+          ),
+        ]);
+        final stored = (await db.getGamesForUser('hikaru')).single;
+        await db.saveGameAnalysis(
+          gameId: stored.id,
+          whiteAccuracy: 68.4,
+          blackAccuracy: 91.2,
+          moveEntries: const [],
+        );
+
+        await tester.pumpWidget(buildTestApp());
+        await tester.pumpAndSettle();
+
+        // Active user shows AppBar account pill + Sync and hides inline input.
+        expect(find.byKey(const Key('username_input')), findsNothing);
+        final pillFinder = find.byKey(const Key('home_account_pill'));
+        expect(pillFinder, findsOneWidget);
+        expect(tester.getSize(pillFinder).height, greaterThanOrEqualTo(44));
+
+        // Verify LOSS pill uses high-contrast errorText and accuracy polarity.
+        final lossText = tester.widget<Text>(find.text('LOSS'));
+        expect(lossText.style?.color, AppPalette.dark.errorText);
+        final lowAccText = tester.widget<Text>(find.text('68.4%'));
+        expect(lowAccText.style?.color, AppPalette.dark.errorText);
+        final highAccText = tester.widget<Text>(find.text('91.2%'));
+        expect(highAccText.style?.color, AppPalette.dark.emeraldLight);
+
+        // Tap AppBar pill -> opens clean AccountSheet (no SQLite/app_settings).
+        await tester.tap(pillFinder);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('account_sheet')), findsOneWidget);
+        expect(find.text('Chess.com Account'), findsOneWidget);
+        expect(find.text('Connected: hikaru'), findsOneWidget);
+        expect(find.textContaining('SQLite'), findsNothing);
+        expect(find.textContaining('app_settings'), findsNothing);
+
+        final switchBtn = find.byKey(const Key('account_sheet_switch_button'));
+        expect(tester.getSize(switchBtn).height, greaterThanOrEqualTo(44));
+
+        // Enter new username and tap Switch -> syncs MagnusCarlsen's games.
+        await tester.enterText(
+          find.byKey(const Key('account_sheet_username_input')),
+          'magnuscarlsen',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(switchBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('account_sheet')), findsNothing);
+        expect(find.text('Alireza'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('home_account_pill')),
+            matching: find.text('magnuscarlsen'),
+          ),
+          findsOneWidget,
+        );
+      });
+    });
+
+    testWidgets(
+        'equalizes 2-column wide grid card heights with IntrinsicHeight',
+        (tester) async {
+      await runWithCleanup(tester, () async {
+        await db.insertGamesIgnoreDuplicates([
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/eq1',
+            username: 'hikaru',
+            userColor: 'white',
+            whitePlayer: 'Hikaru',
+            blackPlayer: 'OppShort',
+            whiteRating: 3300,
+            blackRating: 3200,
+            result: '1-0',
+            timeControl: '180',
+            timeClass: 'blitz',
+            playedAt: 1732500200,
+            pgn: '1. e4 e5 1-0',
+          ),
+          GamesCompanion.insert(
+            chesscomUrl: 'https://www.chess.com/game/live/eq2',
+            username: 'hikaru',
+            userColor: 'black',
+            whitePlayer: 'OppAnalyzed',
+            blackPlayer: 'Hikaru',
+            whiteRating: 3210,
+            blackRating: 3305,
+            result: '0-1',
+            timeControl: '600',
+            timeClass: 'rapid',
+            playedAt: 1732500100,
+            pgn: '1. d4 d5 0-1',
+          ),
+        ]);
+        final games = await db.getGamesForUser('hikaru');
+        await db.saveGameAnalysis(
+          gameId: games.last.id,
+          whiteAccuracy: 72.0,
+          blackAccuracy: 94.5,
+          moveEntries: const [],
+        );
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(1024, 800);
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(db),
+              activeUsernameProvider.overrideWith((ref) => 'hikaru'),
+            ],
+            child: const ChessAnalyzerApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final rowFinder = find.byKey(const Key('game_grid_row_0'));
+        expect(rowFinder, findsOneWidget);
+        expect(
+          find.descendant(
+            of: rowFinder,
+            matching: find.byType(IntrinsicHeight),
+          ),
+          findsOneWidget,
+        );
+
+        final leftHeight = tester
+            .getSize(find.byKey(Key('game_card_${games.first.id}')))
+            .height;
+        final rightHeight = tester
+            .getSize(find.byKey(Key('game_card_${games.last.id}')))
+            .height;
+        expect(leftHeight, closeTo(rightHeight, 0.5));
       });
     });
   });
