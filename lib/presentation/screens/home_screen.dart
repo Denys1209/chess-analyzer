@@ -164,11 +164,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             ),
             const SizedBox(width: 10),
-            const Flexible(
+            Flexible(
               child: Text(
-                'Chess Analyzer',
+                hasActiveUser ? 'Games' : 'Chess Analyzer',
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
+                style: const TextStyle(
                   fontWeight: FontWeight.w700,
                   letterSpacing: -0.3,
                 ),
@@ -1600,51 +1600,60 @@ class _PlayerRow extends StatelessWidget {
 
     return Row(
       children: [
-        Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(
-            color: isWhite ? palette.textPrimary : palette.surfaceDeep,
-            borderRadius: BorderRadius.circular(2.5),
-            border: Border.all(
-              color: isWhite ? palette.disabled : palette.border,
-              width: 1,
-            ),
+        Expanded(
+          child: Row(
+            children: [
+              Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: isWhite ? palette.textPrimary : palette.surfaceDeep,
+                  borderRadius: BorderRadius.circular(2.5),
+                  border: Border.all(
+                    color: isWhite ? palette.disabled : palette.border,
+                    width: 1,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight:
+                        isCurrentUser ? FontWeight.w700 : FontWeight.w500,
+                    color:
+                        isCurrentUser ? palette.textPrimary : palette.textSubtle,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '($rating)',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: palette.textMuted,
+                ),
+              ),
+              if (isWinner) ...[
+                const SizedBox(width: 6),
+                Icon(
+                  Icons.emoji_events_rounded,
+                  size: 14,
+                  color: palette.amberLight,
+                ),
+              ],
+            ],
           ),
         ),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: isCurrentUser ? FontWeight.w700 : FontWeight.w500,
-              color: isCurrentUser ? palette.textPrimary : palette.textSubtle,
-            ),
-          ),
-        ),
-        const SizedBox(width: 6),
-        Text(
-          '($rating)',
-          style: TextStyle(
-            fontSize: 13,
-            fontFeatures: const [FontFeature.tabularFigures()],
-            color: palette.textMuted,
-          ),
-        ),
-        if (isWinner) ...[
-          const SizedBox(width: 6),
-          Icon(
-            Icons.emoji_events_rounded,
-            size: 14,
-            color: palette.amberLight,
-          ),
-        ],
-        const Spacer(),
-        if (accuracy != null)
+        if (accuracy != null) ...[
+          const SizedBox(width: 8),
           Container(
+            constraints: const BoxConstraints(minWidth: 54),
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             decoration: BoxDecoration(
               color: accuracyTintColor.withValues(alpha: 0.16),
@@ -1655,6 +1664,7 @@ class _PlayerRow extends StatelessWidget {
             ),
             child: Text(
               '${accuracy!.toStringAsFixed(1)}%',
+              textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
@@ -1663,6 +1673,7 @@ class _PlayerRow extends StatelessWidget {
               ),
             ),
           ),
+        ],
       ],
     );
   }
