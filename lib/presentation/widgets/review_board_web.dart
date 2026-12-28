@@ -9,7 +9,9 @@ Widget buildPlatformReviewBoard({
   required bool whiteAtBottom,
   String? lastMoveUci,
   String? bestMoveUci,
+  String? threatArrowUci,
   String? hintSquare,
+  Set<String>? highlightSquares,
   String? annotationSymbol,
   Color? annotationColor,
   String? annotationSquare,
@@ -23,7 +25,9 @@ Widget buildPlatformReviewBoard({
     whiteAtBottom: whiteAtBottom,
     lastMoveUci: lastMoveUci,
     bestMoveUci: bestMoveUci,
+    threatArrowUci: threatArrowUci,
     hintSquare: hintSquare,
+    highlightSquares: highlightSquares,
     annotationSymbol: annotationSymbol,
     annotationColor: annotationColor,
     annotationSquare: annotationSquare,
@@ -40,7 +44,9 @@ class _WebReviewBoard extends StatefulWidget {
     required this.whiteAtBottom,
     this.lastMoveUci,
     this.bestMoveUci,
+    this.threatArrowUci,
     this.hintSquare,
+    this.highlightSquares,
     this.annotationSymbol,
     this.annotationColor,
     this.annotationSquare,
@@ -54,7 +60,9 @@ class _WebReviewBoard extends StatefulWidget {
   final bool whiteAtBottom;
   final String? lastMoveUci;
   final String? bestMoveUci;
+  final String? threatArrowUci;
   final String? hintSquare;
+  final Set<String>? highlightSquares;
   final String? annotationSymbol;
   final Color? annotationColor;
   final String? annotationSquare;
@@ -210,6 +218,10 @@ class _WebReviewBoardState extends State<_WebReviewBoard> {
             : null;
 
     final normalizedHint = widget.hintSquare?.trim().toLowerCase();
+    final normalizedHighlights = widget.highlightSquares
+            ?.map((s) => s.trim().toLowerCase())
+            .toSet() ??
+        const <String>{};
     final legalDests = (_selectedSquare != null && widget.interactive)
         ? (widget.validMoves?[_selectedSquare!] ?? const <String>{})
         : const <String>{};
@@ -237,16 +249,23 @@ class _WebReviewBoardState extends State<_WebReviewBoard> {
                     final isLastMove = sq == lastFrom || sq == lastTo;
                     final isHint =
                         normalizedHint != null && sq == normalizedHint;
+                    final isHighlighted = normalizedHighlights.contains(sq);
                     final isSelected = sq == _selectedSquare;
                     final isLegalDest = legalDests.contains(sq);
                     final piece = pieces[sq];
 
                     Color squareColor = isLight
-                        ? const Color(0xFFEEEED2)
-                        : const Color(0xFF769656);
+                        ? const Color(0xFFDCE4EC)
+                        : const Color(0xFF56736E);
                     if (isLastMove) {
                       squareColor = Color.alphaBlend(
-                        const Color(0x99F6F669),
+                        const Color(0x6610B981),
+                        squareColor,
+                      );
+                    }
+                    if (isHighlighted) {
+                      squareColor = Color.alphaBlend(
+                        const Color(0x5510B981),
                         squareColor,
                       );
                     }
@@ -264,8 +283,8 @@ class _WebReviewBoardState extends State<_WebReviewBoard> {
                     }
 
                     final coordColor = isLight
-                        ? const Color(0xFF769656)
-                        : const Color(0xFFEEEED2);
+                        ? const Color(0xFF56736E)
+                        : const Color(0xFFDCE4EC);
 
                     return GestureDetector(
                       key: Key('board_sq_$sq'),
@@ -349,9 +368,24 @@ class _WebReviewBoardState extends State<_WebReviewBoard> {
               IgnorePointer(
                 child: CustomPaint(
                   size: Size(widget.size, widget.size),
-                  painter: _BestMoveArrowPainter(
-                    bestMoveUci: widget.bestMoveUci!.trim(),
+                  painter: _MoveArrowPainter(
+                    moveUci: widget.bestMoveUci!.trim(),
                     whiteAtBottom: widget.whiteAtBottom,
+                    shaftColor: const Color(0xDD38BDF8),
+                    headColor: const Color(0xEE38BDF8),
+                  ),
+                ),
+              ),
+            if (widget.threatArrowUci != null &&
+                widget.threatArrowUci!.trim().length >= 4)
+              IgnorePointer(
+                child: CustomPaint(
+                  size: Size(widget.size, widget.size),
+                  painter: _MoveArrowPainter(
+                    moveUci: widget.threatArrowUci!.trim(),
+                    whiteAtBottom: widget.whiteAtBottom,
+                    shaftColor: const Color(0xDDEF4444),
+                    headColor: const Color(0xEEEF4444),
                   ),
                 ),
               ),
@@ -432,14 +466,18 @@ class _PieceGlyph extends StatelessWidget {
   }
 }
 
-class _BestMoveArrowPainter extends CustomPainter {
-  const _BestMoveArrowPainter({
-    required this.bestMoveUci,
+class _MoveArrowPainter extends CustomPainter {
+  const _MoveArrowPainter({
+    required this.moveUci,
     required this.whiteAtBottom,
+    required this.shaftColor,
+    required this.headColor,
   });
 
-  final String bestMoveUci;
+  final String moveUci;
   final bool whiteAtBottom;
+  final Color shaftColor;
+  final Color headColor;
 
   Offset? _squareCenter(String sq, double sqSize) {
     if (sq.length != 2) return null;
@@ -454,8 +492,8 @@ class _BestMoveArrowPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final sqSize = size.width / 8.0;
-    final from = _squareCenter(bestMoveUci.substring(0, 2), sqSize);
-    final to = _squareCenter(bestMoveUci.substring(2, 4), sqSize);
+    final from = _squareCenter(moveUci.substring(0, 2), sqSize);
+    final to = _squareCenter(moveUci.substring(2, 4), sqSize);
     if (from == null || to == null || from == to) return;
 
     final angle = math.atan2(to.dy - from.dy, to.dx - from.dx);
@@ -467,7 +505,7 @@ class _BestMoveArrowPainter extends CustomPainter {
     );
 
     final shaftPaint = Paint()
-      ..color = const Color(0xDD38BDF8)
+      ..color = shaftColor
       ..strokeWidth = sqSize * 0.19
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
@@ -495,15 +533,17 @@ class _BestMoveArrowPainter extends CustomPainter {
       ..close();
 
     final headPaint = Paint()
-      ..color = const Color(0xEE38BDF8)
+      ..color = headColor
       ..style = PaintingStyle.fill;
     canvas.drawPath(headPath, headPaint);
   }
 
   @override
-  bool shouldRepaint(covariant _BestMoveArrowPainter oldDelegate) {
-    return oldDelegate.bestMoveUci != bestMoveUci ||
-        oldDelegate.whiteAtBottom != whiteAtBottom;
+  bool shouldRepaint(covariant _MoveArrowPainter oldDelegate) {
+    return oldDelegate.moveUci != moveUci ||
+        oldDelegate.whiteAtBottom != whiteAtBottom ||
+        oldDelegate.shaftColor != shaftColor ||
+        oldDelegate.headColor != headColor;
   }
 }
 

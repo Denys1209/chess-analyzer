@@ -1,20 +1,30 @@
 import 'package:flutter/material.dart';
 
 import '../../domain/models/move_classification.dart';
+import '../theme/app_palette.dart';
 
 /// Visual styling metadata for a [MoveClassification].
 class ClassificationStyle {
   const ClassificationStyle({
     required this.color,
     required this.foregroundColor,
+    required this.textColor,
     required this.symbol,
     required this.label,
     this.icon,
     this.showOnBoard = true,
   });
 
+  /// Canonical badge fill color.
   final Color color;
+
+  /// Foreground color for glyphs/icons drawn on top of [color].
   final Color foregroundColor;
+
+  /// High-contrast text color (>= 4.5:1 WCAG AA) for labels rendered on dark
+  /// app surfaces (`AppPalette.background` / `AppPalette.surface`).
+  final Color textColor;
+
   final String symbol;
   final String label;
   final IconData? icon;
@@ -24,38 +34,44 @@ class ClassificationStyle {
   /// Routine `good` moves are suppressed to avoid visual clutter.
   final bool showOnBoard;
 
-  /// Returns the canonical badge color and WCAG-contrast foreground color
-  /// for [classification].
+  /// Returns the canonical badge color, foreground color, and WCAG AA
+  /// dark-surface [textColor] for [classification].
   static ClassificationStyle of(MoveClassification classification) {
+    const palette = AppPalette.dark;
     return switch (classification) {
       MoveClassification.great => const ClassificationStyle(
           color: Color(0xFF3B82F6),
           foregroundColor: Colors.white,
+          textColor: Color(0xFF60A5FA),
           symbol: '!',
           label: 'Great',
         ),
-      MoveClassification.best => const ClassificationStyle(
-          color: Color(0xFF10B981),
-          foregroundColor: Color(0xFF022C22),
+      MoveClassification.best => ClassificationStyle(
+          color: palette.emerald,
+          foregroundColor: const Color(0xFF022C22),
+          textColor: palette.emeraldLight,
           symbol: '★',
           label: 'Best',
         ),
-      MoveClassification.excellent => const ClassificationStyle(
-          color: Color(0xFF34D399),
-          foregroundColor: Color(0xFF022C22),
+      MoveClassification.excellent => ClassificationStyle(
+          color: palette.emeraldLight,
+          foregroundColor: const Color(0xFF022C22),
+          textColor: palette.emeraldLight,
           symbol: '✓',
           label: 'Excellent',
         ),
-      MoveClassification.good => const ClassificationStyle(
-          color: Color(0xFF475569),
+      MoveClassification.good => ClassificationStyle(
+          color: const Color(0xFF475569),
           foregroundColor: Colors.white,
+          textColor: palette.textSubtle,
           symbol: '○',
           label: 'Good',
           showOnBoard: false,
         ),
-      MoveClassification.book => const ClassificationStyle(
-          color: Color(0xFFA88B5E),
-          foregroundColor: Color(0xFF0F172A),
+      MoveClassification.book => ClassificationStyle(
+          color: const Color(0xFFA88B5E),
+          foregroundColor: palette.background,
+          textColor: const Color(0xFFD6BE96),
           symbol: 'B',
           label: 'Book',
           icon: Icons.menu_book_rounded,
@@ -63,24 +79,28 @@ class ClassificationStyle {
       MoveClassification.inaccuracy => const ClassificationStyle(
           color: Color(0xFFEAB308),
           foregroundColor: Color(0xFF422006),
+          textColor: Color(0xFFFACC15),
           symbol: '?!',
           label: 'Inaccuracy',
         ),
-      MoveClassification.mistake => const ClassificationStyle(
-          color: Color(0xFFF59E0B),
-          foregroundColor: Color(0xFF451A03),
+      MoveClassification.mistake => ClassificationStyle(
+          color: palette.mistakeAmber,
+          foregroundColor: palette.amberDarkBg,
+          textColor: palette.amberLight,
           symbol: '?',
           label: 'Mistake',
         ),
-      MoveClassification.blunder => const ClassificationStyle(
-          color: Color(0xFFEF4444),
+      MoveClassification.blunder => ClassificationStyle(
+          color: palette.blunderRed,
           foregroundColor: Colors.white,
+          textColor: const Color(0xFFF87171),
           symbol: '??',
           label: 'Blunder',
         ),
-      MoveClassification.miss => const ClassificationStyle(
-          color: Color(0xFFF97316),
-          foregroundColor: Color(0xFF0F172A),
+      MoveClassification.miss => ClassificationStyle(
+          color: palette.missOrange,
+          foregroundColor: palette.background,
+          textColor: const Color(0xFFFB923C),
           symbol: '✕',
           label: 'Miss',
         ),

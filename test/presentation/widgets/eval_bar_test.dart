@@ -1,3 +1,4 @@
+import 'package:chess_analyzer/presentation/theme/app_palette.dart';
 import 'package:chess_analyzer/presentation/widgets/eval_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -155,6 +156,48 @@ void main() {
           tester.getRect(find.byKey(const Key('eval_bar_black_fill')));
       expect(whiteRect.height, closeTo(0.0, 0.5));
       expect(blackRect.height, closeTo(318.0, 4.0));
+    });
+
+    testWidgets(
+        'uses surfaceDeep black fill, foreground border, and 11sp tabular typography',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark().copyWith(
+            extensions: const [AppPalette.dark],
+          ),
+          home: const Scaffold(
+            body: Center(
+              child: SizedBox(
+                height: 320,
+                child: EvalBar(cpWhite: -120, whiteAtBottom: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final blackFill = tester.widget<Container>(
+        find.byKey(const Key('eval_bar_black_fill')),
+      );
+      expect(blackFill.color, AppPalette.dark.surfaceDeep);
+
+      final container = tester.widget<Container>(
+        find.byKey(const Key('eval_bar_container')),
+      );
+      final fg = container.foregroundDecoration as BoxDecoration?;
+      expect(fg, isNotNull);
+      expect(fg!.border, Border.all(color: AppPalette.dark.border));
+
+      final labelWidget = tester.widget<Text>(
+        find.byKey(const Key('eval_bar_label')),
+      );
+      expect(labelWidget.style?.fontSize, 11);
+      expect(
+        labelWidget.style?.fontFeatures,
+        contains(const FontFeature.tabularFigures()),
+      );
     });
   });
 }

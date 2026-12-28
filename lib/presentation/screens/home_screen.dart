@@ -182,6 +182,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
                             color: palette.textSubtle,
                           ),
                         ),
@@ -272,54 +273,105 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       onRefresh: _onRefresh,
                       color: palette.emerald,
                       backgroundColor: palette.surface,
-                      child: ListView.builder(
-                        keyboardDismissBehavior:
-                            ScrollViewKeyboardDismissBehavior.onDrag,
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                        itemCount:
-                            games.length + (syncState.hasMoreArchives ? 1 : 0),
-                        itemBuilder: (context, index) {
-                          if (index == games.length) {
-                            return Padding(
-                              padding: const EdgeInsets.only(top: 8, bottom: 12),
-                              child: Center(
-                                child: OutlinedButton.icon(
-                                  key: const Key('load_older_button'),
-                                  style: OutlinedButton.styleFrom(
-                                    minimumSize: const Size(48, 48),
-                                  ),
-                                  onPressed: syncState.isLoadingOlder
-                                      ? null
-                                      : () => ref
-                                          .read(syncControllerProvider.notifier)
-                                          .loadOlder(),
-                                  icon: syncState.isLoadingOlder
-                                      ? const SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Icon(Icons.history_rounded),
-                                  label: Text(
-                                    syncState.isLoadingOlder
-                                        ? 'Loading older archives...'
-                                        : 'Load Older',
-                                  ),
-                                ),
-                              ),
-                            );
-                          }
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final useTwoColumns = constraints.maxWidth >= 760;
+                          final rowCount = useTwoColumns
+                              ? (games.length / 2).ceil()
+                              : games.length;
+                          final totalItems =
+                              rowCount + (syncState.hasMoreArchives ? 1 : 0);
 
-                          final game = games[index];
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: _GameCardItem(
-                              game: game,
-                              onDelete: () => _confirmDeleteGame(game),
-                            ),
+                          return ListView.builder(
+                            keyboardDismissBehavior:
+                                ScrollViewKeyboardDismissBehavior.onDrag,
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                            itemCount: totalItems,
+                            itemBuilder: (context, index) {
+                              if (index == rowCount) {
+                                return Padding(
+                                  padding:
+                                      const EdgeInsets.only(top: 8, bottom: 12),
+                                  child: Center(
+                                    child: OutlinedButton.icon(
+                                      key: const Key('load_older_button'),
+                                      style: OutlinedButton.styleFrom(
+                                        minimumSize: const Size(48, 48),
+                                      ),
+                                      onPressed: syncState.isLoadingOlder
+                                          ? null
+                                          : () => ref
+                                              .read(
+                                                syncControllerProvider.notifier,
+                                              )
+                                              .loadOlder(),
+                                      icon: syncState.isLoadingOlder
+                                          ? const SizedBox(
+                                              width: 16,
+                                              height: 16,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            )
+                                          : const Icon(Icons.history_rounded),
+                                      label: Text(
+                                        syncState.isLoadingOlder
+                                            ? 'Loading older archives...'
+                                            : 'Load Older',
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }
+
+                              if (useTwoColumns) {
+                                final leftIdx = index * 2;
+                                final rightIdx = leftIdx + 1;
+                                final leftGame = games[leftIdx];
+                                final rightGame = rightIdx < games.length
+                                    ? games[rightIdx]
+                                    : null;
+                                return Padding(
+                                  key: Key('game_grid_row_$index'),
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        child: _GameCardItem(
+                                          game: leftGame,
+                                          onDelete: () =>
+                                              _confirmDeleteGame(leftGame),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: rightGame != null
+                                            ? _GameCardItem(
+                                                game: rightGame,
+                                                onDelete: () =>
+                                                    _confirmDeleteGame(
+                                                  rightGame,
+                                                ),
+                                              )
+                                            : const SizedBox.shrink(),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }
+
+                              final game = games[index];
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: _GameCardItem(
+                                  game: game,
+                                  onDelete: () => _confirmDeleteGame(game),
+                                ),
+                              );
+                            },
                           );
                         },
                       ),
@@ -381,7 +433,7 @@ class _UsernameSyncBar extends StatelessWidget {
                       height: 16,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: Colors.white,
+                        color: Color(0xFF022C22),
                       ),
                     )
                   : const Icon(Icons.sync_rounded, size: 18),
@@ -810,7 +862,7 @@ class _BatchReviewSheetState extends State<_BatchReviewSheet> {
                     selected: isSelected,
                     onSelected: (_) => _selectPreset(preset),
                     selectedColor: palette.emerald.withValues(alpha: 0.22),
-                    backgroundColor: palette.background,
+                    backgroundColor: palette.surfaceElevated,
                     side: BorderSide(
                       color: isSelected ? palette.emerald : palette.border,
                     ),
@@ -832,6 +884,8 @@ class _BatchReviewSheetState extends State<_BatchReviewSheet> {
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 onChanged: _onInputChanged,
                 decoration: InputDecoration(
+                  filled: true,
+                  fillColor: palette.surfaceDeep,
                   labelText: 'Number of games (1–${widget.unreviewedCount})',
                   errorText: errorText,
                   helperText: helperText,
@@ -922,7 +976,7 @@ class _SpeedOptionCard extends StatelessWidget {
     return Material(
       color: isSelected
           ? palette.emerald.withValues(alpha: 0.18)
-          : palette.background,
+          : palette.surfaceElevated,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
         side: BorderSide(
@@ -1242,7 +1296,7 @@ class GameCard extends StatelessWidget {
         key: Key('game_card_${game.id}'),
         onTap: cardOnTap,
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
           child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1258,7 +1312,7 @@ class GameCard extends StatelessWidget {
                 _AnalysisStatusBadge(status: game.analysisStatus),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             _PlayerRow(
               isWhite: true,
               name: game.whitePlayer,
@@ -1267,7 +1321,7 @@ class GameCard extends StatelessWidget {
               isWinner: game.result == '1-0',
               accuracy: game.whiteAccuracy,
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             _PlayerRow(
               isWhite: false,
               name: game.blackPlayer,
@@ -1276,7 +1330,7 @@ class GameCard extends StatelessWidget {
               isWinner: game.result == '0-1',
               accuracy: game.blackAccuracy,
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             Row(
               children: [
                 if (game.openingName != null &&
@@ -1302,7 +1356,7 @@ class GameCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12,
-                        color: palette.disabled,
+                        color: palette.textMuted,
                       ),
                     ),
                   ),
@@ -1311,13 +1365,13 @@ class GameCard extends StatelessWidget {
                   formatPlayedDate(game.playedAt),
                   style: TextStyle(
                     fontSize: 12,
-                    color: palette.disabled,
+                    color: palette.textMuted,
                   ),
                 ),
               ],
             ),
             if (game.analysisStatus == 'done') ...[
-              const SizedBox(height: 10),
+              const SizedBox(height: 4),
               Row(
                 children: [
                   if (onDelete != null)
@@ -1340,7 +1394,7 @@ class GameCard extends StatelessWidget {
                         foregroundColor: palette.emeraldLight,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
-                          vertical: 10,
+                          vertical: 8,
                         ),
                         minimumSize: const Size(48, 48),
                         tapTargetSize: MaterialTapTargetSize.padded,
@@ -1358,7 +1412,7 @@ class GameCard extends StatelessWidget {
               ),
             ] else if (game.analysisStatus == 'pending' ||
                 game.analysisStatus == 'failed') ...[
-              const SizedBox(height: 10),
+              const SizedBox(height: 4),
               Row(
                 children: [
                   if (onDelete != null)
@@ -1384,7 +1438,7 @@ class GameCard extends StatelessWidget {
                       disabledForegroundColor: palette.disabled,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
-                        vertical: 10,
+                        vertical: 8,
                       ),
                       minimumSize: const Size(48, 48),
                       tapTargetSize: MaterialTapTargetSize.padded,
@@ -1403,7 +1457,7 @@ class GameCard extends StatelessWidget {
                 ],
               ),
             ] else if (isAnalyzingThisGame) ...[
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
@@ -1492,6 +1546,7 @@ class _PlayerRow extends StatelessWidget {
           '($rating)',
           style: TextStyle(
             fontSize: 13,
+            fontFeatures: const [FontFeature.tabularFigures()],
             color: palette.textMuted,
           ),
         ),
@@ -1510,6 +1565,7 @@ class _PlayerRow extends StatelessWidget {
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
               color: palette.emeraldLight,
             ),
           ),
