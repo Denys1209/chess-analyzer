@@ -13,6 +13,7 @@ import '../../domain/engine/stockfish_backend.dart';
 import '../../domain/engine/stockfish_isolate.dart';
 import '../../domain/models/analysis_speed.dart';
 import '../../domain/models/insights_models.dart';
+import '../../domain/models/puzzle_filter.dart';
 
 export '../../domain/models/analysis_speed.dart';
 
@@ -73,6 +74,11 @@ final learningMotifFilterProvider = StateProvider<String?>((ref) => null);
 
 /// Optional ECO opening filter pre-selected when jumping from Insights to Learning.
 final learningEcoFilterProvider = StateProvider<String?>((ref) => null);
+
+/// Active custom filter criteria for the Learning tab's puzzle trainer.
+final puzzleFilterProvider = StateProvider<PuzzleFilterCriteria>(
+  (ref) => const PuzzleFilterCriteria(),
+);
 
 /// Restores the last active username from SQLite `AppSettings` on startup so
 /// locally synced games load immediately when offline.
