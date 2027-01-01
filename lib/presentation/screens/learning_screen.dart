@@ -12,6 +12,7 @@ import '../../domain/engine/chess_rules.dart';
 import '../../domain/models/insights_models.dart';
 import '../../domain/models/motif_fact.dart';
 import '../../domain/models/move_classification.dart';
+import '../../domain/models/puzzle_filter.dart';
 import '../providers/app_providers.dart';
 import '../providers/voice_coach_provider.dart';
 import '../theme/app_palette.dart';
@@ -19,6 +20,7 @@ import '../widgets/account_sheet.dart';
 import '../widgets/classification_style.dart';
 import '../widgets/coach_card.dart';
 import '../widgets/openings_hub_view.dart';
+import '../widgets/puzzle_filter_sheet.dart';
 import '../widgets/review_board.dart';
 import 'review_screen.dart';
 
@@ -36,16 +38,6 @@ enum _LearningTab {
   unsolved,
   openings,
   solved,
-}
-
-enum _PuzzleFilter {
-  all('All'),
-  blunders('Blunders'),
-  misses('Misses'),
-  biggestDrops('Biggest Drops');
-
-  const _PuzzleFilter(this.label);
-  final String label;
 }
 
 enum _ReplayPhase {
@@ -191,7 +183,8 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   static const int _dailyGoal = 5;
 
   _LearningTab _activeTab = _LearningTab.unsolved;
-  _PuzzleFilter _activeFilter = _PuzzleFilter.all;
+  int _sessionSolvedCount = 0;
+  bool _sessionCompleted = false;
   int _currentPuzzleIndex = 0;
   int? _pinnedPuzzleMoveId;
   int? _activePuzzleMoveId;
@@ -278,7 +271,8 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
     _cancelReplayTimers();
     unawaited(_voiceController?.stop());
     _evalAttemptGeneration++;
-    _activeFilter = _PuzzleFilter.all;
+    _sessionSolvedCount = 0;
+    _sessionCompleted = false;
     _currentPuzzleIndex = 0;
     _pinnedPuzzleMoveId = null;
     _activePuzzleMoveId = null;
@@ -307,7 +301,8 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
     _evalAttemptGeneration++;
     setState(() {
       _activeTab = _LearningTab.unsolved;
-      _activeFilter = _PuzzleFilter.all;
+      _sessionSolvedCount = 0;
+      _sessionCompleted = false;
       _currentPuzzleIndex = 0;
       _pinnedPuzzleMoveId = null;
       _justSolvedPuzzle = null;
@@ -331,7 +326,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
     });
   }
 
-  List<MistakePuzzle> _applyFilter(
+  List<MistakePuzzle> _applyDrillFilters(
     List<MistakePuzzle> puzzles, {
     String? motifFilter,
     String? ecoFilter,
@@ -362,35 +357,76 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
       }).toList();
     }
 
-    return switch (_activeFilter) {
-      _PuzzleFilter.all => filtered,
-      _PuzzleFilter.blunders => filtered
-          .where(
-            (p) =>
-                MoveClassification.fromDbValue(p.move.classification) ==
-                MoveClassification.blunder,
-          )
-          .toList(),
-      _PuzzleFilter.misses => filtered
-          .where(
-            (p) =>
-                MoveClassification.fromDbValue(p.move.classification) ==
-                MoveClassification.miss,
-          )
-          .toList(),
-      _PuzzleFilter.biggestDrops => List<MistakePuzzle>.of(filtered)
-        ..sort((a, b) => b.move.winPctDrop.compareTo(a.move.winPctDrop)),
-    };
+    return filtered;
   }
 
-  void _selectFilter(_PuzzleFilter filter) {
-    if (filter == _activeFilter) return;
+  void _resetForFilterCriteriaChange() {
+    _cancelReplayTimers();
+    unawaited(_voiceController?.stop());
+    _evalAttemptGeneration++;
+    setState(() {
+      _sessionSolvedCount = 0;
+      _sessionCompleted = false;
+      _currentPuzzleIndex = 0;
+      _pinnedPuzzleMoveId = null;
+      _justSolvedPuzzle = null;
+      _activePuzzleMoveId = null;
+      _autoReplayedMoveId = null;
+      _puzzleStatus = _PuzzleStatus.waiting;
+      _acceptedAlternateSan = null;
+      _lastAttemptWasGameBlunder = false;
+      _lastAttemptEngineBusy = false;
+      _lastRefutationSan = null;
+      _lastRefutationUci = null;
+      _hintStep = 0;
+      _attemptCount = 0;
+      _hintsUsedCount = 0;
+      _replayPhase = _ReplayPhase.none;
+      _replayPunishmentSan = null;
+      _puzzleBoardFen = null;
+      _puzzleLastMoveUci = null;
+      _clearPvState();
+      _isDraggingBoard = false;
+    });
+  }
+
+  void _selectSeverity(PuzzleSeverityFilter severity) {
+    final current = ref.read(puzzleFilterProvider);
+    if (severity == current.severity) return;
+    unawaited(HapticFeedback.selectionClick());
+    ref.read(puzzleFilterProvider.notifier).state =
+        current.copyWith(severity: severity);
+  }
+
+  Future<void> _openFilterSheet(List<MistakePuzzle> unsolvedPuzzles) async {
+    unawaited(HapticFeedback.selectionClick());
+    final current = ref.read(puzzleFilterProvider);
+    final updated = await showPuzzleFilterSheet(
+      context,
+      puzzles: unsolvedPuzzles,
+      initialCriteria: current,
+    );
+    if (!mounted || updated == null) return;
+    if (!updated.hasCustomFilters) {
+      ref.read(learningMotifFilterProvider.notifier).state = null;
+      ref.read(learningEcoFilterProvider.notifier).state = null;
+    }
+    ref.read(puzzleFilterProvider.notifier).state = updated;
+  }
+
+  void _updateFilterCriteria(PuzzleFilterCriteria next) {
+    unawaited(HapticFeedback.selectionClick());
+    ref.read(puzzleFilterProvider.notifier).state = next;
+  }
+
+  void _restartSession() {
     _cancelReplayTimers();
     unawaited(_voiceController?.stop());
     _evalAttemptGeneration++;
     unawaited(HapticFeedback.selectionClick());
     setState(() {
-      _activeFilter = filter;
+      _sessionSolvedCount = 0;
+      _sessionCompleted = false;
       _currentPuzzleIndex = 0;
       _pinnedPuzzleMoveId = null;
       _justSolvedPuzzle = null;
@@ -418,6 +454,15 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
     unawaited(HapticFeedback.selectionClick());
     ref.read(learningMotifFilterProvider.notifier).state = null;
     ref.read(learningEcoFilterProvider.notifier).state = null;
+    _resetForExternalDrillChange();
+  }
+
+  void _clearAllFilters() {
+    unawaited(HapticFeedback.selectionClick());
+    ref.read(learningMotifFilterProvider.notifier).state = null;
+    ref.read(learningEcoFilterProvider.notifier).state = null;
+    ref.read(puzzleFilterProvider.notifier).state =
+        const PuzzleFilterCriteria();
     _resetForExternalDrillChange();
   }
 
@@ -569,7 +614,12 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
               username: activeUsername,
             ),
       );
+      final hasSessionGoal =
+          ref.read(puzzleFilterProvider).sessionLimit != null;
       setState(() {
+        if (hasSessionGoal) {
+          _sessionSolvedCount++;
+        }
         _activePuzzleMoveId = puzzle.move.id;
         _pinnedPuzzleMoveId = null;
         _justSolvedPuzzle = puzzle;
@@ -797,6 +847,33 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
     _evalAttemptGeneration++;
     unawaited(HapticFeedback.selectionClick());
     if (_justSolvedPuzzle != null) {
+      final sessionLimit = ref.read(puzzleFilterProvider).sessionLimit;
+      if (sessionLimit != null &&
+          (_sessionSolvedCount >= sessionLimit || filteredPuzzles.isEmpty)) {
+        setState(() {
+          _sessionCompleted = true;
+          _justSolvedPuzzle = null;
+          _pinnedPuzzleMoveId = null;
+          _activePuzzleMoveId = null;
+          _autoReplayedMoveId = null;
+          _puzzleStatus = _PuzzleStatus.waiting;
+          _acceptedAlternateSan = null;
+          _lastAttemptWasGameBlunder = false;
+          _lastAttemptEngineBusy = false;
+          _lastRefutationSan = null;
+          _lastRefutationUci = null;
+          _hintStep = 0;
+          _attemptCount = 0;
+          _hintsUsedCount = 0;
+          _replayPhase = _ReplayPhase.none;
+          _replayPunishmentSan = null;
+          _puzzleBoardFen = null;
+          _puzzleLastMoveUci = null;
+          _clearPvState();
+          _isDraggingBoard = false;
+        });
+        return;
+      }
       final nextIndex = filteredPuzzles.isEmpty
           ? 0
           : safeIndex.clamp(0, filteredPuzzles.length - 1);
@@ -859,11 +936,14 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
     unawaited(HapticFeedback.selectionClick());
     ref.read(learningMotifFilterProvider.notifier).state = null;
     ref.read(learningEcoFilterProvider.notifier).state = null;
+    ref.read(puzzleFilterProvider.notifier).state =
+        const PuzzleFilterCriteria();
     await ref.read(appDatabaseProvider).requeuePuzzleKeepStreak(puzzle.move.id);
     if (!mounted) return;
     setState(() {
       _activeTab = _LearningTab.unsolved;
-      _activeFilter = _PuzzleFilter.all;
+      _sessionSolvedCount = 0;
+      _sessionCompleted = false;
       _pinnedPuzzleMoveId = puzzle.move.id;
       _justSolvedPuzzle = null;
       _activePuzzleMoveId = puzzle.move.id;
@@ -904,11 +984,17 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
         _resetForExternalDrillChange();
       }
     });
+    ref.listen<PuzzleFilterCriteria>(puzzleFilterProvider, (previous, next) {
+      if (previous != next) {
+        _resetForFilterCriteriaChange();
+      }
+    });
 
     final activeUsername = ref.watch(activeUsernameProvider);
     final summaryAsync = ref.watch(insightsSummaryProvider);
     final motifFilter = ref.watch(learningMotifFilterProvider);
     final ecoFilter = ref.watch(learningEcoFilterProvider);
+    final filterCriteria = ref.watch(puzzleFilterProvider);
     final realizer = ref.watch(templateRealizerProvider).valueOrNull;
     final voiceState = ref.watch(voiceCoachProvider);
     final voiceController = ref.read(voiceCoachProvider.notifier);
@@ -1094,15 +1180,48 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
               }
 
               final unsolvedPuzzles = summary.puzzles;
-              final filteredPuzzles = _applyFilter(
+              final drillFiltered = _applyDrillFilters(
                 unsolvedPuzzles,
                 motifFilter: motifFilter,
                 ecoFilter: ecoFilter,
               );
+              final unboundedMatches = applyPuzzleFilter(
+                drillFiltered,
+                filterCriteria.copyWith(clearSessionLimit: true),
+              );
+              final sessionLimit = filterCriteria.sessionLimit;
+              final List<MistakePuzzle> filteredPuzzles;
+              final int sessionTotal;
+              final int sessionDisplayIndex;
+              if (sessionLimit != null && sessionLimit > 0) {
+                final remainingSlots =
+                    math.max(0, sessionLimit - _sessionSolvedCount);
+                filteredPuzzles = remainingSlots > 0
+                    ? unboundedMatches.take(remainingSlots).toList()
+                    : const <MistakePuzzle>[];
+                sessionTotal = math.min(
+                  sessionLimit,
+                  unboundedMatches.length + _sessionSolvedCount,
+                );
+                sessionDisplayIndex = sessionTotal == 0
+                    ? 0
+                    : (_justSolvedPuzzle != null
+                        ? math.min(_sessionSolvedCount, sessionTotal)
+                        : math.min(_sessionSolvedCount + 1, sessionTotal));
+              } else {
+                filteredPuzzles = unboundedMatches;
+                sessionTotal = 0;
+                sessionDisplayIndex = 0;
+              }
               final solvedPuzzles = summary.solvedPuzzles;
               final hasActiveDrillFilter =
                   (motifFilter != null && motifFilter.trim().isNotEmpty) ||
                       (ecoFilter != null && ecoFilter.trim().isNotEmpty);
+              final isSessionCompleted = _sessionCompleted ||
+                  (sessionLimit != null &&
+                      _justSolvedPuzzle == null &&
+                      _sessionSolvedCount > 0 &&
+                      filteredPuzzles.isEmpty);
 
               int safeIndex = filteredPuzzles.isEmpty
                   ? 0
@@ -1115,8 +1234,12 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                 }
               }
 
-              final MistakePuzzle? currentPuzzle = _justSolvedPuzzle ??
-                  (filteredPuzzles.isEmpty ? null : filteredPuzzles[safeIndex]);
+              final MistakePuzzle? currentPuzzle = isSessionCompleted
+                  ? null
+                  : (_justSolvedPuzzle ??
+                      (filteredPuzzles.isEmpty
+                          ? null
+                          : filteredPuzzles[safeIndex]));
               final bool isSamePuzzle = currentPuzzle != null &&
                   _activePuzzleMoveId == currentPuzzle.move.id;
               final _PuzzleStatus effectiveStatus = _justSolvedPuzzle != null
@@ -1253,14 +1376,20 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                       ),
                       if (_activeTab == _LearningTab.unsolved &&
                           (unsolvedPuzzles.isNotEmpty ||
-                              hasActiveDrillFilter)) ...[
+                              hasActiveDrillFilter ||
+                              filterCriteria.hasCustomFilters)) ...[
                         const SizedBox(height: 8),
                         Padding(
                           padding:
                               EdgeInsets.symmetric(horizontal: horizontalInset),
                           child: _PuzzleFilterStrip(
-                            activeFilter: _activeFilter,
-                            onSelect: _selectFilter,
+                            criteria: filterCriteria,
+                            sessionCurrent: sessionDisplayIndex,
+                            sessionTotal: sessionTotal,
+                            onOpenFilterSheet: () =>
+                                unawaited(_openFilterSheet(unsolvedPuzzles)),
+                            onUpdateCriteria: _updateFilterCriteria,
+                            onSelectSeverity: _selectSeverity,
                             leadingChip: hasActiveDrillFilter
                                 ? _ActiveDrillFilterBar(
                                     motifFilter: motifFilter,
@@ -1278,6 +1407,12 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                           puzzles: filteredPuzzles,
                           currentPuzzle: currentPuzzle,
                           isJustSolved: _justSolvedPuzzle != null,
+                          isLastInSession: _justSolvedPuzzle != null &&
+                              (filteredPuzzles.isEmpty ||
+                                  (sessionLimit != null &&
+                                      _sessionSolvedCount >= sessionLimit)),
+                          sessionCompleted: isSessionCompleted,
+                          sessionSolvedCount: _sessionSolvedCount,
                           replayPhase: effectiveReplayPhase,
                           replayPunishmentSan: effectivePunishmentSan,
                           status: effectiveStatus,
@@ -1389,10 +1524,8 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                           onPvNext: () => _stepPv(1),
                           onNextPuzzle: () =>
                               _advancePuzzle(filteredPuzzles, safeIndex),
-                          onClearFilter: () {
-                            _clearDrillFilters();
-                            _selectFilter(_PuzzleFilter.all);
-                          },
+                          onRestartSession: _restartSession,
+                          onClearFilter: _clearAllFilters,
                           onViewSolved: () {
                             _cancelReplayTimers();
                             unawaited(HapticFeedback.selectionClick());
@@ -1504,18 +1637,30 @@ class _ActiveDrillFilterBar extends StatelessWidget {
 
 class _PuzzleFilterStrip extends StatelessWidget {
   const _PuzzleFilterStrip({
-    required this.activeFilter,
-    required this.onSelect,
+    required this.criteria,
+    required this.sessionCurrent,
+    required this.sessionTotal,
+    required this.onOpenFilterSheet,
+    required this.onUpdateCriteria,
+    required this.onSelectSeverity,
     this.leadingChip,
   });
 
-  final _PuzzleFilter activeFilter;
-  final ValueChanged<_PuzzleFilter> onSelect;
+  final PuzzleFilterCriteria criteria;
+  final int sessionCurrent;
+  final int sessionTotal;
+  final VoidCallback onOpenFilterSheet;
+  final ValueChanged<PuzzleFilterCriteria> onUpdateCriteria;
+  final ValueChanged<PuzzleSeverityFilter> onSelectSeverity;
   final Widget? leadingChip;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final activeCount = criteria.activeFilterCount;
+    final hasOpening =
+        criteria.openingName != null && criteria.openingName!.trim().isNotEmpty;
+
     return ShaderMask(
       shaderCallback: (bounds) => const LinearGradient(
         begin: Alignment.centerLeft,
@@ -1530,20 +1675,210 @@ class _PuzzleFilterStrip extends StatelessWidget {
         padding: const EdgeInsets.only(right: 16),
         child: Row(
           children: [
+            _CustomFilterButton(
+              activeCount: activeCount,
+              palette: palette,
+              onTap: onOpenFilterSheet,
+            ),
+            const SizedBox(width: 6),
+            for (final motif in criteria.motifs) ...[
+              _RemovableFilterPill(
+                key: Key('active_motif_pill_$motif'),
+                label: formatPuzzleMotifLabel(motif),
+                palette: palette,
+                accentColor: palette.emerald,
+                textColor: palette.emeraldLight,
+                onRemove: () {
+                  final nextMotifs = Set<String>.of(criteria.motifs)
+                    ..remove(motif);
+                  onUpdateCriteria(criteria.copyWith(motifs: nextMotifs));
+                },
+              ),
+              const SizedBox(width: 6),
+            ],
+            if (criteria.phase != PuzzlePhaseFilter.all) ...[
+              _RemovableFilterPill(
+                key: const Key('active_phase_pill'),
+                label: criteria.phase.label,
+                palette: palette,
+                onRemove: () => onUpdateCriteria(
+                  criteria.copyWith(phase: PuzzlePhaseFilter.all),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            if (criteria.side != PuzzleSideFilter.all) ...[
+              _RemovableFilterPill(
+                key: const Key('active_side_pill'),
+                label: criteria.side.label,
+                palette: palette,
+                onRemove: () => onUpdateCriteria(
+                  criteria.copyWith(side: PuzzleSideFilter.all),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            if (hasOpening) ...[
+              _RemovableFilterPill(
+                key: const Key('active_opening_pill'),
+                label: criteria.openingName!.trim(),
+                palette: palette,
+                onRemove: () => onUpdateCriteria(
+                  criteria.copyWith(clearOpeningName: true),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            if (criteria.sessionLimit != null && sessionTotal > 0) ...[
+              _RemovableFilterPill(
+                key: const Key('puzzle_session_progress_badge'),
+                label: 'Session $sessionCurrent / $sessionTotal',
+                palette: palette,
+                accentColor: palette.sky,
+                textColor: palette.sky,
+                onRemove: () => onUpdateCriteria(
+                  criteria.copyWith(clearSessionLimit: true),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
             if (leadingChip != null) ...[
               leadingChip!,
               const SizedBox(width: 6),
             ],
-            for (var i = 0; i < _PuzzleFilter.values.length; i++) ...[
+            for (var i = 0; i < PuzzleSeverityFilter.values.length; i++) ...[
               if (i > 0) const SizedBox(width: 6),
               _FilterChipPill(
-                key: Key('puzzle_filter_${_PuzzleFilter.values[i].name}'),
-                label: _PuzzleFilter.values[i].label,
-                selected: activeFilter == _PuzzleFilter.values[i],
+                key: Key(
+                  'puzzle_filter_${PuzzleSeverityFilter.values[i].name}',
+                ),
+                label: PuzzleSeverityFilter.values[i].label,
+                selected: criteria.severity == PuzzleSeverityFilter.values[i],
                 palette: palette,
-                onTap: () => onSelect(_PuzzleFilter.values[i]),
+                onTap: () => onSelectSeverity(PuzzleSeverityFilter.values[i]),
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CustomFilterButton extends StatelessWidget {
+  const _CustomFilterButton({
+    required this.activeCount,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final int activeCount;
+  final AppPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isActive = activeCount > 0;
+    return InkWell(
+      key: const Key('puzzle_custom_filter_button'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 40),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: isActive
+              ? palette.emerald.withValues(alpha: 0.2)
+              : palette.surface,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: isActive ? palette.emerald : palette.border,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.tune_rounded,
+              size: 15,
+              color: isActive ? palette.emeraldLight : palette.textSubtle,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              isActive ? 'Filter · $activeCount' : 'Filter',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: isActive ? palette.emeraldLight : palette.textSubtle,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RemovableFilterPill extends StatelessWidget {
+  const _RemovableFilterPill({
+    super.key,
+    required this.label,
+    required this.palette,
+    required this.onRemove,
+    this.accentColor,
+    this.textColor,
+  });
+
+  final String label;
+  final AppPalette palette;
+  final VoidCallback onRemove;
+  final Color? accentColor;
+  final Color? textColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = accentColor != null
+        ? accentColor!.withValues(alpha: 0.16)
+        : palette.surface;
+    final border = accentColor != null
+        ? accentColor!.withValues(alpha: 0.5)
+        : palette.border;
+    final fg = textColor ?? palette.textSubtle;
+
+    return InkWell(
+      onTap: onRemove,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 40),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 160),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                ),
+              ),
+            ),
+            const SizedBox(width: 5),
+            Icon(
+              Icons.close_rounded,
+              size: 14,
+              color: fg,
+            ),
           ],
         ),
       ),
@@ -2020,6 +2355,9 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
     required this.puzzles,
     required this.currentPuzzle,
     required this.isJustSolved,
+    required this.isLastInSession,
+    required this.sessionCompleted,
+    required this.sessionSolvedCount,
     required this.replayPhase,
     required this.replayPunishmentSan,
     required this.status,
@@ -2059,6 +2397,7 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
     required this.onPvPrev,
     required this.onPvNext,
     required this.onNextPuzzle,
+    required this.onRestartSession,
     required this.onClearFilter,
     required this.onViewSolved,
   });
@@ -2066,6 +2405,9 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
   final List<MistakePuzzle> puzzles;
   final MistakePuzzle? currentPuzzle;
   final bool isJustSolved;
+  final bool isLastInSession;
+  final bool sessionCompleted;
+  final int sessionSolvedCount;
   final _ReplayPhase replayPhase;
   final String? replayPunishmentSan;
   final _PuzzleStatus status;
@@ -2105,6 +2447,7 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
   final VoidCallback onPvPrev;
   final VoidCallback onPvNext;
   final VoidCallback onNextPuzzle;
+  final VoidCallback onRestartSession;
   final VoidCallback onClearFilter;
   final VoidCallback onViewSolved;
 
@@ -2113,7 +2456,92 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
     final palette = AppPalette.of(context);
 
     Widget content;
-    if (currentPuzzle == null) {
+    if (sessionCompleted) {
+      content = Padding(
+        padding: EdgeInsets.symmetric(horizontal: isCompact ? 12 : 0),
+        child: Container(
+          key: const Key('puzzle_session_complete_banner'),
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+          decoration: BoxDecoration(
+            color: palette.emeraldDarkBg.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: palette.emerald.withValues(alpha: 0.55)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: palette.emerald.withValues(alpha: 0.2),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.emoji_events_rounded,
+                  size: 26,
+                  color: palette.emeraldLight,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Session Complete!',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: palette.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'You solved $sessionSolvedCount ${sessionSolvedCount == 1 ? 'puzzle' : 'puzzles'} in this focused practice session.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: palette.emeraldText,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    key: const Key('session_restart_button'),
+                    onPressed: onRestartSession,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: palette.emerald,
+                      foregroundColor: const Color(0xFF022C22),
+                      minimumSize: const Size(48, 44),
+                    ),
+                    icon: const Icon(Icons.replay_rounded, size: 17),
+                    label: const Text(
+                      'Start Another Session',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  OutlinedButton(
+                    key: const Key('session_clear_filters_button'),
+                    onPressed: onClearFilter,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: palette.textSubtle,
+                      side: BorderSide(color: palette.border),
+                      minimumSize: const Size(48, 44),
+                    ),
+                    child: const Text(
+                      'Clear Filters',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    } else if (currentPuzzle == null) {
       content = Padding(
         padding: EdgeInsets.symmetric(horizontal: isCompact ? 12 : 0),
         child: Container(
@@ -2275,7 +2703,7 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
               pvTotalSteps: pvTotalSteps,
               pvCurrentSan: pvCurrentSan,
               hasMorePuzzles: isJustSolved ? true : puzzles.length > 1,
-              isLastSolved: isJustSolved && puzzles.isEmpty,
+              isLastSolved: isLastInSession,
               realizer: realizer,
               voiceStatus: voiceStatus,
               onSpeakExplanation: onSpeakExplanation,
