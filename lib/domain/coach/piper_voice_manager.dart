@@ -71,7 +71,7 @@ class PiperVoiceManager {
   static const String tokensFileName = 'tokens.txt';
   static const String espeakDataDirName = 'espeak-ng-data';
   static const String downloadUrl =
-      'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-hfc_female-medium.tar.bz2';
+      'https://github.com/Denys1209/chess-analyzer/releases/download/voice-assets-v1/vits-piper-en_US-hfc_female-medium-int8-en.tar.bz2';
 
   final http.Client? _httpClient;
   final Future<Directory> Function() _documentsDirectoryProvider;

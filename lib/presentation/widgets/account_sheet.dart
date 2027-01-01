@@ -327,7 +327,7 @@ class _VoiceCoachSettingsSection extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                       ),
                       child: const Text(
-                        'Download (~83 MB)',
+                        'Download (~14 MB)',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,

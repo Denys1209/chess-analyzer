@@ -1649,7 +1649,7 @@ class _VoiceDownloadBanner extends StatelessWidget {
                       ? 'Extracting Piper Voice...'
                       : isDownloading
                           ? 'Downloading Piper Voice... $pct%'
-                          : 'Download Piper Voice (en_US-hfc_female-medium · ~83 MB)',
+                          : 'Download Piper Voice (en_US-hfc_female-medium · ~14 MB)',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
