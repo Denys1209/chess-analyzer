@@ -204,7 +204,7 @@ void main() {
       // Zero-scroll cleanup: no redundant Personal Mistake Puzzles title or duplicate pills.
       expect(find.byKey(const Key('mistake_puzzle_section')), findsOneWidget);
       expect(find.text('Personal Mistake Puzzles'), findsNothing);
-      expect(find.text('To Solve (2)'), findsOneWidget);
+      expect(find.text('Puzzles (2)'), findsOneWidget);
       expect(find.text('Solved (0)'), findsOneWidget);
       expect(find.text('Today: 0 / 5'), findsOneWidget);
 
@@ -292,7 +292,7 @@ void main() {
       await tester.tap(find.byKey(const Key('puzzle_next_button')));
       await tester.pumpAndSettle();
 
-      expect(find.text('To Solve (1)'), findsOneWidget);
+      expect(find.text('Puzzles (1)'), findsOneWidget);
       expect(find.text('Solved (1)'), findsOneWidget);
       expect(find.text('✕ Miss'), findsOneWidget);
 
@@ -449,7 +449,7 @@ void main() {
       // Switch back to hikaru -> hikaru's puzzle stays solved in SQLite and does NOT reappear in To Solve!
       container.read(activeUsernameProvider.notifier).state = 'hikaru';
       await tester.pumpAndSettle();
-      expect(find.text('To Solve (0)'), findsOneWidget);
+      expect(find.text('Puzzles (0)'), findsOneWidget);
       expect(find.text('Solved (1)'), findsOneWidget);
       expect(find.byKey(const Key('puzzle_empty_state')), findsOneWidget);
       expect(find.textContaining('All puzzles solved!'), findsOneWidget);
@@ -876,7 +876,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Must land directly on the exact h3 puzzle, NOT reset to puzzle 0 (a3)!
-      expect(find.text('To Solve (2)'), findsOneWidget);
+      expect(find.text('Puzzles (2)'), findsOneWidget);
       expect(find.text('vs Carlsen'), findsOneWidget);
       expect(find.text('Played: h3'), findsOneWidget);
 

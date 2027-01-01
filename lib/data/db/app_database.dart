@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
 
 import '../../domain/models/insights_models.dart';
+import '../../domain/models/opening_models.dart';
 import 'db_connection.dart';
 
 part 'app_database.g.dart';
@@ -81,7 +83,25 @@ class SolvedPuzzles extends Table {
   Set<Column> get primaryKey => {moveId};
 }
 
-@DriftDatabase(tables: [Games, Moves, AppSettings, SolvedPuzzles])
+/// Tracks user progress and drill mastery across offline opening lines.
+@DataClassName('OpeningProgressData')
+class OpeningProgress extends Table {
+  TextColumn get lineId => text()();
+  TextColumn get username => text()();
+  IntColumn get completedSteps => integer().withDefault(const Constant(0))();
+  IntColumn get totalSteps => integer().withDefault(const Constant(0))();
+  IntColumn get drillAttempts => integer().withDefault(const Constant(0))();
+  IntColumn get drillClears => integer().withDefault(const Constant(0))();
+  RealColumn get bestAccuracy => real().withDefault(const Constant(0.0))();
+  IntColumn get lastPracticedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {username, lineId};
+}
+
+@DriftDatabase(
+  tables: [Games, Moves, AppSettings, SolvedPuzzles, OpeningProgress],
+)
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
       : super(executor ?? openDatabaseConnection());
@@ -89,7 +109,7 @@ class AppDatabase extends _$AppDatabase {
   static const String lastUsernameSettingKey = 'last_username';
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   Future<void> _createIndexes() async {
     await customStatement(
@@ -100,6 +120,9 @@ class AppDatabase extends _$AppDatabase {
     );
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_solved_puzzles_user_at ON solved_puzzles (username, solved_at DESC)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_opening_progress_user ON opening_progress (username, last_practiced_at DESC)',
     );
   }
 
@@ -129,6 +152,9 @@ class AppDatabase extends _$AppDatabase {
             await customStatement(
               'ALTER TABLE solved_puzzles ADD COLUMN next_review_at INTEGER NULL',
             );
+          }
+          if (from < 5) {
+            await m.createTable(openingProgress);
           }
           await _createIndexes();
         },
@@ -924,5 +950,144 @@ class AppDatabase extends _$AppDatabase {
     ).watch().asyncMap(
           (_) => getInsightsSummary(normalized, puzzleLimit: puzzleLimit),
         );
+  }
+
+  /// Watches all saved opening training progress rows for [username], most
+  /// recently practiced first.
+  Stream<List<OpeningProgressData>> watchOpeningProgress(String username) {
+    final normalized = username.trim().toLowerCase();
+    if (normalized.isEmpty) {
+      return Stream.value(const <OpeningProgressData>[]);
+    }
+    return (select(openingProgress)
+          ..where((tbl) => tbl.username.equals(normalized))
+          ..orderBy([(tbl) => OrderingTerm.desc(tbl.lastPracticedAt)]))
+        .watch();
+  }
+
+  /// Upserts opening training progress for ([username], [lineId]) in SQLite.
+  Future<void> recordOpeningPractice({
+    required String username,
+    required String lineId,
+    required int completedSteps,
+    required int totalSteps,
+    required bool drillCleared,
+    required double accuracy,
+    bool isDrillAttempt = false,
+    int? practicedAt,
+  }) async {
+    final normalizedUser = username.trim().toLowerCase();
+    final normalizedLineId = lineId.trim();
+    if (normalizedUser.isEmpty || normalizedLineId.isEmpty) return;
+
+    final existing = await (select(openingProgress)
+          ..where(
+            (tbl) =>
+                tbl.username.equals(normalizedUser) &
+                tbl.lineId.equals(normalizedLineId),
+          ))
+        .getSingleOrNull();
+
+    final safeTotal =
+        totalSteps > 0 ? totalSteps : (existing?.totalSteps ?? 0);
+    final clampedCompleted =
+        safeTotal > 0 ? completedSteps.clamp(0, safeTotal) : completedSteps;
+    final nextCompleted = math.max(
+      existing?.completedSteps ?? 0,
+      clampedCompleted,
+    );
+    final countAttempt = drillCleared || isDrillAttempt;
+    final nextAttempts =
+        (existing?.drillAttempts ?? 0) + (countAttempt ? 1 : 0);
+    final nextClears =
+        (existing?.drillClears ?? 0) + (drillCleared ? 1 : 0);
+    final nextBestAccuracy = math.max(
+      existing?.bestAccuracy ?? 0.0,
+      accuracy.clamp(0.0, 100.0),
+    );
+    final ts = practicedAt ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+    await into(openingProgress).insertOnConflictUpdate(
+      OpeningProgressCompanion.insert(
+        lineId: normalizedLineId,
+        username: normalizedUser,
+        completedSteps: Value(nextCompleted),
+        totalSteps: Value(safeTotal),
+        drillAttempts: Value(nextAttempts),
+        drillClears: Value(nextClears),
+        bestAccuracy: Value(nextBestAccuracy),
+        lastPracticedAt: ts,
+      ),
+    );
+  }
+
+  /// Identifies the user's biggest opening leak across analyzed games in
+  /// opening plies (`1..20`), preferring openings played at least twice.
+  Future<OpeningLeakSummary?> getTopOpeningLeak(String username) async {
+    final normalized = username.trim().toLowerCase();
+    if (normalized.isEmpty) return null;
+
+    final rows = await customSelect(
+      '''
+      SELECT
+        COALESCE(NULLIF(TRIM(g.eco_code), ''), 'Unknown') AS eco_code,
+        COALESCE(MAX(NULLIF(TRIM(g.opening_name), '')), 'Unknown Opening') AS opening_name,
+        COUNT(DISTINCT g.id) AS game_count,
+        SUM(CASE WHEN m.classification = 'blunder' THEN 1 ELSE 0 END) AS blunder_count,
+        SUM(CASE WHEN m.classification IN ('mistake', 'miss') THEN 1 ELSE 0 END) AS mistake_count,
+        COUNT(m.id) AS opening_move_count,
+        AVG(m.move_accuracy) AS avg_opening_accuracy,
+        SUM(CASE WHEN LOWER(g.user_color) = 'white' THEN 1 ELSE 0 END) AS white_moves,
+        SUM(CASE WHEN LOWER(g.user_color) = 'black' THEN 1 ELSE 0 END) AS black_moves
+      FROM games g
+      INNER JOIN moves m
+        ON m.game_id = g.id
+        AND m.ply <= 20
+        AND (
+          (LOWER(g.user_color) = 'white' AND (m.ply % 2) = 1)
+          OR
+          (LOWER(g.user_color) = 'black' AND (m.ply % 2) = 0)
+        )
+      WHERE g.username = ?
+        AND g.analysis_status = 'done'
+      GROUP BY COALESCE(NULLIF(TRIM(g.eco_code), ''), 'Unknown')
+      HAVING COUNT(m.id) > 0
+      ORDER BY
+        CASE WHEN COUNT(DISTINCT g.id) >= 2 THEN 0 ELSE 1 END ASC,
+        (
+          CAST(
+            SUM(CASE WHEN m.classification = 'blunder' THEN 2 WHEN m.classification IN ('mistake', 'miss') THEN 1 ELSE 0 END)
+            AS REAL
+          ) / COUNT(m.id)
+        ) DESC,
+        AVG(m.move_accuracy) ASC,
+        SUM(CASE WHEN m.classification = 'blunder' THEN 1 ELSE 0 END) DESC,
+        COUNT(DISTINCT g.id) DESC,
+        eco_code ASC
+      LIMIT 1
+      ''',
+      variables: [Variable.withString(normalized)],
+      readsFrom: {games, moves},
+    ).get();
+
+    if (rows.isEmpty) return null;
+    final row = rows.first;
+    final whiteMoves = row.readNullable<int>('white_moves') ?? 0;
+    final blackMoves = row.readNullable<int>('black_moves') ?? 0;
+    final String? dominantColor = whiteMoves == blackMoves
+        ? null
+        : (whiteMoves > blackMoves ? 'white' : 'black');
+
+    return OpeningLeakSummary(
+      openingName: row.read<String>('opening_name'),
+      ecoCode: row.read<String>('eco_code'),
+      gameCount: row.readNullable<int>('game_count') ?? 0,
+      blunderCount: row.readNullable<int>('blunder_count') ?? 0,
+      mistakeCount: row.readNullable<int>('mistake_count') ?? 0,
+      avgOpeningAccuracy:
+          (row.readNullable<double>('avg_opening_accuracy') ?? 0.0)
+              .clamp(0.0, 100.0),
+      userColor: dominantColor,
+    );
   }
 }

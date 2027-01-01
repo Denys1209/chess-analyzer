@@ -391,7 +391,7 @@ void main() {
       // Schema version upgraded to 4.
       final versionRow =
           await migratedDb.customSelect('PRAGMA user_version').getSingle();
-      expect(versionRow.read<int>('user_version'), 4);
+      expect(versionRow.read<int>('user_version'), 5);
 
       // app_settings table created and usable.
       await migratedDb.setLastUsername('Hikaru');
@@ -607,7 +607,7 @@ void main() {
 
       final versionRow =
           await migratedDb.customSelect('PRAGMA user_version').getSingle();
-      expect(versionRow.read<int>('user_version'), 4);
+      expect(versionRow.read<int>('user_version'), 5);
 
       final solvedRows = await migratedDb.select(migratedDb.solvedPuzzles).get();
       expect(solvedRows, hasLength(1));
