@@ -13,6 +13,7 @@ import '../../domain/models/insights_models.dart';
 import '../../domain/models/motif_fact.dart';
 import '../../domain/models/move_classification.dart';
 import '../providers/app_providers.dart';
+import '../providers/voice_coach_provider.dart';
 import '../theme/app_palette.dart';
 import '../widgets/account_sheet.dart';
 import '../widgets/classification_style.dart';
@@ -215,6 +216,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   Timer? _replayDelayTimer;
   Timer? _replayPunishmentTimer;
   int _evalAttemptGeneration = 0;
+  VoiceCoachController? _voiceController;
 
   String? _cachedLegalMovesFen;
   Map<String, Set<String>> _cachedLegalMoves = const <String, Set<String>>{};
@@ -230,10 +232,17 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _voiceController = ref.read(voiceCoachProvider.notifier);
+  }
+
+  @override
   void didUpdateWidget(covariant LearningScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isActiveTab && !widget.isActiveTab) {
       _cancelReplayTimers();
+      unawaited(_voiceController?.stop());
       if (_replayPhase != _ReplayPhase.none) {
         _replayPhase = _ReplayPhase.none;
         _replayPunishmentSan = null;
@@ -244,6 +253,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   @override
   void dispose() {
     _cancelReplayTimers();
+    unawaited(_voiceController?.stop());
     super.dispose();
   }
 
@@ -264,6 +274,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
 
   void _resetPuzzleState() {
     _cancelReplayTimers();
+    unawaited(_voiceController?.stop());
     _evalAttemptGeneration++;
     _activeFilter = _PuzzleFilter.all;
     _currentPuzzleIndex = 0;
@@ -290,6 +301,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
 
   void _resetForExternalDrillChange() {
     _cancelReplayTimers();
+    unawaited(_voiceController?.stop());
     _evalAttemptGeneration++;
     setState(() {
       _activeTab = _LearningTab.unsolved;
@@ -372,6 +384,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   void _selectFilter(_PuzzleFilter filter) {
     if (filter == _activeFilter) return;
     _cancelReplayTimers();
+    unawaited(_voiceController?.stop());
     _evalAttemptGeneration++;
     unawaited(HapticFeedback.selectionClick());
     setState(() {
@@ -668,6 +681,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
 
   void _retryCurrentPuzzle(MistakePuzzle puzzle) {
     _cancelReplayTimers();
+    unawaited(_voiceController?.stop());
     _evalAttemptGeneration++;
     unawaited(HapticFeedback.selectionClick());
     setState(() {
@@ -777,6 +791,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
 
   void _advancePuzzle(List<MistakePuzzle> filteredPuzzles, int safeIndex) {
     _cancelReplayTimers();
+    unawaited(_voiceController?.stop());
     _evalAttemptGeneration++;
     unawaited(HapticFeedback.selectionClick());
     if (_justSolvedPuzzle != null) {
@@ -893,6 +908,9 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
     final motifFilter = ref.watch(learningMotifFilterProvider);
     final ecoFilter = ref.watch(learningEcoFilterProvider);
     final realizer = ref.watch(templateRealizerProvider).valueOrNull;
+    final voiceState = ref.watch(voiceCoachProvider);
+    final voiceController = ref.read(voiceCoachProvider.notifier);
+    _voiceController = voiceController;
     final loadedSummary = summaryAsync.valueOrNull;
     final hasLoadedData = loadedSummary != null && !loadedSummary.isEmpty;
     final solvedTodayCount = loadedSummary?.solvedTodayCount ?? 0;
@@ -1188,6 +1206,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                           onSelect: (tab) {
                             if (tab == _activeTab) return;
                             _cancelReplayTimers();
+                            unawaited(_voiceController?.stop());
                             unawaited(HapticFeedback.selectionClick());
                             setState(() {
                               _activeTab = tab;
@@ -1254,6 +1273,31 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                           isCompact: isCompact,
                           isWide: isWide,
                           realizer: realizer,
+                          voiceStatus: voiceState.status,
+                          onSpeakExplanation: (text) {
+                            if (voiceState.isActiveSpeech) {
+                              unawaited(voiceController.stop());
+                            } else if (!voiceState.isInstalled &&
+                                !voiceState.isBusyDownload) {
+                              ScaffoldMessenger.of(context)
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  SnackBar(
+                                    content: const Text(
+                                      'Download Piper Voice (~83 MB) to hear Coach explanations.',
+                                    ),
+                                    action: SnackBarAction(
+                                      label: 'Download',
+                                      onPressed: () => unawaited(
+                                        voiceController.downloadVoice(),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                            } else {
+                              unawaited(voiceController.speak(text));
+                            }
+                          },
                           onBoardPointerDown: () {
                             if (!_isDraggingBoard) {
                               setState(() => _isDraggingBoard = true);
@@ -1955,6 +1999,8 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
     required this.isCompact,
     required this.isWide,
     required this.realizer,
+    required this.voiceStatus,
+    required this.onSpeakExplanation,
     required this.onBoardPointerDown,
     required this.onBoardPointerEnd,
     required this.onMovePlayed,
@@ -1999,6 +2045,8 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
   final bool isCompact;
   final bool isWide;
   final TemplateRealizer? realizer;
+  final VoiceCoachStatus voiceStatus;
+  final ValueChanged<String> onSpeakExplanation;
   final VoidCallback onBoardPointerDown;
   final VoidCallback onBoardPointerEnd;
   final ValueChanged<String>? onMovePlayed;
@@ -2184,6 +2232,8 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
               hasMorePuzzles: isJustSolved ? true : puzzles.length > 1,
               isLastSolved: isJustSolved && puzzles.isEmpty,
               realizer: realizer,
+              voiceStatus: voiceStatus,
+              onSpeakExplanation: onSpeakExplanation,
               onReplayMistake: onReplayMistake,
               onHint: onHint,
               onShowSolution: onShowSolution,
@@ -2259,6 +2309,8 @@ class _PuzzleDetailsPanel extends StatelessWidget {
     required this.hasMorePuzzles,
     required this.isLastSolved,
     required this.realizer,
+    required this.voiceStatus,
+    required this.onSpeakExplanation,
     required this.onReplayMistake,
     required this.onHint,
     required this.onShowSolution,
@@ -2288,6 +2340,8 @@ class _PuzzleDetailsPanel extends StatelessWidget {
   final bool hasMorePuzzles;
   final bool isLastSolved;
   final TemplateRealizer? realizer;
+  final VoiceCoachStatus voiceStatus;
+  final ValueChanged<String> onSpeakExplanation;
   final VoidCallback? onReplayMistake;
   final VoidCallback? onHint;
   final VoidCallback? onShowSolution;
@@ -2602,12 +2656,49 @@ class _PuzzleDetailsPanel extends StatelessWidget {
                       color: palette.emeraldLight,
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      'Coach Explanation',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: palette.emeraldLight,
+                    Expanded(
+                      child: Text(
+                        'Coach Explanation',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: palette.emeraldLight,
+                        ),
+                      ),
+                    ),
+                    Tooltip(
+                      message: voiceStatus == VoiceCoachStatus.speaking
+                          ? 'Stop Coach voice'
+                          : 'Read Coach explanation aloud',
+                      child: IconButton(
+                        key: const Key('puzzle_speak_button'),
+                        onPressed: () => onSpeakExplanation(explanation),
+                        constraints: const BoxConstraints(
+                          minWidth: 44,
+                          minHeight: 44,
+                        ),
+                        padding: EdgeInsets.zero,
+                        visualDensity: VisualDensity.compact,
+                        icon: (voiceStatus == VoiceCoachStatus.synthesizing ||
+                                voiceStatus == VoiceCoachStatus.downloading ||
+                                voiceStatus == VoiceCoachStatus.extracting)
+                            ? SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: palette.emeraldLight,
+                                ),
+                              )
+                            : Icon(
+                                voiceStatus == VoiceCoachStatus.speaking
+                                    ? Icons.stop_circle_rounded
+                                    : Icons.volume_up_rounded,
+                                size: 19,
+                                color: voiceStatus == VoiceCoachStatus.speaking
+                                    ? palette.emeraldLight
+                                    : palette.textMuted,
+                              ),
                       ),
                     ),
                   ],
