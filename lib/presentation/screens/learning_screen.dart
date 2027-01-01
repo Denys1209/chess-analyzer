@@ -1200,21 +1200,8 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                         ),
                       ),
                       if (_activeTab == _LearningTab.unsolved &&
-                          hasActiveDrillFilter) ...[
-                        const SizedBox(height: 8),
-                        Padding(
-                          padding:
-                              EdgeInsets.symmetric(horizontal: horizontalInset),
-                          child: _ActiveDrillFilterBar(
-                            motifFilter: motifFilter,
-                            ecoFilter: ecoFilter,
-                            matchCount: filteredPuzzles.length,
-                            onClear: _clearDrillFilters,
-                          ),
-                        ),
-                      ],
-                      if (_activeTab == _LearningTab.unsolved &&
-                          unsolvedPuzzles.isNotEmpty) ...[
+                          (unsolvedPuzzles.isNotEmpty ||
+                              hasActiveDrillFilter)) ...[
                         const SizedBox(height: 8),
                         Padding(
                           padding:
@@ -1222,6 +1209,14 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                           child: _PuzzleFilterStrip(
                             activeFilter: _activeFilter,
                             onSelect: _selectFilter,
+                            leadingChip: hasActiveDrillFilter
+                                ? _ActiveDrillFilterBar(
+                                    motifFilter: motifFilter,
+                                    ecoFilter: ecoFilter,
+                                    matchCount: filteredPuzzles.length,
+                                    onClear: _clearDrillFilters,
+                                  )
+                                : null,
                           ),
                         ),
                       ],
@@ -1376,60 +1371,54 @@ class _ActiveDrillFilterBar extends StatelessWidget {
         ? 'Pattern: ${AppDatabase.formatMotifLabel(motifFilter!)}'
         : 'Opening: ${ecoFilter!.trim()}';
 
-    return Row(
-      children: [
-        Flexible(
-          child: Material(
-            color: palette.emerald.withValues(alpha: 0.16),
+    return Material(
+      color: palette.emerald.withValues(alpha: 0.16),
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        key: const Key('learning_active_drill_chip'),
+        onTap: onClear,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 40),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(999),
-            child: InkWell(
-              key: const Key('learning_active_drill_chip'),
-              onTap: onClear,
-              borderRadius: BorderRadius.circular(999),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 40),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: palette.emerald.withValues(alpha: 0.55),
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.filter_alt_rounded,
-                      size: 16,
-                      color: palette.emeraldLight,
-                    ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        '$label ($matchCount)',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: palette.emeraldText,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Icon(
-                      Icons.close_rounded,
-                      size: 16,
-                      color: palette.emeraldLight,
-                    ),
-                  ],
-                ),
-              ),
+            border: Border.all(
+              color: palette.emerald.withValues(alpha: 0.55),
             ),
           ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.filter_alt_rounded,
+                size: 16,
+                color: palette.emeraldLight,
+              ),
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 220),
+                child: Text(
+                  '$label ($matchCount)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: palette.emeraldText,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.close_rounded,
+                size: 16,
+                color: palette.emeraldLight,
+              ),
+            ],
+          ),
         ),
-      ],
+      ),
     );
   }
 }
@@ -1438,10 +1427,12 @@ class _PuzzleFilterStrip extends StatelessWidget {
   const _PuzzleFilterStrip({
     required this.activeFilter,
     required this.onSelect,
+    this.leadingChip,
   });
 
   final _PuzzleFilter activeFilter;
   final ValueChanged<_PuzzleFilter> onSelect;
+  final Widget? leadingChip;
 
   @override
   Widget build(BuildContext context) {
@@ -1460,6 +1451,10 @@ class _PuzzleFilterStrip extends StatelessWidget {
         padding: const EdgeInsets.only(right: 16),
         child: Row(
           children: [
+            if (leadingChip != null) ...[
+              leadingChip!,
+              const SizedBox(width: 6),
+            ],
             for (var i = 0; i < _PuzzleFilter.values.length; i++) ...[
               if (i > 0) const SizedBox(width: 6),
               _FilterChipPill(
@@ -2088,9 +2083,10 @@ class _PersonalPuzzleTrainerSection extends StatelessWidget {
                 ? math.max(220.0, availableHeight - 160.0)
                 : 460.0;
           } else {
-            final reservedChrome = hasActiveDrillFilter ? 360.0 : 312.0;
+            // Keep the board full-width on portrait phones even when a pattern
+            // or opening drill filter is active (chip is inline in the filter strip).
             maxBoardHeight = availableHeight.isFinite
-                ? math.max(220.0, availableHeight - reservedChrome)
+                ? math.max(280.0, availableHeight - 230.0)
                 : maxBoardWidth;
           }
           final boardSize =
