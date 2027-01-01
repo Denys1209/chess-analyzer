@@ -32,41 +32,40 @@ TemplateRealizer _testRealizer() {
 }
 
 void main() {
-  late AppDatabase db;
-  var dbClosed = false;
-
-  setUp(() {
-    dbClosed = false;
-    db = AppDatabase(NativeDatabase.memory());
-    addTearDown(() async {
-      if (!dbClosed) {
-        await (db.executor as DelegatedDatabase).delegate.close();
-      }
-    });
-  });
-
-  Future<void> disposeAndCloseDb(WidgetTester tester) async {
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 10));
-    await db.close();
-    dbClosed = true;
-  }
-
-  Widget buildInsightsApp({String username = 'hikaru'}) {
-    return ProviderScope(
-      overrides: [
-        appDatabaseProvider.overrideWithValue(db),
-        activeUsernameProvider.overrideWith((ref) => username),
-        templateRealizerProvider.overrideWith((ref) async => _testRealizer()),
-      ],
-      child: MaterialApp(
-        theme: ChessAnalyzerApp.buildDarkTheme(),
-        home: const InsightsScreen(),
-      ),
-    );
-  }
-
   group('InsightsScreen', () {
+    late AppDatabase db;
+    var dbClosed = false;
+
+    setUp(() {
+      dbClosed = false;
+      db = AppDatabase(NativeDatabase.memory());
+      addTearDown(() async {
+        if (!dbClosed) {
+          await (db.executor as DelegatedDatabase).delegate.close();
+        }
+      });
+    });
+
+    Future<void> disposeAndCloseDb(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
+      await db.close();
+      dbClosed = true;
+    }
+
+    Widget buildInsightsApp({String username = 'hikaru'}) {
+      return ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          activeUsernameProvider.overrideWith((ref) => username),
+          templateRealizerProvider.overrideWith((ref) async => _testRealizer()),
+        ],
+        child: MaterialApp(
+          theme: ChessAnalyzerApp.buildDarkTheme(),
+          home: const InsightsScreen(),
+        ),
+      );
+    }
     testWidgets('renders empty state when no analyzed games exist',
         (tester) async {
       await tester.pumpWidget(buildInsightsApp(username: 'hikaru'));
@@ -542,6 +541,181 @@ void main() {
       expect(find.byType(ReviewScreen), findsOneWidget);
 
       await disposeAndCloseDb(tester);
+    });
+
+    testWidgets(
+        'AccuracyTrendCard defaults to Smooth with toggle pill, switches to Raw, and keeps trend_game_preview_bar intact',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final accuracies = [40.0, 95.0, 35.0, 90.0, 50.0, 88.0];
+      await db.insertGamesIgnoreDuplicates([
+        for (var i = 0; i < accuracies.length; i++)
+          GamesCompanion.insert(
+            chesscomUrl: 'https://chess.com/game/smooth_$i',
+            username: 'hikaru',
+            userColor: 'white',
+            whitePlayer: 'Hikaru',
+            blackPlayer: 'Opp$i',
+            whiteRating: 3250,
+            blackRating: 3200,
+            result: '1-0',
+            timeControl: '180',
+            timeClass: 'blitz',
+            openingName: const Value('Italian Game'),
+            ecoCode: const Value('C50'),
+            playedAt: 1732500000 + i * 1000,
+            pgn: '1. e4 e5 1-0',
+          ),
+      ]);
+      final games = await db.getGamesForUser('hikaru');
+      games.sort((a, b) => a.playedAt.compareTo(b.playedAt));
+      for (var i = 0; i < games.length; i++) {
+        await db.saveGameAnalysis(
+          gameId: games[i].id,
+          whiteAccuracy: accuracies[i],
+          blackAccuracy: 75.0,
+          moveEntries: [
+            MovesCompanion.insert(
+              gameId: games[i].id,
+              ply: 1,
+              fenBefore: _startFen,
+              fenAfter: _afterE4Fen,
+              uciMove: 'e2e4',
+              sanMove: 'e4',
+              bestMoveUci: const Value('e2e4'),
+              bestMoveSan: const Value('e4'),
+              winPctDrop: 0.0,
+              moveAccuracy: 100.0,
+              classification: 'best',
+            ),
+          ],
+        );
+      }
+
+      await tester.pumpWidget(buildInsightsApp(username: 'hikaru'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // Defaults to Smooth mode with accessible toggle pill.
+      final toggleFinder = find.byKey(const Key('trend_smooth_toggle'));
+      expect(toggleFinder, findsOneWidget);
+      expect(find.text('Smooth'), findsOneWidget);
+      expect(find.text('Raw'), findsNothing);
+      expect(tester.getSize(toggleFinder).height, greaterThanOrEqualTo(36.0));
+
+      // In Smooth mode with >= 4 games: 2 bars (faint raw trace + primary smoothed curve),
+      // both with preventCurveOverShooting: true.
+      var chart = tester.widget<LineChart>(find.byType(LineChart));
+      expect(chart.data.lineBarsData.length, 2);
+      expect(chart.data.lineBarsData[0].preventCurveOverShooting, isTrue);
+      expect(chart.data.lineBarsData[1].preventCurveOverShooting, isTrue);
+      expect(chart.data.lineBarsData[1].curveSmoothness, closeTo(0.38, 1e-6));
+
+      final smoothed = computeSmoothedAccuracy(accuracies);
+      expect(
+        chart.data.lineBarsData[1].spots[0].y,
+        closeTo(smoothed[0], 1e-6),
+      );
+
+      // Tap first point in Smooth mode -> shows trend_game_preview_bar.
+      final lineChartRect = tester.getRect(find.byType(LineChart));
+      final plotHeight = lineChartRect.height - 24.0;
+      final smoothSpot0Y =
+          lineChartRect.top + plotHeight * (1.0 - smoothed[0] / 100.0);
+      await tester.tapAt(Offset(lineChartRect.left + 38.0, smoothSpot0Y));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('trend_game_preview_bar')), findsOneWidget);
+      expect(find.text('vs Opp0 · 40.0%'), findsOneWidget);
+
+      // Toggle to Raw mode.
+      await tester.tap(toggleFinder);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Raw'), findsOneWidget);
+      expect(find.text('Smooth'), findsNothing);
+
+      chart = tester.widget<LineChart>(find.byType(LineChart));
+      expect(chart.data.lineBarsData.length, 1);
+      expect(chart.data.lineBarsData[0].preventCurveOverShooting, isTrue);
+      expect(chart.data.lineBarsData[0].spots[0].y, closeTo(40.0, 1e-6));
+
+      // Preview bar remains intact after toggling modes.
+      expect(find.byKey(const Key('trend_game_preview_bar')), findsOneWidget);
+      expect(find.text('vs Opp0 · 40.0%'), findsOneWidget);
+
+      // Toggle back to Smooth mode.
+      await tester.tap(toggleFinder);
+      await tester.pumpAndSettle();
+      expect(find.text('Smooth'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await disposeAndCloseDb(tester);
+    });
+  });
+
+  group('computeSmoothedAccuracy', () {
+    double variance(List<double> xs) {
+      final mean = xs.reduce((a, b) => a + b) / xs.length;
+      var sumSq = 0.0;
+      for (final x in xs) {
+        final d = x - mean;
+        sumSq += d * d;
+      }
+      return sumSq / xs.length;
+    }
+
+    test('handles empty, single, and two-point series without smoothing', () {
+      expect(computeSmoothedAccuracy(const []), isEmpty);
+      expect(computeSmoothedAccuracy(const [72.5]), [72.5]);
+      expect(computeSmoothedAccuracy(const [60.0, 90.0]), [60.0, 90.0]);
+    });
+
+    test('clamps out-of-range inputs cleanly to [0.0, 100.0]', () {
+      final single = computeSmoothedAccuracy(const [125.0]);
+      expect(single, [100.0]);
+
+      final series = computeSmoothedAccuracy(
+        const [-15.0, 120.0, -5.0, 110.0, 50.0],
+      );
+      expect(series.length, 5);
+      for (final v in series) {
+        expect(v, inInclusiveRange(0.0, 100.0));
+      }
+    });
+
+    test('smooths a spiky series with strictly reduced variance', () {
+      final spiky = <double>[20, 95, 25, 90, 30, 88, 22, 92];
+      final smoothed = computeSmoothedAccuracy(spiky);
+
+      expect(smoothed.length, spiky.length);
+      expect(variance(smoothed), lessThan(variance(spiky) * 0.5));
+      for (final v in smoothed) {
+        expect(v, inInclusiveRange(0.0, 100.0));
+      }
+    });
+
+    test('applies adaptive window for 100-game noisy series', () {
+      // Alternating noise (+/- 20) around a rising linear trend 60 -> 85.
+      final raw = List<double>.generate(100, (i) {
+        final trend = 60.0 + (25.0 * i / 99.0);
+        final noise = i.isEven ? 20.0 : -20.0;
+        return (trend + noise).clamp(0.0, 100.0);
+      });
+      final smoothed = computeSmoothedAccuracy(raw);
+
+      expect(smoothed.length, 100);
+      // Variance drops dramatically because window=11 cancels alternating noise.
+      expect(variance(smoothed), lessThan(variance(raw) * 0.25));
+      // Preserves upward trend from start to end without lag distortion.
+      expect(smoothed.last, greaterThan(smoothed.first + 15.0));
+      for (final v in smoothed) {
+        expect(v, inInclusiveRange(0.0, 100.0));
+      }
     });
   });
 }

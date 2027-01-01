@@ -483,6 +483,52 @@ class _KpiCard extends StatelessWidget {
   }
 }
 
+/// Computes an adaptive, zero-phase-lag smoothed accuracy series clamped to
+/// `[0.0, 100.0]`.
+///
+/// Uses a 2-pass symmetric centered moving average (shrinking gracefully at
+/// endpoints) with an adaptive window based on sample size:
+/// - `< 3` games: window `1` (no smoothing)
+/// - `3–9` games: window `3`
+/// - `10–29` games: window `5`
+/// - `30–79` games: window `7`
+/// - `80+` games: window `11`
+List<double> computeSmoothedAccuracy(List<double> values) {
+  if (values.isEmpty) return const <double>[];
+  final clamped = <double>[
+    for (final v in values) v.clamp(0.0, 100.0).toDouble(),
+  ];
+  final n = clamped.length;
+  final int window;
+  if (n < 3) {
+    window = 1;
+  } else if (n < 10) {
+    window = 3;
+  } else if (n < 30) {
+    window = 5;
+  } else if (n < 80) {
+    window = 7;
+  } else {
+    window = 11;
+  }
+  if (window <= 1) return clamped;
+
+  List<double> centeredPass(List<double> input) {
+    final half = window ~/ 2;
+    return List<double>.generate(input.length, (i) {
+      final start = math.max(0, i - half);
+      final end = math.min(input.length - 1, i + half);
+      var sum = 0.0;
+      for (var j = start; j <= end; j++) {
+        sum += input[j];
+      }
+      return (sum / (end - start + 1)).clamp(0.0, 100.0).toDouble();
+    });
+  }
+
+  return centeredPass(centeredPass(clamped));
+}
+
 class _AccuracyTrendCard extends StatefulWidget {
   const _AccuracyTrendCard({
     required this.points,
@@ -498,6 +544,7 @@ class _AccuracyTrendCard extends StatefulWidget {
 
 class _AccuracyTrendCardState extends State<_AccuracyTrendCard> {
   int? _selectedIndex;
+  bool _smoothed = true;
 
   @override
   void didUpdateWidget(covariant _AccuracyTrendCard oldWidget) {
@@ -511,10 +558,21 @@ class _AccuracyTrendCardState extends State<_AccuracyTrendCard> {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final points = widget.points;
-    final spots = <FlSpot>[
-      for (var i = 0; i < points.length; i++)
-        FlSpot(i.toDouble(), points[i].accuracy.clamp(0.0, 100.0)),
+    final rawValues = <double>[
+      for (final pt in points) pt.accuracy.clamp(0.0, 100.0).toDouble(),
     ];
+    final smoothedValues = computeSmoothedAccuracy(rawValues);
+    final rawSpots = <FlSpot>[
+      for (var i = 0; i < rawValues.length; i++)
+        FlSpot(i.toDouble(), rawValues[i]),
+    ];
+    final smoothedSpots = <FlSpot>[
+      for (var i = 0; i < smoothedValues.length; i++)
+        FlSpot(i.toDouble(), smoothedValues[i]),
+    ];
+    final primarySpots = _smoothed ? smoothedSpots : rawSpots;
+    final showRawTrace = _smoothed && points.length >= 4;
+    final primaryBarIndex = showRawTrace ? 1 : 0;
     final maxX = points.length <= 1 ? 1.0 : (points.length - 1).toDouble();
     final showDots = points.length <= 20;
     final AccuracyTrendPoint? selectedPoint =
@@ -542,6 +600,8 @@ class _AccuracyTrendCardState extends State<_AccuracyTrendCard> {
                 Expanded(
                   child: Text(
                     'Accuracy Trend',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
@@ -549,6 +609,7 @@ class _AccuracyTrendCardState extends State<_AccuracyTrendCard> {
                     ),
                   ),
                 ),
+                const SizedBox(width: 8),
                 Text(
                   '${points.length} ${points.length == 1 ? 'game' : 'games'}',
                   style: TextStyle(
@@ -558,17 +619,79 @@ class _AccuracyTrendCardState extends State<_AccuracyTrendCard> {
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
+                const SizedBox(width: 8),
+                Semantics(
+                  button: true,
+                  toggled: _smoothed,
+                  label: _smoothed
+                      ? 'Smoothed accuracy trend enabled. Tap to switch to raw values.'
+                      : 'Raw accuracy values enabled. Tap to switch to smoothed trend.',
+                  child: Material(
+                    color: _smoothed
+                        ? palette.emerald.withValues(alpha: 0.14)
+                        : palette.background,
+                    shape: StadiumBorder(
+                      side: BorderSide(
+                        color: _smoothed
+                            ? palette.emerald.withValues(alpha: 0.45)
+                            : palette.border,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      key: const Key('trend_smooth_toggle'),
+                      customBorder: const StadiumBorder(),
+                      onTap: () => setState(() => _smoothed = !_smoothed),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 36),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _smoothed
+                                    ? Icons.show_chart_rounded
+                                    : Icons.stacked_line_chart_rounded,
+                                size: 14,
+                                color: _smoothed
+                                    ? palette.emeraldLight
+                                    : palette.textMuted,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                _smoothed ? 'Smooth' : 'Raw',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: _smoothed
+                                      ? palette.emeraldLight
+                                      : palette.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 4),
             Text(
-              'Your accuracy across analyzed games (oldest to newest). Tap a point to preview.',
+              _smoothed && points.length >= 3
+                  ? 'Smoothed accuracy trend (oldest to newest). Tap a point to preview.'
+                  : 'Your accuracy across analyzed games (oldest to newest). Tap a point to preview.',
               style: TextStyle(fontSize: 12, color: palette.textMuted),
             ),
             const SizedBox(height: 14),
             SizedBox(
               height: 190,
-              child: spots.isEmpty
+              child: primarySpots.isEmpty
                   ? Center(
                       child: Text(
                         'No accuracy data recorded yet.',
@@ -681,13 +804,19 @@ class _AccuracyTrendCardState extends State<_AccuracyTrendCard> {
                             getTooltipColor: (_) => palette.background,
                             getTooltipItems: (touchedSpots) {
                               return touchedSpots.map((spot) {
+                                if (spot.barIndex != primaryBarIndex) {
+                                  return null;
+                                }
                                 final idx = spot.x.round();
                                 if (idx < 0 || idx >= points.length) {
                                   return null;
                                 }
                                 final pt = points[idx];
+                                final label = _smoothed && points.length >= 3
+                                    ? '${pt.accuracy.toStringAsFixed(1)}% (Avg ${smoothedValues[idx].toStringAsFixed(1)}%)\nvs ${pt.opponentName}'
+                                    : '${pt.accuracy.toStringAsFixed(1)}%\nvs ${pt.opponentName}';
                                 return LineTooltipItem(
-                                  '${pt.accuracy.toStringAsFixed(1)}%\nvs ${pt.opponentName}',
+                                  label,
                                   TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
@@ -699,10 +828,21 @@ class _AccuracyTrendCardState extends State<_AccuracyTrendCard> {
                           ),
                         ),
                         lineBarsData: [
+                          if (showRawTrace)
+                            LineChartBarData(
+                              spots: rawSpots,
+                              isCurved: false,
+                              preventCurveOverShooting: true,
+                              color: palette.textMuted.withValues(alpha: 0.22),
+                              barWidth: 1.0,
+                              isStrokeCapRound: true,
+                              dotData: const FlDotData(show: false),
+                            ),
                           LineChartBarData(
-                            spots: spots,
+                            spots: primarySpots,
                             isCurved: points.length >= 3,
-                            curveSmoothness: 0.25,
+                            curveSmoothness: _smoothed ? 0.38 : 0.25,
+                            preventCurveOverShooting: true,
                             color: palette.emerald,
                             barWidth: 2.8,
                             isStrokeCapRound: true,
