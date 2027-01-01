@@ -206,17 +206,14 @@ class TemplateRealizer {
     };
   }
 
+  static final RegExp _trailingEcoPattern = RegExp(r'\s*\([A-E]\d{2}\)\s*$');
+
   String _formatOpening(String? openingName, String? ecoCode) {
-    final name = openingName?.trim() ?? '';
-    final eco = ecoCode?.trim() ?? '';
-    if (name.isNotEmpty && eco.isNotEmpty) {
-      return 'the $name ($eco)';
-    }
-    if (name.isNotEmpty) {
-      return 'the $name';
-    }
-    if (eco.isNotEmpty) {
-      return 'opening line $eco';
+    final cleaned = (openingName?.trim() ?? '')
+        .replaceAll(_trailingEcoPattern, '')
+        .trim();
+    if (cleaned.isNotEmpty) {
+      return 'the $cleaned';
     }
     return 'opening theory';
   }

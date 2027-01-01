@@ -26,6 +26,9 @@ class SpeechSanitizer {
     r'\b([a-h])x([a-h][1-8])(?:=([QRBN]))?([+#]?)(?=$|[\s,.;:!?)\]])',
   );
 
+  // Parenthetical ECO codes like "(B00)" or "(C50)".
+  static final RegExp _ecoCodeParenPattern = RegExp(r'\s*\([A-E]\d{2}\)');
+
   // Empty or whitespace-only parentheses left after stripping symbols.
   static final RegExp _emptyParensPattern = RegExp(r'\(\s*\)');
 
@@ -98,7 +101,8 @@ class SpeechSanitizer {
       return buf.toString();
     });
 
-    // 5. Strip chess classification & UI symbols.
+    // 5. Strip chess classification & UI symbols and parenthetical ECO codes.
+    result = result.replaceAll(_ecoCodeParenPattern, '');
     result = result.replaceAll(_symbolPattern, ' ');
 
     // 6. Remove empty parentheses and normalize parenthetical spacing.
