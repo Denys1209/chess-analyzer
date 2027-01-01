@@ -19,6 +19,7 @@ import '../theme/app_palette.dart';
 import '../widgets/account_sheet.dart';
 import '../widgets/classification_style.dart';
 import '../widgets/coach_card.dart';
+import '../widgets/openings_hub_view.dart';
 import '../widgets/puzzle_filter_sheet.dart';
 import '../widgets/review_board.dart';
 import 'review_screen.dart';
@@ -35,6 +36,7 @@ enum _PuzzleStatus {
 
 enum _LearningTab {
   unsolved,
+  openings,
   solved,
 }
 
@@ -1137,12 +1139,43 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
             ),
             data: (summary) {
               if (activeUsername.isEmpty || summary.isEmpty) {
-                return ListView(
-                  padding: const EdgeInsets.all(24),
-                  children: [
-                    const SizedBox(height: 24),
-                    _EmptyLearningState(activeUsername: activeUsername),
-                  ],
+                return LayoutBuilder(
+                  builder: (context, constraints) {
+                    final isCompact = constraints.maxWidth < 600;
+                    final horizontalInset = isCompact ? 12.0 : 0.0;
+                    return ListView(
+                      padding: isCompact
+                          ? const EdgeInsets.fromLTRB(0, 8, 0, 24)
+                          : const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                      children: [
+                        Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: horizontalInset,
+                          ),
+                          child: _LearningTabToggle(
+                            activeTab: _activeTab,
+                            unsolvedCount: 0,
+                            solvedCount: 0,
+                            onSelect: (tab) {
+                              if (tab == _activeTab) return;
+                              unawaited(HapticFeedback.selectionClick());
+                              setState(() => _activeTab = tab);
+                            },
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        if (_activeTab == _LearningTab.openings)
+                          const OpeningsHubView()
+                        else
+                          Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: _EmptyLearningState(
+                              activeUsername: activeUsername,
+                            ),
+                          ),
+                      ],
+                    );
+                  },
                 );
               }
 
@@ -1505,6 +1538,8 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                             });
                           },
                         )
+                      else if (_activeTab == _LearningTab.openings)
+                        const OpeningsHubView()
                       else
                         Padding(
                           padding:
@@ -1926,10 +1961,20 @@ class _LearningTabToggle extends StatelessWidget {
           Expanded(
             child: _TabPill(
               key: const Key('learning_tab_unsolved'),
-              label: 'To Solve ($unsolvedCount)',
+              label: 'Puzzles ($unsolvedCount)',
               icon: Icons.extension_rounded,
               selected: activeTab == _LearningTab.unsolved,
               onTap: () => onSelect(_LearningTab.unsolved),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: _TabPill(
+              key: const Key('learning_tab_openings'),
+              label: 'Openings',
+              icon: Icons.menu_book_rounded,
+              selected: activeTab == _LearningTab.openings,
+              onTap: () => onSelect(_LearningTab.openings),
             ),
           ),
           const SizedBox(width: 4),

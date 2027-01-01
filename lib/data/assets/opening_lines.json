@@ -1,0 +1,1064 @@
+{
+  "courses": [
+    {
+      "id": "italian_game",
+      "name": "Italian Game",
+      "eco": "C50",
+      "side": "white",
+      "difficulty": "Beginner",
+      "tagline": "Rapid kingside development eyeing the weak f7 square.",
+      "lines": [
+        {
+          "id": "italian_giuoco_piano",
+          "name": "Giuoco Piano (Quiet Game)",
+          "description": "Develop swiftly, aim at f7, and prepare a strong d4 central push.",
+          "moves": [
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "Claim the center and open diagonals for your queen and king's bishop."
+            },
+            {
+              "uci": "e7e5",
+              "san": "e5",
+              "idea": "Black mirrors your central pawn to fight for equal space."
+            },
+            {
+              "uci": "g1f3",
+              "san": "Nf3",
+              "idea": "Develop your knight with tempo by attacking Black's undefended e5 pawn."
+            },
+            {
+              "uci": "b8c6",
+              "san": "Nc6",
+              "idea": "Black develops the queenside knight to defend the e5 pawn naturally."
+            },
+            {
+              "uci": "f1c4",
+              "san": "Bc4",
+              "idea": "Place your bishop on its most active diagonal, targeting the vulnerable f7 square."
+            },
+            {
+              "uci": "f8c5",
+              "san": "Bc5",
+              "idea": "Black mirrors your bishop development, eyeing your own f2 pawn."
+            },
+            {
+              "uci": "c2c3",
+              "san": "c3",
+              "idea": "Prepare a strong central push with d4 while giving your bishop an escape square."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Black develops the kingside knight and counterattacks your e4 pawn."
+            }
+          ]
+        },
+        {
+          "id": "italian_two_knights",
+          "name": "Two Knights Setup",
+          "description": "Stay solid against Black's active counterattack with a calm d3 structure.",
+          "moves": [
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "Stake a central claim and free your bishop and queen."
+            },
+            {
+              "uci": "e7e5",
+              "san": "e5",
+              "idea": "Black answers symmetrically in the center."
+            },
+            {
+              "uci": "g1f3",
+              "san": "Nf3",
+              "idea": "Develop the kingside knight and put immediate pressure on e5."
+            },
+            {
+              "uci": "b8c6",
+              "san": "Nc6",
+              "idea": "Black defends the e5 pawn while bringing a piece into play."
+            },
+            {
+              "uci": "f1c4",
+              "san": "Bc4",
+              "idea": "Aim your light-squared bishop at f7 and clear the path for castling."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Black chooses the active Two Knights counterattack against e4."
+            },
+            {
+              "uci": "d2d3",
+              "san": "d3",
+              "idea": "Solidly defend e4, unlock your dark-squared bishop, and keep a calm structure."
+            },
+            {
+              "uci": "f8c5",
+              "san": "Bc5",
+              "idea": "Black completes kingside piece development and prepares to castle."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "london_system",
+      "name": "London System",
+      "eco": "D02",
+      "side": "white",
+      "difficulty": "Beginner",
+      "tagline": "Rock-solid triangle structure that works against almost any defense.",
+      "lines": [
+        {
+          "id": "london_classical",
+          "name": "Classical London Pyramid",
+          "description": "Bring your dark-squared bishop out early and build a sturdy central base.",
+          "moves": [
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "Occupy the center with a protected pawn and open lines for your dark-squared bishop."
+            },
+            {
+              "uci": "d7d5",
+              "san": "d5",
+              "idea": "Black claims equal central space and blocks your e4 advance."
+            },
+            {
+              "uci": "c1f4",
+              "san": "Bf4",
+              "idea": "Develop your dark-squared bishop outside the pawn chain before playing e3."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Black develops a knight to control the e4 and d5 central squares."
+            },
+            {
+              "uci": "e2e3",
+              "san": "e3",
+              "idea": "Reinforce d4 and open the diagonal for your light-squared bishop."
+            },
+            {
+              "uci": "e7e6",
+              "san": "e6",
+              "idea": "Black builds a solid pawn chain and prepares to develop the kingside bishop."
+            },
+            {
+              "uci": "g1f3",
+              "san": "Nf3",
+              "idea": "Develop your knight toward the center and prepare kingside castling."
+            },
+            {
+              "uci": "f8d6",
+              "san": "Bd6",
+              "idea": "Black challenges your active bishop on f4; trading or retreating to g3 both work well."
+            }
+          ]
+        },
+        {
+          "id": "london_c3_triangle",
+          "name": "Pyramid vs c5 Strike",
+          "description": "Meet Black's c5 challenge calmly with the classic c3-d4-e3 triangle.",
+          "moves": [
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "Start with a solid central pawn supported by your queen."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Black develops flexibly without committing a central pawn yet."
+            },
+            {
+              "uci": "c1f4",
+              "san": "Bf4",
+              "idea": "Immediately place your dark-squared bishop on its signature London square."
+            },
+            {
+              "uci": "d7d5",
+              "san": "d5",
+              "idea": "Black plants a pawn in the center to contest space."
+            },
+            {
+              "uci": "e2e3",
+              "san": "e3",
+              "idea": "Form the first half of the London pawn pyramid and free your light-squared bishop."
+            },
+            {
+              "uci": "c7c5",
+              "san": "c5",
+              "idea": "Black strikes at your d4 pawn to challenge your central grip."
+            },
+            {
+              "uci": "c2c3",
+              "san": "c3",
+              "idea": "Complete the sturdy pawn triangle so d4 stays rock-solid."
+            },
+            {
+              "uci": "b8c6",
+              "san": "Nc6",
+              "idea": "Black adds pressure to d4 and continues natural development."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "queens_gambit",
+      "name": "Queen's Gambit",
+      "eco": "D06",
+      "side": "white",
+      "difficulty": "Intermediate",
+      "tagline": "Challenge Black's center early to gain space and active pieces.",
+      "lines": [
+        {
+          "id": "qg_declined",
+          "name": "Queen's Gambit Declined",
+          "description": "Pressure d5 with c4, Nc3, and Bg5 to claim lasting central initiative.",
+          "moves": [
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "Seize central territory with a well-protected pawn."
+            },
+            {
+              "uci": "d7d5",
+              "san": "d5",
+              "idea": "Black matches you in the center to prevent e4."
+            },
+            {
+              "uci": "c2c4",
+              "san": "c4",
+              "idea": "Offer the flank c-pawn to deflect Black's central d5 pawn."
+            },
+            {
+              "uci": "e7e6",
+              "san": "e6",
+              "idea": "Black declines the pawn and reinforces d5 solidly."
+            },
+            {
+              "uci": "b1c3",
+              "san": "Nc3",
+              "idea": "Develop your knight and pile more pressure onto the d5 square."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Black adds another defender to d5 and prepares kingside castling."
+            },
+            {
+              "uci": "c1g5",
+              "san": "Bg5",
+              "idea": "Pin Black's knight to the queen, undermining the defense of d5."
+            },
+            {
+              "uci": "f8e7",
+              "san": "Be7",
+              "idea": "Black breaks the pin calmly and gets ready to castle kingside."
+            }
+          ]
+        },
+        {
+          "id": "qg_slav",
+          "name": "Slav Defense Setup",
+          "description": "Develop both knights toward the center against Black's solid c6 defense.",
+          "moves": [
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "Establish a central foothold and open the dark-squared bishop diagonal."
+            },
+            {
+              "uci": "d7d5",
+              "san": "d5",
+              "idea": "Black replies symmetrically in the center."
+            },
+            {
+              "uci": "c2c4",
+              "san": "c4",
+              "idea": "Attack Black's center from the flank to fight for the initiative."
+            },
+            {
+              "uci": "c7c6",
+              "san": "c6",
+              "idea": "Black supports d5 with the c-pawn, keeping the light-squared bishop free."
+            },
+            {
+              "uci": "g1f3",
+              "san": "Nf3",
+              "idea": "Develop your kingside knight to control e5 and protect d4."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Black develops the kingside knight to contest e4 and fortify d5."
+            },
+            {
+              "uci": "b1c3",
+              "san": "Nc3",
+              "idea": "Bring out your second knight to increase pressure on the center."
+            },
+            {
+              "uci": "e7e6",
+              "san": "e6",
+              "idea": "Black solidifies the pawn chain, heading into a sturdy Semi-Slav structure."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ruy_lopez",
+      "name": "Ruy Lopez",
+      "eco": "C60",
+      "side": "white",
+      "difficulty": "Club",
+      "tagline": "Put lasting pressure on Black's center and kingside from move three.",
+      "lines": [
+        {
+          "id": "ruy_morphy",
+          "name": "Morphy Defense Mainline",
+          "description": "Keep the Spanish bishop alive on a4 and castle quickly to dominate the center.",
+          "moves": [
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "Take central space and open lines for your bishop and queen."
+            },
+            {
+              "uci": "e7e5",
+              "san": "e5",
+              "idea": "Black answers in the center to keep the position balanced."
+            },
+            {
+              "uci": "g1f3",
+              "san": "Nf3",
+              "idea": "Develop with an immediate attack on Black's e5 pawn."
+            },
+            {
+              "uci": "b8c6",
+              "san": "Nc6",
+              "idea": "Black defends e5 while developing a piece."
+            },
+            {
+              "uci": "f1b5",
+              "san": "Bb5",
+              "idea": "Challenge the defender of e5 and build long-term pressure on Black's center."
+            },
+            {
+              "uci": "a7a6",
+              "san": "a6",
+              "idea": "Black questions your bishop right away, forcing a decision."
+            },
+            {
+              "uci": "b5a4",
+              "san": "Ba4",
+              "idea": "Keep the bishop alive on the active diagonal pointing toward the king."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Black develops a knight and counterattacks your e4 pawn."
+            },
+            {
+              "uci": "e1g1",
+              "san": "O-O",
+              "idea": "Castle early to tuck your king away safely and bring the rook to e1."
+            },
+            {
+              "uci": "f8e7",
+              "san": "Be7",
+              "idea": "Black prepares to castle and reinforces the e-file."
+            }
+          ]
+        },
+        {
+          "id": "ruy_berlin",
+          "name": "Berlin Defense Setup",
+          "description": "Castle confidently against Nf6 and prepare strong e-file counterplay.",
+          "moves": [
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "Open the game by claiming the center."
+            },
+            {
+              "uci": "e7e5",
+              "san": "e5",
+              "idea": "Black mirrors your central pawn push."
+            },
+            {
+              "uci": "g1f3",
+              "san": "Nf3",
+              "idea": "Develop the knight and threaten the e5 pawn."
+            },
+            {
+              "uci": "b8c6",
+              "san": "Nc6",
+              "idea": "Black defends e5 with the queenside knight."
+            },
+            {
+              "uci": "f1b5",
+              "san": "Bb5",
+              "idea": "Enter the Ruy Lopez to pressure Black's knight on c6."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Black plays the ultra-solid Berlin Defense, counterattacking e4."
+            },
+            {
+              "uci": "e1g1",
+              "san": "O-O",
+              "idea": "Castle safely; if Black takes on e4, your rook on e1 will win back the initiative."
+            },
+            {
+              "uci": "f6e4",
+              "san": "Nxe4",
+              "idea": "Black captures the pawn, leading to a sharp tactical fight in the center."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "scotch_game",
+      "name": "Scotch Game",
+      "eco": "C45",
+      "side": "white",
+      "difficulty": "Intermediate",
+      "tagline": "Open the center on move three for fast, tactical piece play.",
+      "lines": [
+        {
+          "id": "scotch_classical",
+          "name": "Classical Bc5 Line",
+          "description": "Blast open the center on move three and plant your knight on d4.",
+          "moves": [
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "Claim the center and prepare quick piece development."
+            },
+            {
+              "uci": "e7e5",
+              "san": "e5",
+              "idea": "Black responds symmetrically in the center."
+            },
+            {
+              "uci": "g1f3",
+              "san": "Nf3",
+              "idea": "Develop your knight and attack Black's e5 pawn."
+            },
+            {
+              "uci": "b8c6",
+              "san": "Nc6",
+              "idea": "Black defends the e5 pawn with natural development."
+            },
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "Immediately open the center to gain space and active diagonals."
+            },
+            {
+              "uci": "e5d4",
+              "san": "exd4",
+              "idea": "Black captures in the center, otherwise White gains a crushing pawn duo."
+            },
+            {
+              "uci": "f3d4",
+              "san": "Nxd4",
+              "idea": "Recapture with the knight, placing it on a strong central outpost."
+            },
+            {
+              "uci": "f8c5",
+              "san": "Bc5",
+              "idea": "Black develops actively and pressures your centralized knight on d4."
+            }
+          ]
+        },
+        {
+          "id": "scotch_nf6",
+          "name": "Schmidt Nf6 Line",
+          "description": "Meet Black's immediate counterattack on e4 with active central play.",
+          "moves": [
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "Control the center and open lines for your kingside pieces."
+            },
+            {
+              "uci": "e7e5",
+              "san": "e5",
+              "idea": "Black fights for an equal share of the center."
+            },
+            {
+              "uci": "g1f3",
+              "san": "Nf3",
+              "idea": "Attack the e5 pawn while developing your knight."
+            },
+            {
+              "uci": "b8c6",
+              "san": "Nc6",
+              "idea": "Black defends e5 and develops the queenside knight."
+            },
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "Strike the center right away to break open the position."
+            },
+            {
+              "uci": "e5d4",
+              "san": "exd4",
+              "idea": "Black accepts the central trade."
+            },
+            {
+              "uci": "f3d4",
+              "san": "Nxd4",
+              "idea": "Recapture centrally so your pieces enjoy open lines."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Black develops the kingside knight and attacks your e4 pawn immediately."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sicilian_defense",
+      "name": "Sicilian Defense",
+      "eco": "B20",
+      "side": "black",
+      "difficulty": "Club",
+      "tagline": "Create an asymmetrical battle and counterattack on the queenside.",
+      "lines": [
+        {
+          "id": "sicilian_open",
+          "name": "Open Sicilian Counterplay",
+          "description": "Trade your flank c-pawn for White's d-pawn and develop with tempo.",
+          "moves": [
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "White claims the center with the king's pawn."
+            },
+            {
+              "uci": "c7c5",
+              "san": "c5",
+              "idea": "Fight for the d4 square from the flank to create an imbalanced, fighting game."
+            },
+            {
+              "uci": "g1f3",
+              "san": "Nf3",
+              "idea": "White develops a knight and prepares to push d4."
+            },
+            {
+              "uci": "d7d6",
+              "san": "d6",
+              "idea": "Control the e5 square and open the diagonal for your light-squared bishop."
+            },
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "White opens the center right away."
+            },
+            {
+              "uci": "c5d4",
+              "san": "cxd4",
+              "idea": "Trade your flank c-pawn for White's central d-pawn to gain a long-term central majority."
+            },
+            {
+              "uci": "f3d4",
+              "san": "Nxd4",
+              "idea": "White recaptures centrally with the knight."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Develop with tempo by attacking White's undefended e4 pawn."
+            }
+          ]
+        },
+        {
+          "id": "sicilian_closed",
+          "name": "Closed Sicilian Fianchetto",
+          "description": "Dominate the long dark diagonal against White's quiet setup.",
+          "moves": [
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "White starts with the king's pawn."
+            },
+            {
+              "uci": "c7c5",
+              "san": "c5",
+              "idea": "Prevent White from building an easy d4-e4 pawn center."
+            },
+            {
+              "uci": "b1c3",
+              "san": "Nc3",
+              "idea": "White chooses the Closed Sicilian, avoiding early central trades."
+            },
+            {
+              "uci": "b8c6",
+              "san": "Nc6",
+              "idea": "Develop your knight toward the center and tighten your grip on d4."
+            },
+            {
+              "uci": "g2g3",
+              "san": "g3",
+              "idea": "White prepares to fianchetto the bishop on g2."
+            },
+            {
+              "uci": "g7g6",
+              "san": "g6",
+              "idea": "Mirror White's fianchetto so your dark-squared bishop dominates the long diagonal."
+            },
+            {
+              "uci": "f1g2",
+              "san": "Bg2",
+              "idea": "White completes the kingside fianchetto."
+            },
+            {
+              "uci": "f8g7",
+              "san": "Bg7",
+              "idea": "Place your bishop on the powerful h8-a1 diagonal, eyeing d4."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "french_defense",
+      "name": "French Defense",
+      "eco": "C00",
+      "side": "black",
+      "difficulty": "Intermediate",
+      "tagline": "Build a resilient pawn chain and counterstrike White's center with c5.",
+      "lines": [
+        {
+          "id": "french_advance",
+          "name": "Advance Variation Counterplay",
+          "description": "Undermine White's locked pawn chain immediately with c5 and Nc6.",
+          "moves": [
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "White stakes a claim in the center."
+            },
+            {
+              "uci": "e7e6",
+              "san": "e6",
+              "idea": "Prepare to challenge White's center with d5 on the very next move."
+            },
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "White builds a broad pawn center."
+            },
+            {
+              "uci": "d7d5",
+              "san": "d5",
+              "idea": "Immediately attack White's e4 pawn and fight for central control."
+            },
+            {
+              "uci": "e4e5",
+              "san": "e5",
+              "idea": "White pushes past to grab kingside space, locking the center."
+            },
+            {
+              "uci": "c7c5",
+              "san": "c5",
+              "idea": "Strike the base of White's pawn chain at d4 right away, the core idea of the French."
+            },
+            {
+              "uci": "c2c3",
+              "san": "c3",
+              "idea": "White reinforces the d4 pawn."
+            },
+            {
+              "uci": "b8c6",
+              "san": "Nc6",
+              "idea": "Add another attacker to d4 and prepare Qb6 to keep up the pressure."
+            }
+          ]
+        },
+        {
+          "id": "french_classical",
+          "name": "Classical Center Tension",
+          "description": "Keep central pressure on e4 with Nf6 and break the pin calmly with Be7.",
+          "moves": [
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "White opens with the king's pawn."
+            },
+            {
+              "uci": "e7e6",
+              "san": "e6",
+              "idea": "Lay a solid foundation for d5 while keeping your king safe."
+            },
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "White occupies both central squares."
+            },
+            {
+              "uci": "d7d5",
+              "san": "d5",
+              "idea": "Challenge White's e4 pawn immediately."
+            },
+            {
+              "uci": "b1c3",
+              "san": "Nc3",
+              "idea": "White defends e4 while developing a piece."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Develop your kingside knight and increase pressure on White's e4 pawn."
+            },
+            {
+              "uci": "c1g5",
+              "san": "Bg5",
+              "idea": "White pins your knight to the queen."
+            },
+            {
+              "uci": "f8e7",
+              "san": "Be7",
+              "idea": "Calmly break the pin and prepare to castle kingside."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "caro_kann",
+      "name": "Caro-Kann Defense",
+      "eco": "B12",
+      "side": "black",
+      "difficulty": "Beginner",
+      "tagline": "Solid central counterattack that keeps your light-squared bishop active.",
+      "lines": [
+        {
+          "id": "caro_advance",
+          "name": "Advance Variation with Bf5",
+          "description": "Activate your light-squared bishop outside the pawn chain before playing e6.",
+          "moves": [
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "White claims the center with the king's pawn."
+            },
+            {
+              "uci": "c7c6",
+              "san": "c6",
+              "idea": "Prepare d5 without blocking your light-squared bishop's diagonal."
+            },
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "White builds a full pawn center."
+            },
+            {
+              "uci": "d7d5",
+              "san": "d5",
+              "idea": "Contest the center immediately and attack e4."
+            },
+            {
+              "uci": "e4e5",
+              "san": "e5",
+              "idea": "White gains space by advancing past your pawn."
+            },
+            {
+              "uci": "c8f5",
+              "san": "Bf5",
+              "idea": "Develop your light-squared bishop outside the pawn chain before playing e6."
+            },
+            {
+              "uci": "g1f3",
+              "san": "Nf3",
+              "idea": "White develops the kingside knight calmly."
+            },
+            {
+              "uci": "e7e6",
+              "san": "e6",
+              "idea": "Lock in a sturdy pawn chain and prepare c5 to challenge White's center."
+            }
+          ]
+        },
+        {
+          "id": "caro_classical",
+          "name": "Classical Capablanca Line",
+          "description": "Trade in the center and bring your bishop to f5 with tempo.",
+          "moves": [
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "White opens the center."
+            },
+            {
+              "uci": "c7c6",
+              "san": "c6",
+              "idea": "Support the upcoming d5 push while keeping the c8 bishop free."
+            },
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "White takes the full center."
+            },
+            {
+              "uci": "d7d5",
+              "san": "d5",
+              "idea": "Challenge e4 immediately."
+            },
+            {
+              "uci": "b1c3",
+              "san": "Nc3",
+              "idea": "White defends e4 with a developing move."
+            },
+            {
+              "uci": "d5e4",
+              "san": "dxe4",
+              "idea": "Capture in the center to open the diagonal for your light-squared bishop."
+            },
+            {
+              "uci": "c3e4",
+              "san": "Nxe4",
+              "idea": "White recaptures centrally with the knight."
+            },
+            {
+              "uci": "c8f5",
+              "san": "Bf5",
+              "idea": "Develop your bishop with tempo, attacking White's centralized knight."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kings_indian",
+      "name": "King's Indian Defense",
+      "eco": "E60",
+      "side": "black",
+      "difficulty": "Club",
+      "tagline": "Fianchetto your bishop, castle fast, and launch a fierce central strike.",
+      "lines": [
+        {
+          "id": "kid_classical",
+          "name": "Classical Fianchetto & Castle",
+          "description": "Let White build a big center, then prepare to strike back with e5.",
+          "moves": [
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "White claims the center with the queen's pawn."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Develop flexibly and stop White from playing e4 right away."
+            },
+            {
+              "uci": "c2c4",
+              "san": "c4",
+              "idea": "White expands in the center and prepares Nc3."
+            },
+            {
+              "uci": "g7g6",
+              "san": "g6",
+              "idea": "Prepare to fianchetto your dark-squared bishop onto the long diagonal."
+            },
+            {
+              "uci": "b1c3",
+              "san": "Nc3",
+              "idea": "White develops a knight to support an e4 push."
+            },
+            {
+              "uci": "f8g7",
+              "san": "Bg7",
+              "idea": "Place your bishop on g7, aiming straight at White's central squares."
+            },
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "White builds a broad pawn center."
+            },
+            {
+              "uci": "d7d6",
+              "san": "d6",
+              "idea": "Prevent e5 and prepare your own central counterstrike with e5."
+            },
+            {
+              "uci": "g1f3",
+              "san": "Nf3",
+              "idea": "White develops the kingside knight."
+            },
+            {
+              "uci": "e8g8",
+              "san": "O-O",
+              "idea": "Castle quickly to safeguard your king before attacking the center with e5."
+            }
+          ]
+        },
+        {
+          "id": "kid_flexible",
+          "name": "Flexible Kingside Setup",
+          "description": "Complete your fianchetto and castle before choosing between e5 and c5.",
+          "moves": [
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "White starts with the queen's pawn."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Develop the knight and keep your pawn structure flexible."
+            },
+            {
+              "uci": "c2c4",
+              "san": "c4",
+              "idea": "White grabs extra queenside and central space."
+            },
+            {
+              "uci": "g7g6",
+              "san": "g6",
+              "idea": "Prepare the trademark King's Indian fianchetto."
+            },
+            {
+              "uci": "g1f3",
+              "san": "Nf3",
+              "idea": "White develops soundly without overextending."
+            },
+            {
+              "uci": "f8g7",
+              "san": "Bg7",
+              "idea": "Activate your dark-squared bishop along the h8-a1 diagonal."
+            },
+            {
+              "uci": "b1c3",
+              "san": "Nc3",
+              "idea": "White brings out the queenside knight."
+            },
+            {
+              "uci": "e8g8",
+              "san": "O-O",
+              "idea": "Castle early so your rook and pieces are ready to strike with d6 and e5 or c5."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "scandinavian_defense",
+      "name": "Scandinavian Defense",
+      "eco": "B01",
+      "side": "black",
+      "difficulty": "Beginner",
+      "tagline": "Challenge White's e4 pawn on move one for a clean, easy-to-learn structure.",
+      "lines": [
+        {
+          "id": "scandi_qa5",
+          "name": "Mainline Qa5 Setup",
+          "description": "Recapture on d5 and tuck your queen safely onto a5 with easy development.",
+          "moves": [
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "White claims the center with the king's pawn."
+            },
+            {
+              "uci": "d7d5",
+              "san": "d5",
+              "idea": "Immediately challenge e4 on move one and steer the game onto your turf."
+            },
+            {
+              "uci": "e4d5",
+              "san": "exd5",
+              "idea": "White captures the pawn to open the e-file."
+            },
+            {
+              "uci": "d8d5",
+              "san": "Qxd5",
+              "idea": "Recapture with your queen to restore material right away."
+            },
+            {
+              "uci": "b1c3",
+              "san": "Nc3",
+              "idea": "White develops with tempo against your queen."
+            },
+            {
+              "uci": "d5a5",
+              "san": "Qa5",
+              "idea": "Tuck your queen safely on a5, pinning the c3 knight and eyeing the queenside."
+            },
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "White claims central space and opens the dark-squared bishop diagonal."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Develop your kingside knight and prepare c6 and Bf5 for a rock-solid setup."
+            }
+          ]
+        },
+        {
+          "id": "scandi_qd6",
+          "name": "Modern Qd6 Retreat",
+          "description": "Keep your queen active on d6 while preparing rapid kingside development.",
+          "moves": [
+            {
+              "uci": "e2e4",
+              "san": "e4",
+              "idea": "White opens with the king's pawn."
+            },
+            {
+              "uci": "d7d5",
+              "san": "d5",
+              "idea": "Strike the center immediately on move one."
+            },
+            {
+              "uci": "e4d5",
+              "san": "exd5",
+              "idea": "White accepts the central trade."
+            },
+            {
+              "uci": "d8d5",
+              "san": "Qxd5",
+              "idea": "Recapture cleanly with your queen."
+            },
+            {
+              "uci": "b1c3",
+              "san": "Nc3",
+              "idea": "White attacks the queen while developing."
+            },
+            {
+              "uci": "d5d6",
+              "san": "Qd6",
+              "idea": "Retreat to d6, keeping your queen centralized and out of harm's way."
+            },
+            {
+              "uci": "d2d4",
+              "san": "d4",
+              "idea": "White builds a central pawn presence."
+            },
+            {
+              "uci": "g8f6",
+              "san": "Nf6",
+              "idea": "Develop your knight toward the center, ready to follow up with c6 and Bg4 or Bf5."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

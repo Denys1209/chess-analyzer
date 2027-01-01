@@ -2320,18 +2320,446 @@ class SolvedPuzzlesCompanion extends UpdateCompanion<SolvedPuzzle> {
   }
 }
 
+class $OpeningProgressTable extends OpeningProgress
+    with TableInfo<$OpeningProgressTable, OpeningProgressData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $OpeningProgressTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _lineIdMeta = const VerificationMeta('lineId');
+  @override
+  late final GeneratedColumn<String> lineId = GeneratedColumn<String>(
+      'line_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _usernameMeta =
+      const VerificationMeta('username');
+  @override
+  late final GeneratedColumn<String> username = GeneratedColumn<String>(
+      'username', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _completedStepsMeta =
+      const VerificationMeta('completedSteps');
+  @override
+  late final GeneratedColumn<int> completedSteps = GeneratedColumn<int>(
+      'completed_steps', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _totalStepsMeta =
+      const VerificationMeta('totalSteps');
+  @override
+  late final GeneratedColumn<int> totalSteps = GeneratedColumn<int>(
+      'total_steps', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _drillAttemptsMeta =
+      const VerificationMeta('drillAttempts');
+  @override
+  late final GeneratedColumn<int> drillAttempts = GeneratedColumn<int>(
+      'drill_attempts', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _drillClearsMeta =
+      const VerificationMeta('drillClears');
+  @override
+  late final GeneratedColumn<int> drillClears = GeneratedColumn<int>(
+      'drill_clears', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _bestAccuracyMeta =
+      const VerificationMeta('bestAccuracy');
+  @override
+  late final GeneratedColumn<double> bestAccuracy = GeneratedColumn<double>(
+      'best_accuracy', aliasedName, false,
+      type: DriftSqlType.double,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0.0));
+  static const VerificationMeta _lastPracticedAtMeta =
+      const VerificationMeta('lastPracticedAt');
+  @override
+  late final GeneratedColumn<int> lastPracticedAt = GeneratedColumn<int>(
+      'last_practiced_at', aliasedName, false,
+      type: DriftSqlType.int, requiredDuringInsert: true);
+  @override
+  List<GeneratedColumn> get $columns => [
+        lineId,
+        username,
+        completedSteps,
+        totalSteps,
+        drillAttempts,
+        drillClears,
+        bestAccuracy,
+        lastPracticedAt
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'opening_progress';
+  @override
+  VerificationContext validateIntegrity(
+      Insertable<OpeningProgressData> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('line_id')) {
+      context.handle(_lineIdMeta,
+          lineId.isAcceptableOrUnknown(data['line_id']!, _lineIdMeta));
+    } else if (isInserting) {
+      context.missing(_lineIdMeta);
+    }
+    if (data.containsKey('username')) {
+      context.handle(_usernameMeta,
+          username.isAcceptableOrUnknown(data['username']!, _usernameMeta));
+    } else if (isInserting) {
+      context.missing(_usernameMeta);
+    }
+    if (data.containsKey('completed_steps')) {
+      context.handle(
+          _completedStepsMeta,
+          completedSteps.isAcceptableOrUnknown(
+              data['completed_steps']!, _completedStepsMeta));
+    }
+    if (data.containsKey('total_steps')) {
+      context.handle(
+          _totalStepsMeta,
+          totalSteps.isAcceptableOrUnknown(
+              data['total_steps']!, _totalStepsMeta));
+    }
+    if (data.containsKey('drill_attempts')) {
+      context.handle(
+          _drillAttemptsMeta,
+          drillAttempts.isAcceptableOrUnknown(
+              data['drill_attempts']!, _drillAttemptsMeta));
+    }
+    if (data.containsKey('drill_clears')) {
+      context.handle(
+          _drillClearsMeta,
+          drillClears.isAcceptableOrUnknown(
+              data['drill_clears']!, _drillClearsMeta));
+    }
+    if (data.containsKey('best_accuracy')) {
+      context.handle(
+          _bestAccuracyMeta,
+          bestAccuracy.isAcceptableOrUnknown(
+              data['best_accuracy']!, _bestAccuracyMeta));
+    }
+    if (data.containsKey('last_practiced_at')) {
+      context.handle(
+          _lastPracticedAtMeta,
+          lastPracticedAt.isAcceptableOrUnknown(
+              data['last_practiced_at']!, _lastPracticedAtMeta));
+    } else if (isInserting) {
+      context.missing(_lastPracticedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {username, lineId};
+  @override
+  OpeningProgressData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return OpeningProgressData(
+      lineId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}line_id'])!,
+      username: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}username'])!,
+      completedSteps: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}completed_steps'])!,
+      totalSteps: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}total_steps'])!,
+      drillAttempts: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}drill_attempts'])!,
+      drillClears: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}drill_clears'])!,
+      bestAccuracy: attachedDatabase.typeMapping
+          .read(DriftSqlType.double, data['${effectivePrefix}best_accuracy'])!,
+      lastPracticedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}last_practiced_at'])!,
+    );
+  }
+
+  @override
+  $OpeningProgressTable createAlias(String alias) {
+    return $OpeningProgressTable(attachedDatabase, alias);
+  }
+}
+
+class OpeningProgressData extends DataClass
+    implements Insertable<OpeningProgressData> {
+  final String lineId;
+  final String username;
+  final int completedSteps;
+  final int totalSteps;
+  final int drillAttempts;
+  final int drillClears;
+  final double bestAccuracy;
+  final int lastPracticedAt;
+  const OpeningProgressData(
+      {required this.lineId,
+      required this.username,
+      required this.completedSteps,
+      required this.totalSteps,
+      required this.drillAttempts,
+      required this.drillClears,
+      required this.bestAccuracy,
+      required this.lastPracticedAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['line_id'] = Variable<String>(lineId);
+    map['username'] = Variable<String>(username);
+    map['completed_steps'] = Variable<int>(completedSteps);
+    map['total_steps'] = Variable<int>(totalSteps);
+    map['drill_attempts'] = Variable<int>(drillAttempts);
+    map['drill_clears'] = Variable<int>(drillClears);
+    map['best_accuracy'] = Variable<double>(bestAccuracy);
+    map['last_practiced_at'] = Variable<int>(lastPracticedAt);
+    return map;
+  }
+
+  OpeningProgressCompanion toCompanion(bool nullToAbsent) {
+    return OpeningProgressCompanion(
+      lineId: Value(lineId),
+      username: Value(username),
+      completedSteps: Value(completedSteps),
+      totalSteps: Value(totalSteps),
+      drillAttempts: Value(drillAttempts),
+      drillClears: Value(drillClears),
+      bestAccuracy: Value(bestAccuracy),
+      lastPracticedAt: Value(lastPracticedAt),
+    );
+  }
+
+  factory OpeningProgressData.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return OpeningProgressData(
+      lineId: serializer.fromJson<String>(json['lineId']),
+      username: serializer.fromJson<String>(json['username']),
+      completedSteps: serializer.fromJson<int>(json['completedSteps']),
+      totalSteps: serializer.fromJson<int>(json['totalSteps']),
+      drillAttempts: serializer.fromJson<int>(json['drillAttempts']),
+      drillClears: serializer.fromJson<int>(json['drillClears']),
+      bestAccuracy: serializer.fromJson<double>(json['bestAccuracy']),
+      lastPracticedAt: serializer.fromJson<int>(json['lastPracticedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'lineId': serializer.toJson<String>(lineId),
+      'username': serializer.toJson<String>(username),
+      'completedSteps': serializer.toJson<int>(completedSteps),
+      'totalSteps': serializer.toJson<int>(totalSteps),
+      'drillAttempts': serializer.toJson<int>(drillAttempts),
+      'drillClears': serializer.toJson<int>(drillClears),
+      'bestAccuracy': serializer.toJson<double>(bestAccuracy),
+      'lastPracticedAt': serializer.toJson<int>(lastPracticedAt),
+    };
+  }
+
+  OpeningProgressData copyWith(
+          {String? lineId,
+          String? username,
+          int? completedSteps,
+          int? totalSteps,
+          int? drillAttempts,
+          int? drillClears,
+          double? bestAccuracy,
+          int? lastPracticedAt}) =>
+      OpeningProgressData(
+        lineId: lineId ?? this.lineId,
+        username: username ?? this.username,
+        completedSteps: completedSteps ?? this.completedSteps,
+        totalSteps: totalSteps ?? this.totalSteps,
+        drillAttempts: drillAttempts ?? this.drillAttempts,
+        drillClears: drillClears ?? this.drillClears,
+        bestAccuracy: bestAccuracy ?? this.bestAccuracy,
+        lastPracticedAt: lastPracticedAt ?? this.lastPracticedAt,
+      );
+  @override
+  String toString() {
+    return (StringBuffer('OpeningProgressData(')
+          ..write('lineId: $lineId, ')
+          ..write('username: $username, ')
+          ..write('completedSteps: $completedSteps, ')
+          ..write('totalSteps: $totalSteps, ')
+          ..write('drillAttempts: $drillAttempts, ')
+          ..write('drillClears: $drillClears, ')
+          ..write('bestAccuracy: $bestAccuracy, ')
+          ..write('lastPracticedAt: $lastPracticedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(lineId, username, completedSteps, totalSteps,
+      drillAttempts, drillClears, bestAccuracy, lastPracticedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is OpeningProgressData &&
+          other.lineId == this.lineId &&
+          other.username == this.username &&
+          other.completedSteps == this.completedSteps &&
+          other.totalSteps == this.totalSteps &&
+          other.drillAttempts == this.drillAttempts &&
+          other.drillClears == this.drillClears &&
+          other.bestAccuracy == this.bestAccuracy &&
+          other.lastPracticedAt == this.lastPracticedAt);
+}
+
+class OpeningProgressCompanion extends UpdateCompanion<OpeningProgressData> {
+  final Value<String> lineId;
+  final Value<String> username;
+  final Value<int> completedSteps;
+  final Value<int> totalSteps;
+  final Value<int> drillAttempts;
+  final Value<int> drillClears;
+  final Value<double> bestAccuracy;
+  final Value<int> lastPracticedAt;
+  final Value<int> rowid;
+  const OpeningProgressCompanion({
+    this.lineId = const Value.absent(),
+    this.username = const Value.absent(),
+    this.completedSteps = const Value.absent(),
+    this.totalSteps = const Value.absent(),
+    this.drillAttempts = const Value.absent(),
+    this.drillClears = const Value.absent(),
+    this.bestAccuracy = const Value.absent(),
+    this.lastPracticedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  OpeningProgressCompanion.insert({
+    required String lineId,
+    required String username,
+    this.completedSteps = const Value.absent(),
+    this.totalSteps = const Value.absent(),
+    this.drillAttempts = const Value.absent(),
+    this.drillClears = const Value.absent(),
+    this.bestAccuracy = const Value.absent(),
+    required int lastPracticedAt,
+    this.rowid = const Value.absent(),
+  })  : lineId = Value(lineId),
+        username = Value(username),
+        lastPracticedAt = Value(lastPracticedAt);
+  static Insertable<OpeningProgressData> custom({
+    Expression<String>? lineId,
+    Expression<String>? username,
+    Expression<int>? completedSteps,
+    Expression<int>? totalSteps,
+    Expression<int>? drillAttempts,
+    Expression<int>? drillClears,
+    Expression<double>? bestAccuracy,
+    Expression<int>? lastPracticedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (lineId != null) 'line_id': lineId,
+      if (username != null) 'username': username,
+      if (completedSteps != null) 'completed_steps': completedSteps,
+      if (totalSteps != null) 'total_steps': totalSteps,
+      if (drillAttempts != null) 'drill_attempts': drillAttempts,
+      if (drillClears != null) 'drill_clears': drillClears,
+      if (bestAccuracy != null) 'best_accuracy': bestAccuracy,
+      if (lastPracticedAt != null) 'last_practiced_at': lastPracticedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  OpeningProgressCompanion copyWith(
+      {Value<String>? lineId,
+      Value<String>? username,
+      Value<int>? completedSteps,
+      Value<int>? totalSteps,
+      Value<int>? drillAttempts,
+      Value<int>? drillClears,
+      Value<double>? bestAccuracy,
+      Value<int>? lastPracticedAt,
+      Value<int>? rowid}) {
+    return OpeningProgressCompanion(
+      lineId: lineId ?? this.lineId,
+      username: username ?? this.username,
+      completedSteps: completedSteps ?? this.completedSteps,
+      totalSteps: totalSteps ?? this.totalSteps,
+      drillAttempts: drillAttempts ?? this.drillAttempts,
+      drillClears: drillClears ?? this.drillClears,
+      bestAccuracy: bestAccuracy ?? this.bestAccuracy,
+      lastPracticedAt: lastPracticedAt ?? this.lastPracticedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (lineId.present) {
+      map['line_id'] = Variable<String>(lineId.value);
+    }
+    if (username.present) {
+      map['username'] = Variable<String>(username.value);
+    }
+    if (completedSteps.present) {
+      map['completed_steps'] = Variable<int>(completedSteps.value);
+    }
+    if (totalSteps.present) {
+      map['total_steps'] = Variable<int>(totalSteps.value);
+    }
+    if (drillAttempts.present) {
+      map['drill_attempts'] = Variable<int>(drillAttempts.value);
+    }
+    if (drillClears.present) {
+      map['drill_clears'] = Variable<int>(drillClears.value);
+    }
+    if (bestAccuracy.present) {
+      map['best_accuracy'] = Variable<double>(bestAccuracy.value);
+    }
+    if (lastPracticedAt.present) {
+      map['last_practiced_at'] = Variable<int>(lastPracticedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OpeningProgressCompanion(')
+          ..write('lineId: $lineId, ')
+          ..write('username: $username, ')
+          ..write('completedSteps: $completedSteps, ')
+          ..write('totalSteps: $totalSteps, ')
+          ..write('drillAttempts: $drillAttempts, ')
+          ..write('drillClears: $drillClears, ')
+          ..write('bestAccuracy: $bestAccuracy, ')
+          ..write('lastPracticedAt: $lastPracticedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   late final $GamesTable games = $GamesTable(this);
   late final $MovesTable moves = $MovesTable(this);
   late final $AppSettingsTable appSettings = $AppSettingsTable(this);
   late final $SolvedPuzzlesTable solvedPuzzles = $SolvedPuzzlesTable(this);
+  late final $OpeningProgressTable openingProgress =
+      $OpeningProgressTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities =>
-      [games, moves, appSettings, solvedPuzzles];
+      [games, moves, appSettings, solvedPuzzles, openingProgress];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules(
         [
