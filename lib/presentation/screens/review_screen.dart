@@ -13,6 +13,7 @@ import '../../domain/models/insights_models.dart';
 import '../../domain/models/motif_fact.dart';
 import '../../domain/models/move_classification.dart';
 import '../providers/app_providers.dart';
+import '../providers/voice_coach_provider.dart';
 import '../theme/app_palette.dart';
 import '../widgets/classification_style.dart';
 import '../widgets/coach_card.dart';
@@ -86,6 +87,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   int _currentPly = 0;
   bool _isDraggingBoard = false;
   bool _overviewShownOnce = false;
+  VoiceCoachController? _voiceController;
+  String? _lastAutoSpokenMoveKey;
 
   // Show Best Line PV state
   bool _isShowingBestLine = false;
@@ -178,6 +181,13 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     super.initState();
     _whiteAtBottom = widget.game.userColor.trim().toLowerCase() != 'black';
     _currentPly = math.max(0, widget.initialPly ?? 0);
+    _voiceController = ref.read(voiceCoachProvider.notifier);
+  }
+
+  @override
+  void dispose() {
+    unawaited(_voiceController?.stop());
+    super.dispose();
   }
 
   static final RegExp _squarePattern = RegExp(r'^[a-h][1-8]$');
@@ -257,7 +267,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         !_isExploring) {
       return;
     }
-    HapticFeedback.selectionClick();
+    unawaited(HapticFeedback.selectionClick());
+    unawaited(_voiceController?.stop());
+    _lastAutoSpokenMoveKey = null;
     setState(() {
       _currentPly = target;
       _clearSpecialModes();
@@ -710,6 +722,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final isEngineBusy = ref.watch(
       analysisControllerProvider.select((s) => s.isBusy),
     );
+    final voiceState = ref.watch(voiceCoachProvider);
+    final voiceController = ref.read(voiceCoachProvider.notifier);
+    _voiceController = voiceController;
     final TemplateRealizer? realizer = realizerAsync.valueOrNull;
 
     final openingLabel = (widget.game.openingName != null &&
@@ -1071,6 +1086,37 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                         _handleRetryMovePlayed(currentMove, uci),
                       ));
 
+          final String? currentExplanation = (currentMove != null &&
+                  !isQuizHidden &&
+                  !_isExploring &&
+                  !_isRetryingMistake)
+              ? CoachCard.renderExplanation(
+                  move: currentMove,
+                  gameId: widget.game.id,
+                  templateRealizer: realizer,
+                  isUserMove: (widget.game.userColor.trim().toLowerCase() ==
+                              'white' &&
+                          currentMove.ply.isOdd) ||
+                      (widget.game.userColor.trim().toLowerCase() == 'black' &&
+                          !currentMove.ply.isOdd),
+                  moverLabel: currentMove.ply.isOdd ? 'White' : 'Black',
+                )
+              : null;
+
+          if (currentMove != null &&
+              currentExplanation != null &&
+              voiceState.autoSpeak &&
+              voiceState.status == VoiceCoachStatus.ready) {
+            final autoSpeakKey = '${widget.game.id}:${currentMove.ply}';
+            if (_lastAutoSpokenMoveKey != autoSpeakKey) {
+              _lastAutoSpokenMoveKey = autoSpeakKey;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                unawaited(voiceController.speak(currentExplanation));
+              });
+            }
+          }
+
           return LayoutBuilder(
             builder: (context, constraints) {
               final evalGraph = EvalGraph(
@@ -1084,6 +1130,20 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 gameId: widget.game.id,
                 userColor: widget.game.userColor,
                 templateRealizer: realizer,
+                voiceStatus: voiceState.status,
+                voiceDownloadProgress: voiceState.downloadProgress,
+                onSpeakPressed: currentExplanation == null
+                    ? null
+                    : () {
+                        if (voiceState.isActiveSpeech) {
+                          unawaited(voiceController.stop());
+                        } else {
+                          unawaited(voiceController.speak(currentExplanation));
+                        }
+                      },
+                onDownloadVoice: () =>
+                    unawaited(voiceController.downloadVoice()),
+                onCancelVoiceDownload: voiceController.cancelDownload,
                 displayCpWhite: evalCp,
                 displayMateWhite: evalMate,
                 displayIsWhiteToMove: evalIsWhiteToMove,

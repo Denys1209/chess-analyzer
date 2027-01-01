@@ -2,6 +2,7 @@ import 'package:chess_analyzer/data/db/app_database.dart';
 import 'package:chess_analyzer/domain/coach/template_realizer.dart';
 import 'package:chess_analyzer/domain/models/motif_fact.dart';
 import 'package:chess_analyzer/domain/models/move_classification.dart';
+import 'package:chess_analyzer/presentation/providers/voice_coach_provider.dart';
 import 'package:chess_analyzer/presentation/widgets/classification_style.dart';
 import 'package:chess_analyzer/presentation/widgets/coach_card.dart';
 import 'package:flutter/material.dart';
@@ -529,6 +530,68 @@ void main() {
       expect(undoCalled, isTrue);
       expect(resetCalled, isTrue);
       expect(exitCalled, isTrue);
+    });
+
+    testWidgets(
+        'renders coach_speak_button and inline Piper voice download banner when notDownloaded',
+        (tester) async {
+      var speakTapped = false;
+      var downloadTapped = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CoachCard(
+              move: _makeMove(),
+              gameId: 7,
+              userColor: 'white',
+              voiceStatus: VoiceCoachStatus.notDownloaded,
+              onSpeakPressed: () => speakTapped = true,
+              onDownloadVoice: () => downloadTapped = true,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byKey(const Key('coach_speak_button')), findsOneWidget);
+      expect(find.byKey(const Key('coach_voice_download_banner')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('coach_speak_button')));
+      await tester.pumpAndSettle();
+
+      expect(speakTapped, isTrue);
+      expect(
+        find.byKey(const Key('coach_voice_download_banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('en_US-hfc_female-medium'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('coach_voice_download_button')));
+      expect(downloadTapped, isTrue);
+
+      // While downloading, banner shows progress percentage and Cancel button.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CoachCard(
+              move: _makeMove(),
+              gameId: 7,
+              userColor: 'white',
+              voiceStatus: VoiceCoachStatus.downloading,
+              voiceDownloadProgress: 0.42,
+              onSpeakPressed: () {},
+              onCancelVoiceDownload: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.textContaining('42%'), findsOneWidget);
+      expect(find.byKey(const Key('coach_voice_cancel_button')), findsOneWidget);
     });
   });
 }

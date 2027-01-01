@@ -5,6 +5,7 @@ import '../../data/db/app_database.dart';
 import '../../domain/coach/template_realizer.dart';
 import '../../domain/models/motif_fact.dart';
 import '../../domain/models/move_classification.dart';
+import '../providers/voice_coach_provider.dart';
 import '../theme/app_palette.dart';
 import 'classification_style.dart';
 import 'eval_bar.dart';
@@ -22,7 +23,7 @@ enum RetryFeedbackStatus {
 
 /// Displays move classification, plain-English coach commentary, Best Line PV
 /// stepper controls, Why It Fails refutation stepper, and Retry Mistake actions.
-class CoachCard extends StatelessWidget {
+class CoachCard extends StatefulWidget {
   const CoachCard({
     super.key,
     required this.move,
@@ -65,6 +66,11 @@ class CoachCard extends StatelessWidget {
     this.onExploreUndo,
     this.onExploreReset,
     this.onExitExplore,
+    this.voiceStatus,
+    this.voiceDownloadProgress = 0.0,
+    this.onSpeakPressed,
+    this.onDownloadVoice,
+    this.onCancelVoiceDownload,
   });
 
   /// Currently selected move (`null` at starting position ply `0`).
@@ -189,6 +195,24 @@ class CoachCard extends StatelessWidget {
   /// Exits Explore mode.
   final VoidCallback? onExitExplore;
 
+  /// Optional offline Piper TTS Voice Coach status.
+  final VoiceCoachStatus? voiceStatus;
+
+  /// Download progress (`0.0..1.0`) when [voiceStatus] is downloading.
+  final double voiceDownloadProgress;
+
+  /// Called when the user taps the Speak / Stop button in the header.
+  final VoidCallback? onSpeakPressed;
+
+  /// Called when the user taps Download inside the inline voice banner.
+  final VoidCallback? onDownloadVoice;
+
+  /// Called when the user cancels an active voice download.
+  final VoidCallback? onCancelVoiceDownload;
+
+  @override
+  State<CoachCard> createState() => _CoachCardState();
+
   /// Returns `true` when [move] is an error (`inaccuracy`, `mistake`, `miss`,
   /// or `blunder`) with a non-empty `refutationPvUci`.
   static bool canShowRefutation(Move move) {
@@ -272,17 +296,43 @@ class CoachCard extends StatelessWidget {
         : '';
     return '${move.sanMove} is classified as ${classification.label.toLowerCase()}.$bestPart';
   }
+}
+
+class _CoachCardState extends State<CoachCard> {
+  bool _showVoiceDownloadPrompt = false;
+
+  @override
+  void didUpdateWidget(covariant CoachCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final status = widget.voiceStatus;
+    if (status == VoiceCoachStatus.ready ||
+        status == VoiceCoachStatus.synthesizing ||
+        status == VoiceCoachStatus.speaking) {
+      _showVoiceDownloadPrompt = false;
+    }
+  }
+
+  void _handleSpeakTap() {
+    final status = widget.voiceStatus;
+    if (status == VoiceCoachStatus.notDownloaded ||
+        status == VoiceCoachStatus.error) {
+      setState(() {
+        _showVoiceDownloadPrompt = true;
+      });
+    }
+    widget.onSpeakPressed?.call();
+  }
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final currentMove = move;
+    final currentMove = widget.move;
 
-    if (isExploring) {
+    if (widget.isExploring) {
       final exploreEvalLabel = EvalBar.formatEvalLabel(
-        cpWhite: displayCpWhite ?? currentMove?.cpEvalAfter,
-        mateWhite: displayMateWhite ?? currentMove?.mateEvalAfter,
-        isWhiteToMove: displayIsWhiteToMove,
+        cpWhite: widget.displayCpWhite ?? currentMove?.cpEvalAfter,
+        mateWhite: widget.displayMateWhite ?? currentMove?.mateEvalAfter,
+        isWhiteToMove: widget.displayIsWhiteToMove,
       );
       final originLabel = currentMove == null
           ? 'From Starting Position'
@@ -290,13 +340,13 @@ class CoachCard extends StatelessWidget {
       return _ExploreCoachCard(
         originLabel: originLabel,
         evalLabel: exploreEvalLabel,
-        lineSans: exploreLineSans,
-        bestReplySan: exploreBestReplySan,
-        isThinking: isExploreThinking,
-        isEngineBusy: isExploreEngineBusy,
-        onUndo: onExploreUndo,
-        onReset: onExploreReset,
-        onExit: onExitExplore,
+        lineSans: widget.exploreLineSans,
+        bestReplySan: widget.exploreBestReplySan,
+        isThinking: widget.isExploreThinking,
+        isEngineBusy: widget.isExploreEngineBusy,
+        onUndo: widget.onExploreUndo,
+        onReset: widget.onExploreReset,
+        onExit: widget.onExitExplore,
       );
     }
 
@@ -354,40 +404,40 @@ class CoachCard extends StatelessWidget {
         MoveClassification.fromDbValue(currentMove.classification);
     final style = ClassificationStyle.of(classification);
     final hasDisplayEvalOverride =
-        displayCpWhite != null || displayMateWhite != null;
+        widget.displayCpWhite != null || widget.displayMateWhite != null;
     final evalLabel = EvalBar.formatEvalLabel(
       cpWhite: hasDisplayEvalOverride
-          ? displayCpWhite
+          ? widget.displayCpWhite
           : currentMove.cpEvalAfter,
       mateWhite: hasDisplayEvalOverride
-          ? displayMateWhite
+          ? widget.displayMateWhite
           : currentMove.mateEvalAfter,
-      isWhiteToMove: displayIsWhiteToMove,
+      isWhiteToMove: widget.displayIsWhiteToMove,
     );
     final moveNumber = (currentMove.ply + 1) ~/ 2;
     final movePrefix = currentMove.ply.isOdd ? '$moveNumber.' : '$moveNumber...';
-    final normalizedUserColor = userColor.trim().toLowerCase();
+    final normalizedUserColor = widget.userColor.trim().toLowerCase();
     final isWhiteMove = currentMove.ply.isOdd;
     final isUserMove = (normalizedUserColor == 'white' && isWhiteMove) ||
         (normalizedUserColor == 'black' && !isWhiteMove);
-    final explanation = renderExplanation(
+    final explanation = CoachCard.renderExplanation(
       move: currentMove,
-      gameId: gameId,
-      templateRealizer: templateRealizer,
+      gameId: widget.gameId,
+      templateRealizer: widget.templateRealizer,
       isUserMove: isUserMove,
       moverLabel: isWhiteMove ? 'White' : 'Black',
     );
 
     final hasBestLine = (currentMove.bestPvUci?.trim().isNotEmpty ?? false) ||
         (currentMove.bestMoveUci?.trim().length ?? 0) >= 4;
-    final hasRefutation = canShowRefutation(currentMove);
+    final hasRefutation = CoachCard.canShowRefutation(currentMove);
     final showRetryButton =
-        canRetryMove(move: currentMove, userColor: userColor);
+        CoachCard.canRetryMove(move: currentMove, userColor: widget.userColor);
 
-    final Widget? evalSwingChip = (!isQuizHidden &&
-            !isRetryingMistake &&
-            !isShowingBestLine &&
-            !isShowingRefutation &&
+    final Widget? evalSwingChip = (!widget.isQuizHidden &&
+            !widget.isRetryingMistake &&
+            !widget.isShowingBestLine &&
+            !widget.isShowingRefutation &&
             (currentMove.cpEvalBefore != null ||
                 currentMove.mateEvalBefore != null) &&
             (currentMove.cpEvalAfter != null ||
@@ -402,28 +452,39 @@ class CoachCard extends StatelessWidget {
           )
         : null;
 
-    final Widget bodyContent = isRetryingMistake
+    final voiceStatus = widget.voiceStatus;
+    final isDownloadingVoice = voiceStatus == VoiceCoachStatus.downloading ||
+        voiceStatus == VoiceCoachStatus.extracting;
+    final showInlineVoiceBanner = widget.onSpeakPressed != null &&
+        !widget.isQuizHidden &&
+        !widget.isRetryingMistake &&
+        (isDownloadingVoice ||
+            (_showVoiceDownloadPrompt &&
+                (voiceStatus == VoiceCoachStatus.notDownloaded ||
+                    voiceStatus == VoiceCoachStatus.error)));
+
+    final Widget bodyContent = widget.isRetryingMistake
         ? _RetryFeedbackPanel(
-            key: ValueKey('retry_${currentMove.ply}_${retryStatus.name}'),
-            status: retryStatus,
+            key: ValueKey('retry_${currentMove.ply}_${widget.retryStatus.name}'),
+            status: widget.retryStatus,
             bestMoveLabel:
                 currentMove.bestMoveSan ?? currentMove.bestMoveUci ?? '',
-            alternateSan: retryAlternateSan,
-            isGameBlunder: retryIsGameBlunder,
-            refutationSan: retryRefutationSan,
-            engineBusy: retryEngineBusy,
-            onShowSolution: onShowSolution,
-            onExitRetry: onExitRetry,
+            alternateSan: widget.retryAlternateSan,
+            isGameBlunder: widget.retryIsGameBlunder,
+            refutationSan: widget.retryRefutationSan,
+            engineBusy: widget.retryEngineBusy,
+            onShowSolution: widget.onShowSolution,
+            onExitRetry: widget.onExitRetry,
           )
-        : isQuizHidden
+        : widget.isQuizHidden
             ? _QuizPromptPanel(
                 key: ValueKey('quiz_${currentMove.ply}'),
-                onStartRetry: onStartRetry,
-                onRevealQuiz: onRevealQuiz,
+                onStartRetry: widget.onStartRetry,
+                onRevealQuiz: widget.onRevealQuiz,
               )
             : Column(
                 key: ValueKey(
-                  'commentary_${currentMove.ply}_${isShowingBestLine}_$isShowingRefutation',
+                  'commentary_${currentMove.ply}_${widget.isShowingBestLine}_${widget.isShowingRefutation}',
                 ),
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
@@ -437,7 +498,21 @@ class CoachCard extends StatelessWidget {
                       color: palette.textSecondary,
                     ),
                   ),
-                  if (isShowingBestLine) ...[
+                  if (showInlineVoiceBanner) ...[
+                    const SizedBox(height: 10),
+                    _VoiceDownloadBanner(
+                      status: voiceStatus ?? VoiceCoachStatus.notDownloaded,
+                      progress: widget.voiceDownloadProgress,
+                      onDownload: widget.onDownloadVoice,
+                      onCancel: widget.onCancelVoiceDownload,
+                      onDismiss: () {
+                        setState(() {
+                          _showVoiceDownloadPrompt = false;
+                        });
+                      },
+                    ),
+                  ],
+                  if (widget.isShowingBestLine) ...[
                     const SizedBox(height: 12),
                     _PvStepperBar(
                       barKey: const Key('pv_stepper_bar'),
@@ -448,18 +523,18 @@ class CoachCard extends StatelessWidget {
                       titlePrefix: 'Best Line',
                       prevTooltip: 'Previous best-line move',
                       nextTooltip: 'Next best-line move',
-                      stepIndex: pvStepIndex,
-                      totalSteps: pvTotalSteps,
-                      currentSan: pvCurrentSan,
+                      stepIndex: widget.pvStepIndex,
+                      totalSteps: widget.pvTotalSteps,
+                      currentSan: widget.pvCurrentSan,
                       backgroundColor:
                           palette.emeraldDarkBg.withValues(alpha: 0.42),
                       borderColor: palette.emerald.withValues(alpha: 0.45),
                       accentTextColor: palette.emeraldText,
-                      onPrev: onPvPrev,
-                      onNext: onPvNext,
-                      onExit: onToggleBestLine,
+                      onPrev: widget.onPvPrev,
+                      onNext: widget.onPvNext,
+                      onExit: widget.onToggleBestLine,
                     ),
-                  ] else if (isShowingRefutation) ...[
+                  ] else if (widget.isShowingRefutation) ...[
                     const SizedBox(height: 12),
                     _PvStepperBar(
                       barKey: const Key('refutation_stepper_bar'),
@@ -470,16 +545,16 @@ class CoachCard extends StatelessWidget {
                       titlePrefix: 'Why It Fails',
                       prevTooltip: 'Previous refutation move',
                       nextTooltip: 'Next refutation move',
-                      stepIndex: refutationStepIndex,
-                      totalSteps: refutationTotalSteps,
-                      currentSan: refutationCurrentSan,
+                      stepIndex: widget.refutationStepIndex,
+                      totalSteps: widget.refutationTotalSteps,
+                      currentSan: widget.refutationCurrentSan,
                       backgroundColor:
                           palette.errorDarkBg.withValues(alpha: 0.55),
                       borderColor: palette.errorRose.withValues(alpha: 0.55),
                       accentTextColor: palette.errorText,
-                      onPrev: onRefutationPrev,
-                      onNext: onRefutationNext,
-                      onExit: onToggleRefutation,
+                      onPrev: widget.onRefutationPrev,
+                      onNext: widget.onRefutationNext,
+                      onExit: widget.onToggleRefutation,
                     ),
                   ] else if (hasBestLine ||
                       hasRefutation ||
@@ -492,7 +567,7 @@ class CoachCard extends StatelessWidget {
                           Expanded(
                             child: FilledButton.tonalIcon(
                               key: const Key('retry_mistake_button'),
-                              onPressed: onStartRetry,
+                              onPressed: widget.onStartRetry,
                               style: FilledButton.styleFrom(
                                 backgroundColor:
                                     palette.amber.withValues(alpha: 0.2),
@@ -522,7 +597,7 @@ class CoachCard extends StatelessWidget {
                           Expanded(
                             child: OutlinedButton.icon(
                               key: const Key('toggle_best_line_button'),
-                              onPressed: onToggleBestLine,
+                              onPressed: widget.onToggleBestLine,
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: palette.emeraldLight,
                                 side: BorderSide(
@@ -553,7 +628,7 @@ class CoachCard extends StatelessWidget {
                           Expanded(
                             child: OutlinedButton.icon(
                               key: const Key('toggle_refutation_button'),
-                              onPressed: onToggleRefutation,
+                              onPressed: widget.onToggleRefutation,
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: palette.errorText,
                                 side: BorderSide(
@@ -598,11 +673,11 @@ class CoachCard extends StatelessWidget {
         color: palette.surface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: isRetryingMistake || isQuizHidden
+          color: widget.isRetryingMistake || widget.isQuizHidden
               ? palette.amber.withValues(alpha: 0.6)
-              : isShowingRefutation
+              : widget.isShowingRefutation
                   ? palette.errorRose.withValues(alpha: 0.6)
-                  : isShowingBestLine
+                  : widget.isShowingBestLine
                       ? palette.emerald.withValues(alpha: 0.6)
                       : palette.border,
         ),
@@ -614,7 +689,7 @@ class CoachCard extends StatelessWidget {
           Row(
             children: [
               Semantics(
-                label: isQuizHidden
+                label: widget.isQuizHidden
                     ? 'Quiz mode: mistake hidden'
                     : 'Move classification: ${style.label}',
                 child: Container(
@@ -624,10 +699,10 @@ class CoachCard extends StatelessWidget {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: isQuizHidden ? palette.amber : style.color,
+                    color: widget.isQuizHidden ? palette.amber : style.color,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: isQuizHidden
+                  child: widget.isQuizHidden
                       ? const Icon(
                           Icons.quiz_rounded,
                           size: 16,
@@ -666,19 +741,30 @@ class CoachCard extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      isQuizHidden ? 'Quiz · Find the Best Move' : style.label,
+                      widget.isQuizHidden
+                          ? 'Quiz · Find the Best Move'
+                          : style.label,
                       key: const Key('coach_classification_label'),
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: isQuizHidden ? palette.amberLight : labelColor,
+                        color:
+                            widget.isQuizHidden ? palette.amberLight : labelColor,
                       ),
                     ),
                   ],
                 ),
               ),
-              if (!isQuizHidden) ...[
-                const SizedBox(width: 8),
+              if (!widget.isQuizHidden && widget.onSpeakPressed != null) ...[
+                const SizedBox(width: 4),
+                _CoachSpeakIconButton(
+                  buttonKey: const Key('coach_speak_button'),
+                  status: voiceStatus ?? VoiceCoachStatus.notDownloaded,
+                  onPressed: _handleSpeakTap,
+                ),
+              ],
+              if (!widget.isQuizHidden) ...[
+                const SizedBox(width: 6),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -1456,6 +1542,180 @@ class _ExploreCoachCard extends StatelessWidget {
               ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CoachSpeakIconButton extends StatelessWidget {
+  const _CoachSpeakIconButton({
+    required this.buttonKey,
+    required this.status,
+    required this.onPressed,
+  });
+
+  final Key buttonKey;
+  final VoiceCoachStatus status;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final isSpeaking = status == VoiceCoachStatus.speaking;
+    final isBusy = status == VoiceCoachStatus.synthesizing ||
+        status == VoiceCoachStatus.downloading ||
+        status == VoiceCoachStatus.extracting;
+
+    return Tooltip(
+      message: isSpeaking
+          ? 'Stop Coach voice'
+          : isBusy
+              ? 'Preparing Coach voice...'
+              : 'Read Coach explanation aloud',
+      child: IconButton(
+        key: buttonKey,
+        onPressed: onPressed,
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        padding: EdgeInsets.zero,
+        visualDensity: VisualDensity.compact,
+        icon: isBusy
+            ? SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: palette.emeraldLight,
+                ),
+              )
+            : Icon(
+                isSpeaking
+                    ? Icons.stop_circle_rounded
+                    : Icons.volume_up_rounded,
+                size: 20,
+                color: isSpeaking ? palette.emeraldLight : palette.textMuted,
+              ),
+      ),
+    );
+  }
+}
+
+class _VoiceDownloadBanner extends StatelessWidget {
+  const _VoiceDownloadBanner({
+    required this.status,
+    required this.progress,
+    this.onDownload,
+    this.onCancel,
+    required this.onDismiss,
+  });
+
+  final VoiceCoachStatus status;
+  final double progress;
+  final VoidCallback? onDownload;
+  final VoidCallback? onCancel;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final isDownloading = status == VoiceCoachStatus.downloading;
+    final isExtracting = status == VoiceCoachStatus.extracting;
+    final pct = (progress * 100).round().clamp(0, 100);
+
+    return Container(
+      key: const Key('coach_voice_download_banner'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: palette.background,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: palette.emerald.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.record_voice_over_rounded,
+                size: 16,
+                color: palette.emeraldLight,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isExtracting
+                      ? 'Extracting Piper Voice...'
+                      : isDownloading
+                          ? 'Downloading Piper Voice... $pct%'
+                          : 'Download Piper Voice (en_US-hfc_female-medium · ~83 MB)',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: palette.textPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              if (isDownloading || isExtracting)
+                TextButton(
+                  key: const Key('coach_voice_cancel_button'),
+                  onPressed: onCancel,
+                  style: TextButton.styleFrom(
+                    foregroundColor: palette.textMuted,
+                    minimumSize: const Size(44, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text(
+                    'Cancel',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                )
+              else ...[
+                FilledButton.tonal(
+                  key: const Key('coach_voice_download_button'),
+                  onPressed: onDownload,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: palette.emerald.withValues(alpha: 0.2),
+                    foregroundColor: palette.emeraldLight,
+                    minimumSize: const Size(44, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text(
+                    'Download',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                IconButton(
+                  onPressed: onDismiss,
+                  tooltip: 'Dismiss',
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 16,
+                    color: palette.textMuted,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (isDownloading || isExtracting) ...[
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: isExtracting ? null : progress,
+                minHeight: 5,
+                backgroundColor: palette.border,
+                valueColor: AlwaysStoppedAnimation<Color>(palette.emerald),
+              ),
+            ),
+          ],
         ],
       ),
     );
