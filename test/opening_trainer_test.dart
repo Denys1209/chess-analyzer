@@ -26,13 +26,13 @@ void main() {
   });
 
   group('OpeningCatalog & opening_lines.json validation', () {
-    test('contains 10 classic openings (5 White, 5 Black) with 20 legal lines', () {
-      expect(catalog.courses.length, 10);
-      expect(catalog.coursesForSide('white').length, 5);
-      expect(catalog.coursesForSide('black').length, 5);
+    test('contains 26 classic openings (11 White, 15 Black) with 52 legal lines', () {
+      expect(catalog.courses.length, 26);
+      expect(catalog.coursesForSide('white').length, 11);
+      expect(catalog.coursesForSide('black').length, 15);
 
       final allLines = catalog.courses.expand((c) => c.lines).toList();
-      expect(allLines.length, 20);
+      expect(allLines.length, 52);
 
       final ecoPattern = RegExp(r'\([A-E]\d{2}\)');
       final seenLineIds = <String>{};
@@ -406,19 +406,19 @@ void main() {
       expect(find.byKey(const Key('opening_leak_card')), findsOneWidget);
       expect(find.text('Your Top Opening Leak'), findsOneWidget);
       expect(find.text('Fix This Opening'), findsOneWidget);
-      expect(find.text('10 openings'), findsOneWidget);
+      expect(find.text('26 openings'), findsOneWidget);
 
-      // Filter to As White (5 openings)
+      // Filter to As White (11 openings)
       await tester.tap(find.byKey(const Key('opening_side_filter_white')));
       await tester.pumpAndSettle();
-      expect(find.text('5 openings'), findsOneWidget);
+      expect(find.text('11 openings'), findsOneWidget);
       expect(find.byKey(const Key('opening_course_card_italian_game')), findsOneWidget);
       expect(find.byKey(const Key('opening_course_card_sicilian_defense')), findsNothing);
 
-      // Filter to As Black (5 openings)
+      // Filter to As Black (15 openings)
       await tester.tap(find.byKey(const Key('opening_side_filter_black')));
       await tester.pumpAndSettle();
-      expect(find.text('5 openings'), findsOneWidget);
+      expect(find.text('15 openings'), findsOneWidget);
       expect(find.byKey(const Key('opening_course_card_sicilian_defense')), findsOneWidget);
       expect(find.byKey(const Key('opening_course_card_italian_game')), findsNothing);
 

@@ -186,21 +186,57 @@ class OpeningCatalog {
         'italian': 'italian_game',
         'giuoco': 'italian_game',
         'two knights': 'italian_game',
+        'evans gambit': 'italian_game',
         'london': 'london_system',
+        'queen\'s gambit declined': 'qgd_black',
+        'queens gambit declined': 'qgd_black',
+        'ragozin': 'qgd_black',
+        'queen\'s gambit accepted': 'qga_black',
+        'queens gambit accepted': 'qga_black',
+        'semi-slav': 'slav_defense',
+        'semi slav': 'slav_defense',
+        'slav': 'slav_defense',
         'queen\'s gambit': 'queens_gambit',
         'queens gambit': 'queens_gambit',
-        'slav': 'queens_gambit',
         'ruy lopez': 'ruy_lopez',
         'spanish': 'ruy_lopez',
         'scotch': 'scotch_game',
+        'vienna': 'vienna_game',
+        'king\'s gambit': 'kings_gambit',
+        'kings gambit': 'kings_gambit',
+        'falkbeer': 'kings_gambit',
+        'alapin': 'anti_sicilian',
+        'rossolimo': 'anti_sicilian',
+        'catalan': 'catalan_opening',
+        'english': 'english_opening',
+        'reti': 'reti_opening',
+        'réti': 'reti_opening',
+        'king\'s indian attack': 'reti_opening',
+        'petrov': 'petrov_defense',
+        'petroff': 'petrov_defense',
+        'russian game': 'petrov_defense',
         'sicilian': 'sicilian_defense',
         'french': 'french_defense',
         'caro-kann': 'caro_kann',
         'caro kann': 'caro_kann',
+        'nimzo-indian': 'nimzo_indian',
+        'nimzo indian': 'nimzo_indian',
+        'queen\'s indian': 'queens_indian',
+        'queens indian': 'queens_indian',
+        'bogo-indian': 'queens_indian',
+        'bogo indian': 'queens_indian',
+        'grunfeld': 'grunfeld_defense',
+        'grünfeld': 'grunfeld_defense',
+        'benko': 'benoni_benko',
+        'benoni': 'benoni_benko',
+        'dutch': 'dutch_defense',
         'king\'s indian': 'kings_indian',
         'kings indian': 'kings_indian',
         'scandinavian': 'scandinavian_defense',
         'center counter': 'scandinavian_defense',
+        'pirc': 'pirc_alekhine',
+        'alekhine': 'pirc_alekhine',
+        'modern defense': 'pirc_alekhine',
       };
 
       for (final entry in keywordToCourseId.entries) {
@@ -235,19 +271,34 @@ class OpeningCatalog {
     final numPart = int.tryParse(eco.substring(1, 3));
     if (numPart == null) return null;
 
-    if (letter == 'B') {
+    if (letter == 'A') {
+      if (numPart >= 4 && numPart <= 9) return 'reti_opening';
+      if (numPart >= 10 && numPart <= 39) return 'english_opening';
+      if (numPart >= 56 && numPart <= 79) return 'benoni_benko';
+      if (numPart >= 80 && numPart <= 99) return 'dutch_defense';
+    } else if (letter == 'B') {
       if (numPart == 1) return 'scandinavian_defense';
+      if (numPart >= 2 && numPart <= 9) return 'pirc_alekhine';
       if (numPart >= 10 && numPart <= 19) return 'caro_kann';
       if (numPart >= 20 && numPart <= 99) return 'sicilian_defense';
     } else if (letter == 'C') {
       if (numPart >= 0 && numPart <= 19) return 'french_defense';
-      if (numPart == 45) return 'scotch_game';
+      if (numPart >= 25 && numPart <= 29) return 'vienna_game';
+      if (numPart >= 30 && numPart <= 39) return 'kings_gambit';
+      if (numPart >= 42 && numPart <= 43) return 'petrov_defense';
+      if (numPart >= 44 && numPart <= 45) return 'scotch_game';
       if (numPart >= 50 && numPart <= 59) return 'italian_game';
       if (numPart >= 60 && numPart <= 99) return 'ruy_lopez';
     } else if (letter == 'D') {
       if (numPart == 2) return 'london_system';
+      if (numPart >= 10 && numPart <= 19) return 'slav_defense';
+      if (numPart >= 20 && numPart <= 29) return 'qga_black';
       if (numPart >= 6 && numPart <= 69) return 'queens_gambit';
+      if (numPart >= 70 && numPart <= 99) return 'grunfeld_defense';
     } else if (letter == 'E') {
+      if (numPart >= 0 && numPart <= 9) return 'catalan_opening';
+      if (numPart >= 11 && numPart <= 19) return 'queens_indian';
+      if (numPart >= 20 && numPart <= 59) return 'nimzo_indian';
       if (numPart >= 60 && numPart <= 99) return 'kings_indian';
     }
     return null;
