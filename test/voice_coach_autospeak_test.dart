@@ -454,23 +454,29 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
-      // Step 0 idea auto-spoken on entry.
-      expect(synth.synthesizedTexts.length, 1);
+      // Step 0 idea auto-spoken on entry, and Step 1 lookahead prefetched.
+      expect(player.playCount, 1);
+      expect(synth.synthesizedTexts.length, 2);
       expect(
-        synth.synthesizedTexts.first,
+        synth.synthesizedTexts[0],
         contains(line.steps[0].idea.substring(0, 12)),
       );
+      expect(
+        synth.synthesizedTexts[1],
+        contains(line.steps[1].idea.substring(0, 12)),
+      );
 
-      // Step forward to Step 1 -> auto-speaks step 1 idea.
+      // Step forward to Step 1 -> plays Step 1 from LRU cache & prefetches Step 2.
       await tester.ensureVisible(find.byKey(const Key('trainer_next_btn')));
       await tester.tap(find.byKey(const Key('trainer_next_btn')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
-      expect(synth.synthesizedTexts.length, 2);
+      expect(player.playCount, 2);
+      expect(synth.synthesizedTexts.length, 3);
       expect(
-        synth.synthesizedTexts[1],
-        contains(line.steps[1].idea.substring(0, 12)),
+        synth.synthesizedTexts[2],
+        contains(line.steps[2].idea.substring(0, 12)),
       );
 
       final stopCountBeforeDispose = player.stopCount;

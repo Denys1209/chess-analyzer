@@ -432,11 +432,17 @@ class _OpeningTrainerScreenState extends ConsumerState<OpeningTrainerScreen>
           final autoSpeakKey = 'learn:${line.id}:$_learnStepIndex';
           if (_lastAutoSpokenKey != autoSpeakKey) {
             _lastAutoSpokenKey = autoSpeakKey;
+            final nextStepIdea = (_learnStepIndex + 1 < steps.length)
+                ? steps[_learnStepIndex + 1].idea.trim()
+                : '';
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (!mounted || _mode != OpeningTrainerMode.learn) return;
               unawaited(
                 voiceController.speak(textToSpeak, toggleIfSame: false),
               );
+              if (nextStepIdea.isNotEmpty) {
+                voiceController.prefetch(nextStepIdea);
+              }
             });
           }
         }

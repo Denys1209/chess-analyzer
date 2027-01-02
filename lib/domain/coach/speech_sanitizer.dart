@@ -35,6 +35,8 @@ class SpeechSanitizer {
   // Repeated punctuation or whitespace.
   static final RegExp _multiSpacePattern = RegExp(r'\s+');
   static final RegExp _spaceBeforePunctPattern = RegExp(r'\s+([,.;:!?])');
+  static final RegExp _sentenceBoundaryPattern = RegExp(r'(?<=[.!?])\s+');
+  static const int _minSentenceChunkLength = 12;
 
   static const Map<String, String> _pieceNames = <String, String>{
     'K': 'king',
@@ -124,5 +126,51 @@ class SpeechSanitizer {
     }
 
     return result;
+  }
+
+  /// Splits [sanitizedText] into natural sentence chunks for pipelined TTS
+  /// streaming.
+  ///
+  /// Preserves sentence-ending punctuation, trims whitespace, and merges tiny
+  /// fragments (< 12 characters) with an adjacent sentence so playback never
+  /// produces choppy micro-clips. Single-sentence input returns a 1-element
+  /// list; blank input returns an empty list.
+  static List<String> splitIntoSentences(String sanitizedText) {
+    final trimmed = sanitizedText.trim();
+    if (trimmed.isEmpty) return const <String>[];
+
+    final rawParts = trimmed
+        .split(_sentenceBoundaryPattern)
+        .map((part) => part.trim())
+        .where((part) => part.isNotEmpty)
+        .toList();
+
+    if (rawParts.length <= 1) {
+      return rawParts;
+    }
+
+    final merged = <String>[];
+    String? pendingShortPrefix;
+
+    for (final part in rawParts) {
+      final combined =
+          pendingShortPrefix == null ? part : '$pendingShortPrefix $part';
+      if (combined.length < _minSentenceChunkLength) {
+        pendingShortPrefix = combined;
+      } else {
+        merged.add(combined);
+        pendingShortPrefix = null;
+      }
+    }
+
+    if (pendingShortPrefix != null) {
+      if (merged.isNotEmpty) {
+        merged[merged.length - 1] = '${merged.last} $pendingShortPrefix';
+      } else {
+        merged.add(pendingShortPrefix);
+      }
+    }
+
+    return merged;
   }
 }
