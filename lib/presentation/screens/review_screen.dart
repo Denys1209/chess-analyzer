@@ -89,6 +89,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   bool _overviewShownOnce = false;
   VoiceCoachController? _voiceController;
   String? _lastAutoSpokenMoveKey;
+  String? _lastPrefetchedMoveKey;
 
   // Show Best Line PV state
   bool _isShowingBestLine = false;
@@ -1103,21 +1104,72 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 )
               : null;
 
-          if (currentMove != null &&
-              currentExplanation != null &&
-              voiceState.autoSpeak &&
-              voiceState.isInstalled) {
-            final autoSpeakKey = '${widget.game.id}:${currentMove.ply}';
-            if (_lastAutoSpokenMoveKey != autoSpeakKey) {
+          if (voiceState.autoSpeak &&
+              voiceState.isInstalled &&
+              !_isExploring &&
+              !_isRetryingMistake) {
+            final Move? nextMove =
+                effectivePly < moves.length ? moves[effectivePly] : null;
+            final bool nextIsQuizHidden = _quizMode &&
+                nextMove != null &&
+                CoachCard.canRetryMove(
+                  move: nextMove,
+                  userColor: widget.game.userColor,
+                ) &&
+                !_revealedOrRetriedMoveIds.contains(nextMove.id);
+            final String? nextExplanation =
+                (nextMove != null && !nextIsQuizHidden)
+                    ? CoachCard.renderExplanation(
+                        move: nextMove,
+                        gameId: widget.game.id,
+                        templateRealizer: realizer,
+                        isUserMove: (widget.game.userColor
+                                        .trim()
+                                        .toLowerCase() ==
+                                    'white' &&
+                                nextMove.ply.isOdd) ||
+                            (widget.game.userColor.trim().toLowerCase() ==
+                                    'black' &&
+                                !nextMove.ply.isOdd),
+                        moverLabel: nextMove.ply.isOdd ? 'White' : 'Black',
+                      )
+                    : null;
+
+            final bool shouldAutoSpeak =
+                currentMove != null && currentExplanation != null;
+            final String? autoSpeakKey = shouldAutoSpeak
+                ? '${widget.game.id}:${currentMove.ply}'
+                : null;
+            final bool triggerSpeak =
+                autoSpeakKey != null && _lastAutoSpokenMoveKey != autoSpeakKey;
+            if (triggerSpeak) {
               _lastAutoSpokenMoveKey = autoSpeakKey;
+            }
+
+            final String? prefetchKey =
+                (nextMove != null && nextExplanation != null)
+                    ? '${widget.game.id}:${nextMove.ply}'
+                    : null;
+            final bool triggerPrefetch =
+                prefetchKey != null && _lastPrefetchedMoveKey != prefetchKey;
+            if (triggerPrefetch) {
+              _lastPrefetchedMoveKey = prefetchKey;
+            }
+
+            if (triggerSpeak || triggerPrefetch) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (!mounted) return;
-                unawaited(
-                  voiceController.speak(
-                    currentExplanation,
-                    toggleIfSame: false,
-                  ),
-                );
+                if (triggerSpeak) {
+                  unawaited(
+                    voiceController.speak(
+                      currentExplanation!,
+                      toggleIfSame: false,
+                    ),
+                  );
+                }
+                if (triggerPrefetch) {
+                  voiceController.prefetch(nextExplanation!);
+                }
               });
             }
           }

@@ -199,6 +199,7 @@ void _piperWorkerEntry(SendPort mainSendPort) {
           final modelPath = rawMessage['modelPath'] as String? ?? '';
           final tokensPath = rawMessage['tokensPath'] as String? ?? '';
           final dataDir = rawMessage['dataDir'] as String? ?? '';
+          final numThreads = (Platform.numberOfProcessors ~/ 2).clamp(2, 4);
 
           final config = sherpa_onnx.OfflineTtsConfig(
             model: sherpa_onnx.OfflineTtsModelConfig(
@@ -210,7 +211,7 @@ void _piperWorkerEntry(SendPort mainSendPort) {
                 noiseScaleW: 0.8,
                 lengthScale: 1.0,
               ),
-              numThreads: 2,
+              numThreads: numThreads,
               provider: 'cpu',
             ),
           );
@@ -280,7 +281,8 @@ class AudioPlayersVoicePlayer implements VoiceAudioPlayer {
       StreamController<void>.broadcast();
   StreamSubscription<void>? _completeSub;
   int _tempFileCounter = 0;
-  String? _lastTempFilePath;
+  Directory? _cachedTempDir;
+  bool _isPlaying = false;
 
   AudioPlayer _ensurePlayer() {
     final existing = _player;
@@ -294,6 +296,7 @@ class AudioPlayersVoicePlayer implements VoiceAudioPlayer {
   void _attachPlayer(AudioPlayer player) {
     unawaited(_completeSub?.cancel());
     _completeSub = player.onPlayerComplete.listen((_) {
+      _isPlaying = false;
       if (!_completeController.isClosed) {
         _completeController.add(null);
       }
@@ -306,31 +309,28 @@ class AudioPlayersVoicePlayer implements VoiceAudioPlayer {
   @override
   Future<void> playWavBytes(Uint8List wavBytes) async {
     final player = _ensurePlayer();
-    await player.stop();
-    final tempDir = await getTemporaryDirectory();
+    if (_isPlaying) {
+      await player.stop();
+      _isPlaying = false;
+    }
+    final tempDir = _cachedTempDir ??= await getTemporaryDirectory();
     final fileName = 'coach_tts_${(_tempFileCounter++) % 2}.wav';
     final filePath = p.join(tempDir.path, fileName);
     final file = File(filePath);
-    await file.writeAsBytes(wavBytes, flush: true);
+    await file.writeAsBytes(wavBytes, flush: false);
 
-    final previousPath = _lastTempFilePath;
-    _lastTempFilePath = filePath;
-    if (previousPath != null && previousPath != filePath) {
-      final prevFile = File(previousPath);
-      if (prevFile.existsSync()) {
-        try {
-          prevFile.deleteSync();
-        } catch (_) {
-          // Best-effort cleanup.
-        }
-      }
+    _isPlaying = true;
+    try {
+      await player.play(DeviceFileSource(filePath));
+    } catch (_) {
+      _isPlaying = false;
+      rethrow;
     }
-
-    await player.play(DeviceFileSource(filePath));
   }
 
   @override
   Future<void> stop() async {
+    _isPlaying = false;
     final player = _player;
     if (player == null) return;
     await player.stop();
@@ -338,6 +338,8 @@ class AudioPlayersVoicePlayer implements VoiceAudioPlayer {
 
   @override
   Future<void> dispose() async {
+    _isPlaying = false;
+    _cachedTempDir = null;
     await _completeSub?.cancel();
     _completeSub = null;
     final player = _player;

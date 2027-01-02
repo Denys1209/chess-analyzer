@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:collection';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -108,6 +110,9 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
   /// SQLite `AppSettings` key persisting the user's Voice Coach auto-speak toggle.
   static const String autoSpeakSettingKey = 'voice_coach_auto_speak';
 
+  /// Maximum number of synthesized sentence WAV clips kept in RAM.
+  static const int maxWavCacheEntries = 32;
+
   final PiperVoiceManager _voiceManager;
   final VoiceSynthesizer _synthesizer;
   final VoiceAudioPlayer _audioPlayer;
@@ -118,6 +123,92 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
   bool _downloadCancelRequested = false;
   bool _autoSpeakUserModified = false;
   int _speechGeneration = 0;
+
+  final LinkedHashMap<String, Uint8List> _wavCache =
+      LinkedHashMap<String, Uint8List>();
+  final Map<String, Completer<Uint8List>> _inFlightSynth =
+      <String, Completer<Uint8List>>{};
+  bool _isPipeliningSpeech = false;
+  Completer<void>? _activeChunkComplete;
+
+  Future<void> _prewarmSynthesizer(PiperVoicePaths paths) async {
+    try {
+      await _synthesizer.ensureInitialized(paths);
+    } catch (_) {
+      // Best-effort background pre-warm; never break startup or download state.
+    }
+  }
+
+  void _cancelPendingChunkCompleter() {
+    _isPipeliningSpeech = false;
+    final completer = _activeChunkComplete;
+    _activeChunkComplete = null;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+  }
+
+  Uint8List? _getCachedWav(String sentence) {
+    final existing = _wavCache.remove(sentence);
+    if (existing != null) {
+      _wavCache[sentence] = existing;
+    }
+    return existing;
+  }
+
+  void _putCachedWav(String sentence, Uint8List wavBytes) {
+    if (wavBytes.isEmpty) return;
+    _wavCache.remove(sentence);
+    _wavCache[sentence] = wavBytes;
+    while (_wavCache.length > maxWavCacheEntries) {
+      _wavCache.remove(_wavCache.keys.first);
+    }
+  }
+
+  Future<Uint8List> _getOrSynthesizeSentence(
+    PiperVoicePaths paths,
+    String sentence,
+  ) {
+    final cached = _getCachedWav(sentence);
+    if (cached != null) {
+      return Future<Uint8List>.value(cached);
+    }
+
+    final inFlight = _inFlightSynth[sentence];
+    if (inFlight != null) {
+      return inFlight.future;
+    }
+
+    final completer = Completer<Uint8List>();
+    _inFlightSynth[sentence] = completer;
+    unawaited(_synthesizeIntoCompleter(paths, sentence, completer));
+    return completer.future;
+  }
+
+  Future<void> _synthesizeIntoCompleter(
+    PiperVoicePaths paths,
+    String sentence,
+    Completer<Uint8List> completer,
+  ) async {
+    try {
+      await _synthesizer.ensureInitialized(paths);
+      final wavBytes = await _synthesizer.synthesizeToWav(sentence);
+      if (mounted && _installedPaths != null && wavBytes.isNotEmpty) {
+        _putCachedWav(sentence, wavBytes);
+      }
+      if (!completer.isCompleted) {
+        completer.complete(wavBytes);
+      }
+    } catch (e, st) {
+      if (!completer.isCompleted) {
+        completer.completeError(e, st);
+      }
+    } finally {
+      if (identical(_inFlightSynth[sentence], completer)) {
+        _inFlightSynth.remove(sentence);
+      }
+    }
+  }
 
   Future<void> _loadAutoSpeakPreference() async {
     final db = _database;
@@ -153,6 +244,7 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
             clearError: true,
           );
         }
+        unawaited(_prewarmSynthesizer(paths));
       }
     } catch (_) {
       // Keep default notDownloaded state if storage probe fails (e.g. in tests).
@@ -161,6 +253,15 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
 
   void _handlePlaybackComplete(void _) {
     if (!mounted) return;
+    final chunkCompleter = _activeChunkComplete;
+    if (chunkCompleter != null && !chunkCompleter.isCompleted) {
+      _activeChunkComplete = null;
+      chunkCompleter.complete();
+      return;
+    }
+    if (_isPipeliningSpeech) {
+      return;
+    }
     if (state.status == VoiceCoachStatus.speaking) {
       state = state.copyWith(
         status: _installedPaths != null
@@ -209,6 +310,7 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
         downloadProgress: 1.0,
         clearError: true,
       );
+      unawaited(_prewarmSynthesizer(paths));
     } on VoiceDownloadCancelledException {
       if (!mounted) return;
       state = state.copyWith(
@@ -241,8 +343,43 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
     );
   }
 
-  /// Sanitizes [rawText], synthesizes it off the UI thread with Piper TTS, and
-  /// plays the resulting audio.
+  /// Quietly pre-synthesizes the opening sentence of [rawText] into the
+  /// in-memory LRU cache without mutating UI status or interrupting speech.
+  void prefetch(String rawText) {
+    if (!mounted ||
+        !state.autoSpeak ||
+        !state.isInstalled ||
+        state.isBusyDownload) {
+      return;
+    }
+    final paths = _installedPaths;
+    if (paths == null) return;
+
+    final sanitized = SpeechSanitizer.sanitizeForSpeech(rawText);
+    if (sanitized.isEmpty) return;
+
+    final sentences = SpeechSanitizer.splitIntoSentences(sanitized);
+    if (sentences.isEmpty) return;
+
+    final firstSentence = sentences.first;
+    if (_wavCache.containsKey(firstSentence) ||
+        _inFlightSynth.containsKey(firstSentence)) {
+      return;
+    }
+
+    unawaited(_runPrefetch(paths, firstSentence));
+  }
+
+  Future<void> _runPrefetch(PiperVoicePaths paths, String sentence) async {
+    try {
+      await _getOrSynthesizeSentence(paths, sentence);
+    } catch (_) {
+      // Best-effort lookahead; never interrupt speech or surface errors.
+    }
+  }
+
+  /// Sanitizes [rawText], synthesizes it off the UI thread with Piper TTS
+  /// using sentence-level pipelining & LRU caching, and plays the audio.
   ///
   /// - If the voice pack is not downloaded, returns cleanly without error.
   /// - When [toggleIfSame] is `true` (default, manual tap), calling [speak]
@@ -279,11 +416,19 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
       return;
     }
 
+    final sentences = SpeechSanitizer.splitIntoSentences(sanitized);
+    if (sentences.isEmpty) return;
+
+    final wasActiveSpeech = state.isActiveSpeech;
     final generation = ++_speechGeneration;
-    try {
-      await _audioPlayer.stop();
-    } catch (_) {
-      // Ignore stop errors before starting new speech.
+    _cancelPendingChunkCompleter();
+
+    if (wasActiveSpeech) {
+      try {
+        await _audioPlayer.stop();
+      } catch (_) {
+        // Ignore stop errors before starting new speech.
+      }
     }
 
     if (!mounted || generation != _speechGeneration) return;
@@ -294,27 +439,131 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
     );
 
     try {
-      await _synthesizer.ensureInitialized(paths);
+      final firstWav = await _getOrSynthesizeSentence(paths, sentences.first);
       if (!mounted || generation != _speechGeneration) return;
 
-      final wavBytes = await _synthesizer.synthesizeToWav(sanitized);
-      if (!mounted || generation != _speechGeneration) return;
+      if (sentences.length == 1) {
+        if (firstWav.isEmpty) {
+          state = state.copyWith(
+            status: VoiceCoachStatus.ready,
+            clearActiveText: true,
+          );
+          return;
+        }
 
-      if (wavBytes.isEmpty) {
+        _isPipeliningSpeech = false;
         state = state.copyWith(
-          status: VoiceCoachStatus.ready,
-          clearActiveText: true,
+          status: VoiceCoachStatus.speaking,
+          activeText: sanitized,
+          clearError: true,
         );
+        await _audioPlayer.playWavBytes(firstWav);
         return;
       }
 
-      state = state.copyWith(
-        status: VoiceCoachStatus.speaking,
-        activeText: sanitized,
-        clearError: true,
+      // Multi-sentence pipelining: kick off sentence 1 while sentence 0 plays.
+      final nextWavFuture = _getOrSynthesizeSentence(paths, sentences[1]);
+      unawaited(nextWavFuture.then<void>((_) {}, onError: (_) {}));
+
+      final firstChunkDone = Completer<void>();
+      if (firstWav.isEmpty) {
+        firstChunkDone.complete();
+      } else {
+        _activeChunkComplete = firstChunkDone;
+        _isPipeliningSpeech = true;
+        state = state.copyWith(
+          status: VoiceCoachStatus.speaking,
+          activeText: sanitized,
+          clearError: true,
+        );
+        await _audioPlayer.playWavBytes(firstWav);
+        if (!mounted || generation != _speechGeneration) {
+          _cancelPendingChunkCompleter();
+          return;
+        }
+      }
+
+      unawaited(
+        _continueSentencePipeline(
+          paths: paths,
+          sanitizedText: sanitized,
+          sentences: sentences,
+          generation: generation,
+          firstChunkDone: firstChunkDone,
+          secondSentenceFuture: nextWavFuture,
+        ),
       );
-      await _audioPlayer.playWavBytes(wavBytes);
     } catch (e) {
+      _cancelPendingChunkCompleter();
+      if (!mounted || generation != _speechGeneration) return;
+      state = state.copyWith(
+        status: VoiceCoachStatus.error,
+        errorMessage: 'Voice synthesis failed: $e',
+        clearActiveText: true,
+      );
+    }
+  }
+
+  Future<void> _continueSentencePipeline({
+    required PiperVoicePaths paths,
+    required String sanitizedText,
+    required List<String> sentences,
+    required int generation,
+    required Completer<void> firstChunkDone,
+    required Future<Uint8List> secondSentenceFuture,
+  }) async {
+    var currentChunkDone = firstChunkDone;
+    var nextWavFuture = secondSentenceFuture;
+
+    try {
+      for (var i = 1; i < sentences.length; i++) {
+        await currentChunkDone.future;
+        if (!mounted || generation != _speechGeneration) return;
+
+        final wavBytes = await nextWavFuture;
+        if (!mounted || generation != _speechGeneration) return;
+
+        final hasMore = i + 1 < sentences.length;
+        if (hasMore) {
+          nextWavFuture = _getOrSynthesizeSentence(paths, sentences[i + 1]);
+          unawaited(nextWavFuture.then<void>((_) {}, onError: (_) {}));
+        }
+
+        if (wavBytes.isEmpty) {
+          if (!hasMore) {
+            _isPipeliningSpeech = false;
+            state = state.copyWith(
+              status: VoiceCoachStatus.ready,
+              clearActiveText: true,
+            );
+            return;
+          }
+          currentChunkDone = Completer<void>()..complete();
+          continue;
+        }
+
+        if (hasMore) {
+          currentChunkDone = Completer<void>();
+          _activeChunkComplete = currentChunkDone;
+          _isPipeliningSpeech = true;
+        } else {
+          _activeChunkComplete = null;
+          _isPipeliningSpeech = false;
+        }
+
+        if (state.status != VoiceCoachStatus.speaking) {
+          state = state.copyWith(
+            status: VoiceCoachStatus.speaking,
+            activeText: sanitizedText,
+            clearError: true,
+          );
+        }
+
+        await _audioPlayer.playWavBytes(wavBytes);
+        if (!mounted || generation != _speechGeneration) return;
+      }
+    } catch (e) {
+      _cancelPendingChunkCompleter();
       if (!mounted || generation != _speechGeneration) return;
       state = state.copyWith(
         status: VoiceCoachStatus.error,
@@ -327,6 +576,7 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
   /// Stops audio playback immediately and cancels any in-flight synthesis.
   Future<void> stop() async {
     _speechGeneration++;
+    _cancelPendingChunkCompleter();
     try {
       await _audioPlayer.stop();
     } catch (_) {
@@ -368,6 +618,9 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
   Future<void> deleteVoice() async {
     _speechGeneration++;
     _downloadCancelRequested = true;
+    _cancelPendingChunkCompleter();
+    _wavCache.clear();
+    _inFlightSynth.clear();
     try {
       await _audioPlayer.stop();
     } catch (_) {
@@ -397,6 +650,9 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
   void dispose() {
     _speechGeneration++;
     _downloadCancelRequested = true;
+    _cancelPendingChunkCompleter();
+    _wavCache.clear();
+    _inFlightSynth.clear();
     unawaited(_completeSub?.cancel());
     _completeSub = null;
     unawaited(_audioPlayer.stop());
