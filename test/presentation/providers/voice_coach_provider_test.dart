@@ -273,6 +273,8 @@ void main() {
       });
 
       await Future<void>.delayed(Duration.zero);
+      expect(controller.state.autoSpeak, isTrue);
+      controller.toggleAutoSpeak();
       expect(controller.state.autoSpeak, isFalse);
       controller.toggleAutoSpeak();
       expect(controller.state.autoSpeak, isTrue);

@@ -77,6 +77,7 @@ class _OpeningTrainerScreenState extends ConsumerState<OpeningTrainerScreen>
 
   late final AnimationController _shakeController;
   VoiceCoachController? _voiceController;
+  String? _lastAutoSpokenKey;
 
   String? _cachedLegalMovesFen;
   Map<String, Set<String>> _cachedLegalMoves = const <String, Set<String>>{};
@@ -137,6 +138,7 @@ class _OpeningTrainerScreenState extends ConsumerState<OpeningTrainerScreen>
     }
     _cancelTimers();
     unawaited(_voiceController?.stop());
+    _lastAutoSpokenKey = null;
     unawaited(HapticFeedback.selectionClick());
     setState(() {
       _lineIndex = index;
@@ -154,6 +156,7 @@ class _OpeningTrainerScreenState extends ConsumerState<OpeningTrainerScreen>
     if (nextMode == _mode) return;
     _cancelTimers();
     unawaited(_voiceController?.stop());
+    _lastAutoSpokenKey = null;
     unawaited(HapticFeedback.selectionClick());
     setState(() {
       _mode = nextMode;
@@ -176,6 +179,7 @@ class _OpeningTrainerScreenState extends ConsumerState<OpeningTrainerScreen>
     final clamped = nextIndex.clamp(0, steps.length - 1);
     if (clamped == _learnStepIndex) return;
     unawaited(_voiceController?.stop());
+    _lastAutoSpokenKey = null;
     setState(() {
       _learnStepIndex = clamped;
     });
@@ -262,6 +266,8 @@ class _OpeningTrainerScreenState extends ConsumerState<OpeningTrainerScreen>
   void _resetDrillState({required bool scheduleOpponent}) {
     _opponentTimer?.cancel();
     _opponentTimer = null;
+    unawaited(_voiceController?.stop());
+    _lastAutoSpokenKey = null;
     final steps = _activeLine.steps;
     _drillStepIndex = 0;
     _drillFen = OpeningCatalog.startingFen;
@@ -405,6 +411,8 @@ class _OpeningTrainerScreenState extends ConsumerState<OpeningTrainerScreen>
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final voiceState = ref.watch(voiceCoachProvider);
+    final voiceController = ref.read(voiceCoachProvider.notifier);
+    _voiceController = voiceController;
     final progressMap =
         ref.watch(openingProgressProvider).valueOrNull ??
             const <String, OpeningProgressData>{};
@@ -416,6 +424,42 @@ class _OpeningTrainerScreenState extends ConsumerState<OpeningTrainerScreen>
         steps.isNotEmpty ? steps[_learnStepIndex.clamp(0, steps.length - 1)] : null;
     final OpeningStep? currentDrillStep =
         _drillStepIndex < steps.length ? steps[_drillStepIndex] : null;
+
+    if (voiceState.autoSpeak && voiceState.isInstalled) {
+      if (isLearn && currentLearnStep != null) {
+        final textToSpeak = currentLearnStep.idea.trim();
+        if (textToSpeak.isNotEmpty) {
+          final autoSpeakKey = 'learn:${line.id}:$_learnStepIndex';
+          if (_lastAutoSpokenKey != autoSpeakKey) {
+            _lastAutoSpokenKey = autoSpeakKey;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted || _mode != OpeningTrainerMode.learn) return;
+              unawaited(
+                voiceController.speak(textToSpeak, toggleIfSame: false),
+              );
+            });
+          }
+        }
+      } else if (!isLearn &&
+          (_drillFeedback == _DrillFeedback.hint ||
+              _drillFeedback == _DrillFeedback.wrong ||
+              _drillFeedback == _DrillFeedback.completed)) {
+        final textToSpeak = _drillStatusMessage?.trim() ?? '';
+        if (textToSpeak.isNotEmpty) {
+          final autoSpeakKey =
+              'drill:${line.id}:$_drillStepIndex:${_drillFeedback.name}:$_drillTotalAttempts:$textToSpeak';
+          if (_lastAutoSpokenKey != autoSpeakKey) {
+            _lastAutoSpokenKey = autoSpeakKey;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted || _mode != OpeningTrainerMode.drill) return;
+              unawaited(
+                voiceController.speak(textToSpeak, toggleIfSame: false),
+              );
+            });
+          }
+        }
+      }
+    }
 
     final boardFen = isLearn
         ? (currentLearnStep?.fenAfter ?? OpeningCatalog.startingFen)

@@ -379,7 +379,7 @@ class _VoiceCoachSettingsSection extends StatelessWidget {
           key: const Key('voice_auto_speak_switch'),
           contentPadding: EdgeInsets.zero,
           title: Text(
-            'Auto-speak in Game Review',
+            'Auto-speak Coach comments',
             style: TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.w600,
@@ -387,7 +387,7 @@ class _VoiceCoachSettingsSection extends StatelessWidget {
             ),
           ),
           subtitle: Text(
-            'Automatically read Coach explanations when stepping through moves.',
+            'Automatically read Coach feedback in Game Review & Learning.',
             style: TextStyle(
               fontSize: 12,
               color: palette.textMuted,
