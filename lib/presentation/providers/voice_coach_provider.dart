@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../data/db/app_database.dart';
 import '../../domain/coach/piper_tts_backend.dart';
 import '../../domain/coach/piper_tts_service.dart';
 import '../../domain/coach/piper_voice_manager.dart';
 import '../../domain/coach/speech_sanitizer.dart';
+import 'app_providers.dart';
 
 /// Lifecycle status of the offline Piper TTS Voice Coach.
 enum VoiceCoachStatus {
@@ -23,7 +25,7 @@ class VoiceCoachState {
   const VoiceCoachState({
     this.status = VoiceCoachStatus.notDownloaded,
     this.downloadProgress = 0.0,
-    this.autoSpeak = false,
+    this.autoSpeak = true,
     this.errorMessage,
     this.activeText,
   });
@@ -92,22 +94,51 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
     required PiperVoiceManager voiceManager,
     required VoiceSynthesizer synthesizer,
     required VoiceAudioPlayer audioPlayer,
+    AppDatabase? database,
   })  : _voiceManager = voiceManager,
         _synthesizer = synthesizer,
         _audioPlayer = audioPlayer,
+        _database = database,
         super(const VoiceCoachState()) {
     _completeSub = _audioPlayer.onComplete.listen(_handlePlaybackComplete);
     unawaited(_checkInstalledOnStartup());
+    unawaited(_loadAutoSpeakPreference());
   }
+
+  /// SQLite `AppSettings` key persisting the user's Voice Coach auto-speak toggle.
+  static const String autoSpeakSettingKey = 'voice_coach_auto_speak';
 
   final PiperVoiceManager _voiceManager;
   final VoiceSynthesizer _synthesizer;
   final VoiceAudioPlayer _audioPlayer;
+  final AppDatabase? _database;
 
   StreamSubscription<void>? _completeSub;
   PiperVoicePaths? _installedPaths;
   bool _downloadCancelRequested = false;
+  bool _autoSpeakUserModified = false;
   int _speechGeneration = 0;
+
+  Future<void> _loadAutoSpeakPreference() async {
+    final db = _database;
+    if (db == null) return;
+    try {
+      final raw = await db.getSetting(autoSpeakSettingKey);
+      if (!mounted || _autoSpeakUserModified || raw == null) return;
+      final normalized = raw.trim().toLowerCase();
+      if (normalized == 'false' || normalized == '0') {
+        if (state.autoSpeak) {
+          state = state.copyWith(autoSpeak: false);
+        }
+      } else if (normalized == 'true' || normalized == '1') {
+        if (!state.autoSpeak) {
+          state = state.copyWith(autoSpeak: true);
+        }
+      }
+    } catch (_) {
+      // Keep default autoSpeak (true) if settings lookup fails.
+    }
+  }
 
   Future<void> _checkInstalledOnStartup() async {
     try {
@@ -214,9 +245,11 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
   /// plays the resulting audio.
   ///
   /// - If the voice pack is not downloaded, returns cleanly without error.
-  /// - If already speaking or synthesizing the same sanitized text, stops
-  ///   playback instead.
-  Future<void> speak(String rawText) async {
+  /// - When [toggleIfSame] is `true` (default, manual tap), calling [speak]
+  ///   again with the same sanitized text toggles playback off.
+  /// - When [toggleIfSame] is `false` (auto-speak), calling [speak] with the
+  ///   same sanitized text while already active returns without toggling off.
+  Future<void> speak(String rawText, {bool toggleIfSame = true}) async {
     final sanitized = SpeechSanitizer.sanitizeForSpeech(rawText);
     if (sanitized.isEmpty) return;
 
@@ -238,9 +271,11 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
       return;
     }
 
-    // Tapping Speak again on the same text toggles playback off.
+    // Handle repeated speak calls for the exact same sanitized text.
     if (state.isActiveSpeech && state.activeText == sanitized) {
-      await stop();
+      if (toggleIfSame) {
+        await stop();
+      }
       return;
     }
 
@@ -308,10 +343,24 @@ class VoiceCoachController extends StateNotifier<VoiceCoachState> {
     }
   }
 
-  /// Toggles automatic speech in Game Review when stepping to a move.
+  /// Toggles automatic speech for Coach comments in Game Review & Learning
+  /// and persists the preference in SQLite `AppSettings`.
   void toggleAutoSpeak() {
     if (!mounted) return;
-    state = state.copyWith(autoSpeak: !state.autoSpeak);
+    _autoSpeakUserModified = true;
+    final next = !state.autoSpeak;
+    state = state.copyWith(autoSpeak: next);
+    if (!next && state.isActiveSpeech) {
+      unawaited(stop());
+    }
+    final db = _database;
+    if (db != null) {
+      unawaited(
+        db
+            .setSetting(autoSpeakSettingKey, next ? 'true' : 'false')
+            .catchError((_) {}),
+      );
+    }
   }
 
   /// Stops audio, disposes the synthesizer, deletes local voice pack files,
@@ -362,5 +411,6 @@ final voiceCoachProvider =
     voiceManager: ref.watch(piperVoiceManagerProvider),
     synthesizer: ref.watch(voiceSynthesizerProvider),
     audioPlayer: ref.watch(voiceAudioPlayerProvider),
+    database: ref.watch(appDatabaseProvider),
   );
 });

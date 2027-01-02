@@ -1106,13 +1106,18 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           if (currentMove != null &&
               currentExplanation != null &&
               voiceState.autoSpeak &&
-              voiceState.status == VoiceCoachStatus.ready) {
+              voiceState.isInstalled) {
             final autoSpeakKey = '${widget.game.id}:${currentMove.ply}';
             if (_lastAutoSpokenMoveKey != autoSpeakKey) {
               _lastAutoSpokenMoveKey = autoSpeakKey;
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (!mounted) return;
-                unawaited(voiceController.speak(currentExplanation));
+                unawaited(
+                  voiceController.speak(
+                    currentExplanation,
+                    toggleIfSame: false,
+                  ),
+                );
               });
             }
           }

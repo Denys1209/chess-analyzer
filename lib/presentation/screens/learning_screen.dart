@@ -212,6 +212,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   Timer? _replayPunishmentTimer;
   int _evalAttemptGeneration = 0;
   VoiceCoachController? _voiceController;
+  String? _lastAutoSpokenKey;
 
   String? _cachedLegalMovesFen;
   Map<String, Set<String>> _cachedLegalMoves = const <String, Set<String>>{};
@@ -238,6 +239,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
     if (oldWidget.isActiveTab && !widget.isActiveTab) {
       _cancelReplayTimers();
       unawaited(_voiceController?.stop());
+      _lastAutoSpokenKey = null;
       if (_replayPhase != _ReplayPhase.none) {
         _replayPhase = _ReplayPhase.none;
         _replayPunishmentSan = null;
@@ -270,6 +272,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   void _resetPuzzleState() {
     _cancelReplayTimers();
     unawaited(_voiceController?.stop());
+    _lastAutoSpokenKey = null;
     _evalAttemptGeneration++;
     _sessionSolvedCount = 0;
     _sessionCompleted = false;
@@ -298,6 +301,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   void _resetForExternalDrillChange() {
     _cancelReplayTimers();
     unawaited(_voiceController?.stop());
+    _lastAutoSpokenKey = null;
     _evalAttemptGeneration++;
     setState(() {
       _activeTab = _LearningTab.unsolved;
@@ -363,6 +367,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   void _resetForFilterCriteriaChange() {
     _cancelReplayTimers();
     unawaited(_voiceController?.stop());
+    _lastAutoSpokenKey = null;
     _evalAttemptGeneration++;
     setState(() {
       _sessionSolvedCount = 0;
@@ -422,6 +427,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   void _restartSession() {
     _cancelReplayTimers();
     unawaited(_voiceController?.stop());
+    _lastAutoSpokenKey = null;
     _evalAttemptGeneration++;
     unawaited(HapticFeedback.selectionClick());
     setState(() {
@@ -734,6 +740,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   void _retryCurrentPuzzle(MistakePuzzle puzzle) {
     _cancelReplayTimers();
     unawaited(_voiceController?.stop());
+    _lastAutoSpokenKey = null;
     _evalAttemptGeneration++;
     unawaited(HapticFeedback.selectionClick());
     setState(() {
@@ -844,6 +851,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
   void _advancePuzzle(List<MistakePuzzle> filteredPuzzles, int safeIndex) {
     _cancelReplayTimers();
     unawaited(_voiceController?.stop());
+    _lastAutoSpokenKey = null;
     _evalAttemptGeneration++;
     unawaited(HapticFeedback.selectionClick());
     if (_justSolvedPuzzle != null) {
@@ -932,6 +940,8 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
 
   Future<void> _practiceAgain(MistakePuzzle puzzle) async {
     _cancelReplayTimers();
+    unawaited(_voiceController?.stop());
+    _lastAutoSpokenKey = null;
     _evalAttemptGeneration++;
     unawaited(HapticFeedback.selectionClick());
     ref.read(learningMotifFilterProvider.notifier).state = null;
@@ -964,6 +974,72 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
       _clearPvState();
       _isDraggingBoard = false;
     });
+  }
+
+  String? _autoSpeakCommentForPuzzle({
+    required MistakePuzzle puzzle,
+    required _PuzzleStatus status,
+    required int hintStep,
+    required bool isSamePuzzle,
+    required TemplateRealizer? realizer,
+  }) {
+    switch (status) {
+      case _PuzzleStatus.waiting:
+        if (hintStep == 1) {
+          final conceptualHint = _conceptualHintForPuzzle(puzzle);
+          if (conceptualHint != null && conceptualHint.trim().isNotEmpty) {
+            return conceptualHint;
+          }
+        }
+        if (hintStep >= 2) {
+          final bestUci = puzzle.move.bestMoveUci?.trim() ?? '';
+          if (bestUci.length >= 4) {
+            final sq = bestUci.substring(0, 2).toUpperCase();
+            return 'Move the piece on $sq.';
+          }
+        }
+        return null;
+      case _PuzzleStatus.incorrect:
+        if (isSamePuzzle && _lastAttemptWasGameBlunder) {
+          if (_lastRefutationSan != null && _lastRefutationSan!.isNotEmpty) {
+            return "That's the blunder you played (${puzzle.move.sanMove}) — $_lastRefutationSan punishes it. Try a different idea.";
+          }
+          return "That's the blunder you played (${puzzle.move.sanMove}) — try a different idea.";
+        }
+        if (isSamePuzzle && _lastAttemptEngineBusy) {
+          return 'Stockfish busy with background review — only the top move can be checked right now.';
+        }
+        if (isSamePuzzle &&
+            _lastRefutationSan != null &&
+            _lastRefutationSan!.isNotEmpty) {
+          return 'Not quite — $_lastRefutationSan punishes that. Try again!';
+        }
+        return 'Not quite — try again!';
+      case _PuzzleStatus.playable:
+        return 'Playable, but there is an even stronger move — try again!';
+      case _PuzzleStatus.correct:
+        final explanation = CoachCard.renderExplanation(
+          move: puzzle.move,
+          gameId: puzzle.gameId,
+          templateRealizer: realizer,
+        );
+        return 'Correct! $explanation';
+      case _PuzzleStatus.correctAlternate:
+        final explanation = CoachCard.renderExplanation(
+          move: puzzle.move,
+          gameId: puzzle.gameId,
+          templateRealizer: realizer,
+        );
+        return 'Great find! $explanation';
+      case _PuzzleStatus.revealed:
+        return CoachCard.renderExplanation(
+          move: puzzle.move,
+          gameId: puzzle.gameId,
+          templateRealizer: realizer,
+        );
+      case _PuzzleStatus.checking:
+        return null;
+    }
   }
 
   @override
@@ -1337,6 +1413,43 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                 });
               }
 
+              // Auto-speak Coach comments on puzzle feedback (Hint, Incorrect,
+              // Playable, Solved, Revealed) when Voice Coach auto-speak is ON.
+              if (widget.isActiveTab &&
+                  _activeTab == _LearningTab.unsolved &&
+                  currentPuzzle != null &&
+                  effectiveReplayPhase == _ReplayPhase.none &&
+                  voiceState.autoSpeak &&
+                  voiceState.isInstalled) {
+                final commentText = _autoSpeakCommentForPuzzle(
+                  puzzle: currentPuzzle,
+                  status: effectiveStatus,
+                  hintStep: effectiveHintStep,
+                  isSamePuzzle: isSamePuzzle,
+                  realizer: realizer,
+                );
+                if (commentText != null && commentText.trim().isNotEmpty) {
+                  final autoSpeakKey =
+                      '${currentPuzzle.move.id}:${effectiveStatus.name}:hint=$effectiveHintStep:$commentText';
+                  if (_lastAutoSpokenKey != autoSpeakKey) {
+                    _lastAutoSpokenKey = autoSpeakKey;
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted ||
+                          !widget.isActiveTab ||
+                          _activeTab != _LearningTab.unsolved) {
+                        return;
+                      }
+                      unawaited(
+                        voiceController.speak(
+                          commentText,
+                          toggleIfSame: false,
+                        ),
+                      );
+                    });
+                  }
+                }
+              }
+
               return LayoutBuilder(
                 builder: (context, constraints) {
                   final isCompact = constraints.maxWidth < 600;
@@ -1363,6 +1476,7 @@ class _LearningScreenState extends ConsumerState<LearningScreen> {
                             if (tab == _activeTab) return;
                             _cancelReplayTimers();
                             unawaited(_voiceController?.stop());
+                            _lastAutoSpokenKey = null;
                             unawaited(HapticFeedback.selectionClick());
                             setState(() {
                               _activeTab = tab;
